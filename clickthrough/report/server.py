@@ -43,6 +43,7 @@ from ..store import TraceStore
 from .app import (
     RunNotFound,
     build_live,
+    calibration_info,
     projects,
     resolve_scenario_id,
     run_blob,
@@ -51,6 +52,9 @@ from .app import (
     setup_info,
 )
 from .html import (
+    RUN_SCREENS,
+    render_calibration,
+    SCREEN_SECTIONS,
     esc,
     render_live,
     render_new,
@@ -128,6 +132,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/new":
             self._new()
             return
+        if path == "/calibration":
+            self._calibration()
+            return
         if path == "/settings":
             self._settings(query)
             return
@@ -138,7 +145,22 @@ class _Handler(BaseHTTPRequestHandler):
             self._redirect("/settings" + ("?" + parsed.query if parsed.query else ""))
             return
         if path.startswith("/run/"):
-            self._run(urllib.parse.unquote(path[len("/run/") :]))
+            # `/run/<id>` is the overview and `/run/<id>/<screen>` the rest of
+            # them. Split before unquoting, so a percent-encoded slash inside an
+            # id cannot be read as a screen boundary.
+            parts = path[len("/run/") :].split("/")
+            target = urllib.parse.unquote(parts[0])
+            screen = urllib.parse.unquote(parts[1]) if len(parts) > 1 and parts[1] else "overview"
+            if screen not in SCREEN_SECTIONS:
+                self._error_page(
+                    HTTPStatus.NOT_FOUND,
+                    "No such screen",
+                    f"{screen!r} is not a screen of a run. Try one of "
+                    + ", ".join(label for _, label, _ in RUN_SCREENS)
+                    + ".",
+                )
+                return
+            self._run(target, screen)
             return
         if path == "/report":
             self._report(self._scenario_arg(query))
@@ -269,6 +291,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _new(self) -> None:
         self._html(HTTPStatus.OK, render_new(extras=self._extras()))
 
+    def _calibration(self) -> None:
+        """What the labels say about the model's confidence. §7."""
+        self._html(HTTPStatus.OK, render_calibration(calibration_info(self.server.store)))
+
     def _settings(self, query: dict[str, list[str]] | None = None) -> None:
         query = query or {}
         notice = ""
@@ -281,8 +307,8 @@ class _Handler(BaseHTTPRequestHandler):
             )
         self._html(HTTPStatus.OK, render_setup(setup_info(), notice=notice))
 
-    def _run(self, run_id: str) -> None:
-        """One run batch: its playback, its findings, and its state right now."""
+    def _run(self, run_id: str, screen: str = "overview") -> None:
+        """One screen of one run batch, and its state right now."""
         store = self.server.store
         jobs = self.server.jobs
         try:
@@ -316,6 +342,7 @@ class _Handler(BaseHTTPRequestHandler):
                     {"id": scenario_id, "goal": job.goal, "folder": job.folder},
                     live=live,
                     job=job.snapshot(),
+                    screen=screen,
                 ),
             )
             return
@@ -335,7 +362,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._html(
                 HTTPStatus.OK,
                 render_run(
-                    blob, meta, live=live, job=(job.snapshot() if job else None)
+                    blob,
+                    meta,
+                    live=live,
+                    job=(job.snapshot() if job else None),
+                    screen=screen,
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — a render fault is shown, not fatal
@@ -808,7 +839,7 @@ class _Handler(BaseHTTPRequestHandler):
             "a{color:#3730a3}</style></head><body>"
             f"<h1>{esc(title)}</h1>"
             f'<p class="detail">{esc(detail)}</p>'
-            '<p><a href="/">Back to all runs</a></p>'
+            '<p><a href="/">Back to the projects</a></p>'
             "</body></html>",
         )
 
@@ -846,7 +877,10 @@ def serve(
     url = f"http://{host}:{bound_port}/"
     print(f"ClickThrough workspace: {url}")
     print("Local tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
-    print("Routes: / runs · /new start one · /run/<id> one run · /watch live · /setup config")
+    print(
+        "Routes: / projects · /new start one · /run/<id>[/screen] one run · "
+        "/watch live · /settings config · /calibration labels"
+    )
     # Machine-readable, and last of the banner so a launcher can stop reading
     # once it sees it. Flushed because a piped stdout buffers by default, and a
     # launcher waiting on a line that is sitting in a buffer waits forever.

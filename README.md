@@ -299,6 +299,32 @@ checked rather than assumed:
 
 ---
 
+## The screens
+
+`SCREENS.md` writes down the ten this application wants and what each is for.
+Nine are built, and the tenth — the Markdown handoff — is a document rather than
+a page, because its destination is another application.
+
+| Screen | Address | The question it answers |
+|---|---|---|
+| Projects | `/` | What have I run this against, and is anything running now |
+| Project | `/project/<id>` | How has this application fared over time |
+| New run | `/new` | What am I about to spend, on what |
+| Overview | `/run/<id>` | Which screen do I open first, and how did this batch go |
+| Findings | `/run/<id>/findings` | What is wrong, worst first |
+| Playback | `/run/<id>/playback` | Show me the moment it went wrong |
+| Swimlane | `/run/<id>/swimlane` | Is this the interface, or one model on one afternoon |
+| Routes | `/run/<id>/routes` | Where the necessary path and the attempted path part |
+| Live | `/watch` | What is it doing right now |
+| Calibration | `/calibration` | Can I trust the number |
+| Settings | `/settings` | What will a run use, and where is the key kept |
+
+The five run screens share one tab strip. They were sections of a single document
+about seventeen thousand pixels long until they were split, which is the
+difference between a reader scrolling past the swimlane and going to it.
+
+---
+
 ## Tests
 
 ```bash

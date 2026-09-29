@@ -447,7 +447,8 @@ def _finding_html(finding: dict[str, Any], index: int) -> str:
         f'<button type="button" class="btn dismiss" data-finding-id="{esc(fid)}" '
         'data-verdict="dismissed">Dismiss</button>'
         f'<span class="status" data-status-for="{esc(fid)}">status: {esc(status)}</span>'
-        '<span class="status-note">both are labels; they feed calibration (§7)</span>'
+        '<span class="status-note">both are labels; they feed '
+        '<a href="/calibration">calibration</a> (§7)</span>'
         "</footer>"
     )
     parts.append("</article>")
@@ -722,8 +723,13 @@ def _playback_html(
 # --------------------------------------------------------------------------
 
 
-def _report_header(blob: dict[str, Any]) -> list[str]:
-    """The report's title block: what was asked, of which cohort, and its limit."""
+def _report_header(blob: dict[str, Any], *, notices: bool = True) -> list[str]:
+    """The report's title block: what was asked, of which cohort, and its limit.
+
+    ``notices`` is off for the run screens after the first, so the paragraphs
+    that explain what a folder-and-goal run *is* appear once rather than once per
+    tab. The caveat is unconditional.
+    """
     scenario = blob.get("scenario") or {}
     app_title = scenario.get("app_name") or scenario.get("app") or "Scenario"
 
@@ -763,9 +769,14 @@ def _report_header(blob: dict[str, Any]) -> list[str]:
         f'<h1><span data-quoted>{esc(app_title)}</span></h1>',
         f'<p class="subtitle">{" · ".join(sub)}</p>',
         *head_bits,
+        # The caveat travels with every screen, because every screen shows
+        # figures and §1.2 is not a property of one page. The notices do not:
+        # they explain what the run *is* and where its correctness key comes
+        # from, which is the overview's job, and five copies of them is five
+        # paragraphs of preamble in front of the thing a reader came for.
         '<div class="caveat" role="note"><strong>What these figures are.</strong> '
         f'{esc(blob.get("caveat", ""))}</div>',
-        *_notices_html(blob.get("notices") or []),
+        *(_notices_html(blob.get("notices") or []) if notices else []),
         "</header>",
     ]
 
@@ -888,7 +899,57 @@ def _where_line(
     return f"<h3>{esc(heading)}</h3><p class=\"where-blurb\">{esc(blurb)}</p>{body}"
 
 
-def _report_sections(blob: dict[str, Any]) -> list[str]:
+# One run is read as five screens rather than one page. The body was a single
+# document of six sections and about seventeen thousand pixels, which meant
+# "playback" and "swimlane" were things a reader scrolled past rather than places
+# they went. `SCREENS.md` §6, §7 and §8 name them; this is what makes them
+# screens. Every entry is a section id the report already builds, so a screen can
+# never show something the standalone report does not.
+RUN_SCREENS = (
+    ("overview", "Overview", "Where to look, and how this batch went"),
+    ("findings", "Findings", "Every finding, ranked, with its evidence"),
+    ("playback", "Playback", "The run, step by step"),
+    ("swimlane", "Swimlane", "One lane per run, structural against idiosyncratic"),
+    ("routes", "Routes", "The necessary path against the attempted path"),
+)
+
+# Which section ids each screen shows. A screen with no sections still renders —
+# its own heading and the honest account of why it is empty — because a tab that
+# 404s on a run without a source review is worse than a page that says so.
+SCREEN_SECTIONS: dict[str, tuple[str, ...]] = {
+    "overview": ("where", "modules"),
+    "findings": ("findings",),
+    "playback": ("playback",),
+    "swimlane": ("swimlane",),
+    "routes": ("routes",),
+}
+
+SECTION_TITLES: dict[str, tuple[str, str]] = {
+    "where": (
+        "Where to look",
+        "screen by screen, worst first — every rate beside its denominator",
+    ),
+    "modules": (
+        "Statistics",
+        "every figure shows its denominator and its provenance",
+    ),
+    "findings": (
+        "Ranked findings",
+        "ordered by severity, composed from facts and decomposed judgments — "
+        "never a single model score (§8.2)",
+    ),
+    "playback": ("Annotated playback", "what the model did, step by step"),
+    "swimlane": (
+        "Recurrence swimlane",
+        "structural versus idiosyncratic, one lane per run",
+    ),
+    "routes": ("Routes", "the necessary path against the attempted path"),
+}
+
+
+def _report_sections(
+    blob: dict[str, Any], only: tuple[str, ...] | None = None
+) -> list[str]:
     """The report's body sections, in the order a reader should meet them.
 
     A section with nothing in it is left out rather than shown empty: a heading
@@ -896,19 +957,30 @@ def _report_sections(blob: dict[str, Any]) -> list[str]:
     a page that never offered it. A folder-and-goal run has no statistics at all
     — there is no model of the application to take a denominator from — and the
     notice above says so.
+
+    ``only`` selects the sections a screen shows; ``None`` is every one of them,
+    which is what the standalone report wants and what a screen with no
+    selection falls back to.
     """
     runs = blob.get("runs") or []
     scenario = blob.get("scenario") or {}
     modules = blob.get("modules") or []
     trace_only = bool(blob.get("trace_only"))
+    wanted = set(only) if only is not None else None
+
+    def wanted_id(name: str) -> bool:
+        return wanted is None or name in wanted
 
     sections: list[str] = []
+
+    def head(name: str) -> str:
+        title, hint = SECTION_TITLES[name]
+        return f'<h2>{esc(title)} <span class="hint">{esc(hint)}</span></h2>'
+
     analytics = blob.get("analytics") or {}
-    if analytics.get("screens"):
+    if wanted_id("where") and analytics.get("screens"):
         sections += [
-            '<section id="where"><h2>Where to look '
-            '<span class="hint">screen by screen, worst first — every rate beside '
-            "its denominator</span></h2>",
+            f'<section id="where">{head("where")}',
             '<p class="where-blurb">Ranked by steps that changed nothing, which is '
             "the measure of a screen that did not communicate. It describes agents "
             "and no one else. Read it as a list of places to open, not as a score "
@@ -916,14 +988,14 @@ def _report_sections(blob: dict[str, Any]) -> list[str]:
             _analytics_html(analytics, blob.get("screen_titles") or {}),
             "</section>",
         ]
-    if modules:
+    if wanted_id("modules") and modules:
         sections += [
-            '<section id="modules"><h2>Statistics <span class="hint">every figure '
-            "shows its denominator and its provenance</span></h2>",
+            f'<section id="modules">{head("modules")}',
             _drift_html(blob.get("drift") or {}),
             _modules_html(modules),
             "</section>",
         ]
+
     findings_empty = (
         "No source review has been run for this batch yet, so there are no "
         "findings. The command under the notice above reads your source against "
@@ -931,30 +1003,58 @@ def _report_sections(blob: dict[str, Any]) -> list[str]:
         if trace_only
         else "No findings crossed the surface floor for this scenario."
     )
-    sections += [
-        '<section id="findings"><h2>Ranked findings '
-        '<span class="hint">ordered by severity, composed from facts and decomposed '
-        "judgments — never a single model score (§8.2)</span></h2>",
-        _findings_html(
-            blob.get("findings") or [],
-            blob.get("suppressed") or [],
-            empty_text=findings_empty,
-        ),
-        "</section>",
-        '<section id="playback"><h2>Annotated playback '
-        '<span class="hint">what the model did, step by step</span></h2>',
-        _playback_html(runs, blob.get("legend") or {}),
-        "</section>",
-        '<section id="swimlane"><h2>Recurrence swimlane '
-        '<span class="hint">structural versus idiosyncratic, one lane per run</span></h2>',
-        _swimlane_html(blob.get("swimlane") or {}, blob.get("screen_titles") or {}),
-        "</section>",
-        '<section id="routes"><h2>Routes '
-        '<span class="hint">the necessary path against the attempted path</span></h2>',
-        _routes_html(blob.get("routes") or {}, scenario),
-        "</section>",
-    ]
+    if wanted_id("findings"):
+        sections += [
+            f'<section id="findings">{head("findings")}',
+            _findings_html(
+                blob.get("findings") or [],
+                blob.get("suppressed") or [],
+                empty_text=findings_empty,
+            ),
+            "</section>",
+        ]
+    if wanted_id("playback"):
+        sections += [
+            f'<section id="playback">{head("playback")}',
+            _playback_html(runs, blob.get("legend") or {}),
+            "</section>",
+        ]
+    if wanted_id("swimlane"):
+        sections += [
+            f'<section id="swimlane">{head("swimlane")}',
+            _swimlane_html(blob.get("swimlane") or {}, blob.get("screen_titles") or {}),
+            "</section>",
+        ]
+    if wanted_id("routes"):
+        sections += [
+            f'<section id="routes">{head("routes")}',
+            _routes_html(blob.get("routes") or {}, scenario),
+            "</section>",
+        ]
     return sections
+
+
+def screen_path(scenario_id: str, screen: str) -> str:
+    """Where a run's screen lives. The overview keeps the bare run URL."""
+    base = "/run/" + quote(str(scenario_id), safe="")
+    return base if screen == "overview" else f"{base}/{screen}"
+
+
+def _run_tabs(scenario_id: str, current: str) -> str:
+    """The strip that makes the five screens one place.
+
+    Rendered inside the page head rather than in the application nav, because
+    these are screens of *this run* and a reader who has not opened a run has
+    nowhere to put them.
+    """
+    links = []
+    for key, label, blurb in RUN_SCREENS:
+        mark = ' class="run-tab is-current" aria-current="page"' if key == current else ' class="run-tab"'
+        links.append(
+            f'<a href="{esc(screen_path(scenario_id, key))}"{mark} '
+            f'title="{esc(blurb)}">{esc(label)}</a>'
+        )
+    return '<nav class="run-tabs" aria-label="Screens of this run">' + "".join(links) + "</nav>"
 
 
 def render_report(blob: dict[str, Any]) -> str:
@@ -1560,6 +1660,156 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
 # --------------------------------------------------------------------------
 
 
+def render_calibration(info: dict[str, Any]) -> str:
+    """How far the model's confidence is from being trustworthy. §7, §10.
+
+    `SCREENS.md` §9. The question this answers is "can I trust the number", and
+    the honest answer is a per-family one: §7 exists because calibration error
+    runs in different directions by question family, so a single figure would
+    hide the thing the page is for.
+
+    Two claims are kept apart on purpose. A *dismissed* finding means somebody
+    disagreed with the interpretation of what the agent did; it never means the
+    agent did not do it. So the deterministic findings a person dismissed are
+    listed separately — those have no model opinion to blame — and the fact /
+    judgment seam is left where §5 put it.
+    """
+    tenants = list(info.get("tenants") or [])
+    minimum = info.get("min_labels", 0)
+    total = info.get("labels", 0)
+
+    if not total:
+        body = (
+            '<p class="empty">No labels have been left yet, so there is nothing '
+            "to calibrate.</p>"
+            '<p class="where-blurb">A label is the verdict left on a finding — '
+            "confirmed or dismissed — from the buttons under it on a run's "
+            "Findings screen. Those verdicts, and nothing else, are the ground "
+            "truth the model's confidence is fitted against (§7). Until a family "
+            f"has {esc(_fmt_num(minimum))} of them it keeps the default floor of "
+            f'{esc(_fmt_num(info.get("default_floor", 0)))} and its confident '
+            "answers are withheld rather than shown.</p>"
+        )
+        return _finish(
+            _shell(
+                "Calibration — ClickThrough",
+                _page_head(
+                    "Calibration",
+                    "what the labels say about the model's confidence",
+                    crumbs=[("Projects", "/")],
+                ),
+                "<main>" + body + "</main>",
+                active="/settings",
+            )
+        )
+
+    blocks = []
+    for tenant in tenants:
+        name = tenant.get("tenant") or "(no tenant recorded)"
+        rows = []
+        for family in tenant.get("families") or []:
+            # An error over one pair is not an error. Below the floor the figure
+            # is withheld and the shortfall shown instead, for the same reason
+            # `analytics.MIN_STEPS_TO_RANK` withholds a rate over one step: a
+            # number nobody should act on is worse on a page than no number.
+            ece = family.get("ece") if family.get("ready") else None
+            shown = (
+                _fmt_value(ece, "percent")
+                if ece is not None
+                else "— too few labels to measure"
+            )
+            state = "fitted" if family.get("ready") else f"{family.get('needed', 0)} more"
+            rows.append(
+                "<tr>"
+                f'<td>{esc(family.get("family", ""))}</td>'
+                f'<td class="num">{esc(_fmt_num(family.get("n_labels", 0)))}</td>'
+                f'<td class="num">{esc(shown)}</td>'
+                f'<td class="num">{esc(_fmt_num(family.get("floor", 0)))}</td>'
+                f'<td>{esc(state)}</td>'
+                "</tr>"
+            )
+        families = (
+            '<table class="per-screen"><caption>By question family</caption>'
+            "<thead><tr><th>Family</th><th>Labels</th><th>Calibration error</th>"
+            f'<th>Floor</th><th>To fit</th></tr></thead><tbody>{"".join(rows)}'
+            "</tbody></table>"
+            if rows
+            else '<p class="empty">No question family has a label yet.</p>'
+        )
+
+        disputed = tenant.get("disputed_deterministic") or []
+        if disputed:
+            # Deliberately not called a defect. A deterministic finding is
+            # recomputable from the trace, so a dismissal here does not settle
+            # whether the analyzer was wrong — it says the two disagree, and
+            # §4.3 is explicit that a well-built safeguard reported as a bug is
+            # what makes an engineering reader dismiss the whole report.
+            disagree = (
+                '<h3>Dismissed, and raised with no model opinion</h3>'
+                '<p class="where-blurb">These findings came from the '
+                "deterministic analyzer, so there is no model judgment to "
+                "calibrate — the disagreement is between a person and the "
+                "analyzer. Worth reading as an argument about the metric rather "
+                "than as a mistake by either side.</p>"
+                '<ul class="where-list">'
+                + "".join(
+                    f'<li><span data-quoted>{esc(d.get("screen", ""))}</span> — '
+                    f"{esc(d.get('summary', ''))}</li>"
+                    for d in disputed
+                )
+                + "</ul>"
+            )
+        else:
+            disagree = (
+                '<p class="empty">No deterministic finding has been dismissed. '
+                "That is either agreement or no labels yet on this tenant.</p>"
+            )
+
+        blocks.append(
+            '<section class="cal-tenant">'
+            f'<h2><span data-quoted>{esc(name)}</span></h2>'
+            f'<p class="where-blurb">{esc(_fmt_num(tenant.get("confirmed", 0)))} '
+            f'confirmed, {esc(_fmt_num(tenant.get("dismissed", 0)))} dismissed, of '
+            f'{esc(_fmt_num(tenant.get("total", 0)))} labels on this tenant. '
+            f'{esc(_fmt_num(tenant.get("labelled_deterministic", 0)))} of those '
+            "findings were deterministic and "
+            f'{esc(_fmt_num(tenant.get("labelled_model", 0)))} carried a model '
+            "judgment.</p>"
+            f"{families}{disagree}</section>"
+        )
+
+    orphans = info.get("orphans", 0)
+    orphan_note = (
+        f'<p class="empty">{esc(_fmt_num(orphans))} label(s) name a finding that '
+        "is no longer in the store, so they decide nothing. A label stream that "
+        "shrinks as runs are pruned is worth knowing about.</p>"
+        if orphans
+        else ""
+    )
+
+    return _finish(
+        _shell(
+            "Calibration — ClickThrough",
+            _page_head(
+                "Calibration",
+                "what the labels say about the model's confidence",
+                crumbs=[("Projects", "/")],
+            ),
+            "<main>"
+            + f'<p class="where-blurb">{esc(_fmt_num(total))} labels over '
+            f'{esc(_fmt_num(len(tenants)))} tenant(s), against a floor of '
+            f"{esc(_fmt_num(minimum))} per question family. Calibration error is "
+            "shown per family and never averaged across them: §7 exists because "
+            "the error runs in different directions by family, and one figure "
+            "would hide exactly that.</p>"
+            + orphan_note
+            + "".join(blocks)
+            + "</main>",
+            active="/settings",
+        )
+    )
+
+
 def render_setup(
     info: dict[str, Any], *, error: str = "", notice: str = ""
 ) -> str:
@@ -1657,6 +1907,20 @@ def render_setup(
         "any report.</p>"
     )
 
+    # The other half of "how it runs": the labels left on findings are what fits
+    # the model's confidence, and this is the page that says how far that has
+    # got. Linked rather than made a fourth nav entry, because it is a thing you
+    # check once there is something to check.
+    calibration = (
+        '<section class="cal-link"><h2>Calibration</h2>'
+        '<p class="field-h">Verdicts left on findings are the ground truth the '
+        "model's confidence is fitted against (§7). The calibration page says "
+        "how many have been collected, how close each question family is to "
+        "being fitted, and which deterministic findings have been disputed."
+        '</p><p><a class="btn" href="/calibration">Open calibration</a></p>'
+        "</section>"
+    )
+
     browser_body = (
         '<p class="ok-line">The browser substrate is available.</p>'
         if info.get("browser_present")
@@ -1706,6 +1970,7 @@ def render_setup(
         + f'<h3>Stored settings</h3><dl class="kv setup-kv">{"".join(stored)}</dl>'
         + "</section>"
         + '<section><h2>Browser</h2>' + browser_body + interpreter + "</section>"
+        + calibration
         + '<section><h2>Commands</h2>' + commands + "</section>"
         + "</main>"
     )
@@ -1723,18 +1988,24 @@ def render_run(
     *,
     live: dict[str, Any] | None = None,
     job: dict[str, Any] | None = None,
+    screen: str = "overview",
 ) -> str:
-    """One run: what it did, what it found, and its state right now.
+    """One screen of one run: what it did, what it found, and its state right now.
 
     The definition of the run batch and the live view meet here rather than in
     two pages, so watching a run and reviewing it are the same place. The report
-    body is the served artifact's (:func:`_report_sections`); only the chrome and
-    the live panel are added.
+    body is the served artifact's (:func:`_report_sections`), narrowed to the
+    sections this screen owns; only the chrome, the tab strip and the live panel
+    are added. `RUN_SCREENS` is the set of screens, and `SCREEN_SECTIONS` says
+    which sections each one shows.
 
     ``blob`` is None for a batch that never produced a trace — a run that failed
     to start before writing anything. That page is the job's own state and an
     honest account of the absence, not an empty report.
     """
+    if screen not in SCREEN_SECTIONS:
+        screen = "overview"
+
     if blob is None:
         goal = meta.get("goal") or meta.get("id") or "Run"
         head = (
@@ -1750,15 +2021,28 @@ def render_run(
         )
 
     scenario = blob.get("scenario") or {}
+    scenario_id = str(scenario.get("id") or meta.get("id") or "")
     goal = scenario.get("goal") or meta.get("goal") or meta.get("id") or "Run"
-    head = _crumb_html([("Projects", "/")]) + "".join(_report_header(blob))
+    sections = _report_sections(blob, SCREEN_SECTIONS[screen])
+    head = (
+        _crumb_html([("Projects", "/")])
+        + "".join(_report_header(blob, notices=screen == "overview"))
+        + _run_tabs(scenario_id, screen)
+    )
 
-    main = [_job_banner(job), _live_section(live, job), *_report_sections(blob)]
+    main = []
+    if screen == "overview":
+        # Only the overview carries the live panel and the job's own state. They
+        # are about the batch as a whole and would be repeated on every screen.
+        main += [_job_banner(job), _live_section(live, job)]
+    if not sections:
+        main.append(_empty_screen(screen))
+    main += sections
     body = "<main>" + "".join(main) + "</main>"
 
     script = _json_script(blob) + f"<script>{_JS}</script>"
     body_attrs = ""
-    if live is not None:
+    if live is not None and screen == "overview":
         script += f"<script>{_LIVE_JS_FALLBACK}</script>"
         if live.get("in_progress"):
             body_attrs = (
@@ -1766,7 +2050,8 @@ def render_run(
             )
             script += f"<script>{_LIVE_JS_POLL}</script>"
 
-    title = f"{goal} — ClickThrough"
+    label = next((l for k, l, _ in RUN_SCREENS if k == screen), "Overview")
+    title = f"{goal} — {label} — ClickThrough"
     return _finish(
         _shell(
             title,
@@ -1777,6 +2062,40 @@ def render_run(
             body_attrs=body_attrs,
         )
     )
+
+
+def _empty_screen(screen: str) -> str:
+    """A screen whose section produced nothing, said rather than left blank.
+
+    Each screen owns exactly one thing, and that thing can be absent: a batch
+    with no source review has no findings, an app with one run has no lanes to
+    plot. A blank page under a tab reads as a failure to load, so the screen
+    states which of its inputs is missing and what produces it.
+    """
+    reason = {
+        "findings": (
+            "No source review has been run for this batch, so there are no "
+            "findings to rank. §4.1: the review is the other half of the "
+            "folder's job, and it runs strictly downstream of this trace."
+        ),
+        "swimlane": (
+            "There is nothing to plot. The recurrence view needs runs to "
+            "compare, and this batch has fewer than the view needs — or the "
+            "traces it does have record no screens."
+        ),
+        "playback": (
+            "This batch recorded no steps, so there is nothing to play back."
+        ),
+        "routes": (
+            "There is no route to compare. A necessary path is derived from a "
+            "model of the application, and a folder-and-goal run has none."
+        ),
+        "overview": (
+            "Nothing was measured for this batch. Every run in it is either "
+            "still being written or recorded nothing that can be ranked."
+        ),
+    }.get(screen, "Nothing to show on this screen for this batch.")
+    return f'<section class="screen-empty"><p class="empty">{esc(reason)}</p></section>'
 
 
 def _job_banner(job: dict[str, Any] | None) -> str:
@@ -2911,6 +3230,21 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .infra li{padding:3px 0}
 .infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
 /* E. swimlane */
+.run-tabs{
+  max-width:1060px;margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
+  gap:var(--spacing-03);border-bottom:1px solid var(--line);
+}
+.run-tab{
+  font-size:13px;color:var(--text-secondary);text-decoration:none;
+  padding:6px 12px;border-radius:var(--border-radius-small);
+  border:1px solid transparent;
+}
+.run-tab:hover{background:var(--background-hover);color:var(--text-primary)}
+.run-tab.is-current{
+  color:var(--accent-ink);background:var(--accent-soft);
+  border-color:var(--border-subtle-00);font-weight:600;
+}
+.screen-empty{max-width:1060px;margin:0 auto;padding:24px}
 .where-blurb{font-size:12px;color:var(--muted);margin:0 0 10px;max-width:78ch}
 .where h3{font-size:13px;margin:18px 0 2px}
 .where-list{margin:0;padding-left:18px;font-size:13px;color:var(--ink-2)}

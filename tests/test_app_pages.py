@@ -27,9 +27,11 @@ from clickthrough.orchestrator import run_scenario
 from clickthrough.report import app as pages
 from clickthrough.report.html import (
     NAV,
+    RUN_SCREENS,
     FORBIDDEN_UI_WORDS,
     _CSS,
     _analytics_html,
+    render_calibration,
     render_new,
     render_run,
     render_runs,
@@ -466,7 +468,24 @@ class ServedWorkspace(unittest.TestCase):
             "/run/explore-create-a-workspace-claude-computer-use-chromium-00"
         )
         self.assertEqual(status, 200)
-        self.assertIn("Annotated playback", body)
+        # The bare run URL is the overview; the other screens hang off it.
+        self.assertIn("run-tabs", body)
+
+    def test_every_screen_of_a_run_is_served(self):
+        """The sections are places now, not anchors on one long page."""
+        base = "/run/explore-create-a-workspace-claude-computer-use-chromium-00"
+        for name, label, _ in RUN_SCREENS:
+            path = base if name == "overview" else f"{base}/{name}"
+            status, body = self._get(path)
+            self.assertEqual(status, 200, f"{path} was not served")
+            self.assertIn(f">{label}</a>", body, f"{path} does not mark {label}")
+
+    def test_an_unknown_screen_is_not_found(self):
+        status, body = self._get(
+            "/run/explore-create-a-workspace-claude-computer-use-chromium-00/nope"
+        )
+        self.assertEqual(status, 404)
+        self.assertIn("Overview", body, "the error does not say what the screens are")
 
     def test_an_unknown_run_is_not_found(self):
         self.assertEqual(self._get("/run/no-such-run")[0], 404)
@@ -736,11 +755,32 @@ class ThePageSaysWhereToLook(unittest.TestCase):
         self.assertIn('id="where"', page)
         self.assertIn("Where to look", page)
 
-    def test_the_analytics_come_before_the_statistics_strip(self):
-        """It answers "which screen do I open", which is the first question."""
+    def test_where_to_look_is_the_overview_and_findings_is_its_own_screen(self):
+        """It answers "which screen do I open", which is the first question.
+
+        It used to sit above the findings on one long page. Both are screens
+        now, so the claim is about which screen owns which section rather than
+        about the order of two headings.
+        """
         store = _store()
-        page = render_run(self._blob(store), pages.run_meta(store, "upgrade_workspace"))
-        self.assertLess(page.index('id="where"'), page.index('id="findings"'))
+        blob = self._blob(store)
+        meta = pages.run_meta(store, "upgrade_workspace")
+        overview = render_run(blob, meta, screen="overview")
+        self.assertIn('id="where"', overview)
+        self.assertNotIn('id="findings"', overview)
+        findings = render_run(blob, meta, screen="findings")
+        self.assertIn('id="findings"', findings)
+        self.assertNotIn('id="where"', findings)
+
+    def test_a_screen_carries_its_own_heading_and_the_tabs(self):
+        store = _store()
+        blob = self._blob(store)
+        findings = render_run(
+            blob, pages.run_meta(store, "upgrade_workspace"), screen="findings"
+        )
+        self.assertIn("Ranked findings", findings)
+        self.assertIn('class="run-tab is-current"', findings)
+        self.assertIn("Overview", findings, "the way back is not on the page")
 
     def test_a_rate_is_never_shown_without_its_denominator(self):
         store = _store()
@@ -809,6 +849,28 @@ class ThePageSaysWhereToLook(unittest.TestCase):
             self.assertIn(f'<code data-quoted>{screen["screen"]}</code>', page)
 
 
+    def test_the_notices_explain_the_run_once_and_the_caveat_everywhere(self):
+        """Five copies of the preamble is five paragraphs before the content.
+
+        The caveat is different: every screen shows figures, and §1.2 is not a
+        property of one page.
+        """
+        store = _store()
+        blob = self._blob(store)
+        meta = pages.run_meta(store, "upgrade_workspace")
+        overview = render_run(blob, meta, screen="overview")
+        swimlane = render_run(blob, meta, screen="swimlane")
+        self.assertIn("What these figures are", swimlane)
+        self.assertIn("What these figures are", overview)
+        notices = len(re.findall(r"What this run is", overview))
+        if notices:
+            self.assertEqual(
+                len(re.findall(r"What this run is", swimlane)),
+                0,
+                "the page-level notices were repeated on a later screen",
+            )
+
+
 class TheBreadcrumbSaysWhatTheNavSays(unittest.TestCase):
     def test_every_crumb_home_uses_the_nav_word(self):
         """A crumb is a link to a named place, so it has to use that name.
@@ -863,3 +925,167 @@ class TheModifierClassesDoNotLeak(unittest.TestCase):
     def test_the_structural_tag_rule_is_scoped_to_the_finding_head(self):
         self.assertIn(".finding-head>.structural{", _CSS)
         self.assertNotIn("\n.structural{", _CSS)
+
+
+# --------------------------------------------------------------------------
+# Calibration — the labels, read back (§7, SCREENS.md §9)
+# --------------------------------------------------------------------------
+
+
+def _labelled_store(
+    store: TraceStore,
+    *,
+    tenant: str = "acme",
+    verdicts: tuple[str, ...] = ("confirmed", "dismissed"),
+):
+    """A store with one run, two findings, and a verdict left on one of each.
+
+    Built by hand rather than by running the pipeline: findings come from the
+    source review, which needs a model and a folder, and what is under test here
+    is the join from a label back to a finding and its question family.
+
+    ``verdicts[0]`` is left on the finding with no model judgment and
+    ``verdicts[1]`` on the one carrying a judgment, which is what lets a test
+    reach the "dismissed a deterministic finding" branch.
+    """
+    from clickthrough.schema import Finding, Judgment, JudgmentKind, Label, Provenance
+
+    scenario = scenario_for(folder=tempfile.mkdtemp(), goal="do a thing")
+    store.save_scenario(scenario)
+    run_id = f"{scenario.id}-claude-computer-use-chromium-00"
+    store.save_run(
+        Run(
+            id=run_id,
+            scenario_id=scenario.id,
+            agent_model="claude-computer-use",
+            substrate="chromium",
+            started_at="2030-01-01T10:00:00+00:00",
+            outcome=Outcome.GOAL_REACHED,
+        )
+    )
+
+    plain = Finding(
+        id="f-deterministic",
+        tenant_id=tenant,
+        kind="unnecessary_click",
+        screen_ref="/step/one",
+        summary="the agent pressed a control that changed nothing",
+        severity=0.5,
+    )
+    judged = Finding(
+        id="f-modelled",
+        tenant_id=tenant,
+        kind="comprehension_failure",
+        screen_ref="/step/two",
+        summary="the screen did not say what it was for",
+        severity=0.4,
+        judgments=[
+            Judgment(
+                kind=JudgmentKind.ATTRIBUTABILITY,
+                step_index=0,
+                value="app_communicated_poorly",
+                confidence=0.8,
+                model_identity="judge",
+                model_version="test",
+                question_id="q1",
+                provenance=Provenance.JUDGE,
+            )
+        ],
+    )
+    store.save_findings(run_id, [plain, judged])
+
+    for index, verdict in enumerate(verdicts):
+        store.save_label(
+            Label(
+                finding_id="f-modelled" if index else "f-deterministic",
+                tenant_id=tenant,
+                verdict=verdict,
+                labelled_at="2030-01-01T11:00:00+00:00",
+                labeller="test",
+            )
+        )
+    return scenario
+
+
+class TheCalibrationPageReadsTheLabelsBack(unittest.TestCase):
+    def test_a_store_with_no_labels_says_so_and_what_produces_them(self):
+        store = _store()
+        info = pages.calibration_info(store)
+        self.assertEqual(info["labels"], 0)
+        page = render_calibration(info)
+        self.assertIn("No labels have been left", page)
+        self.assertIn("Findings screen", page, "the page does not say where to leave one")
+
+    def test_the_labels_are_counted_by_verdict(self):
+        store = _store()
+        _labelled_store(store)
+        info = pages.calibration_info(store)
+        self.assertEqual(info["labels"], 2)
+        tenant = info["tenants"][0]
+        self.assertEqual(tenant["tenant"], "acme")
+        self.assertEqual(tenant["confirmed"], 1)
+        self.assertEqual(tenant["dismissed"], 1)
+
+    def test_the_question_family_comes_from_the_finding_not_the_label(self):
+        """A label carries a verdict. What it is *about* is the finding's judgment."""
+        store = _store()
+        _labelled_store(store)
+        info = pages.calibration_info(store)
+        families = {f["family"] for f in info["tenants"][0]["families"]}
+        self.assertEqual(families, {"attributability"})
+
+    def test_a_family_below_the_floor_is_reported_as_needing_more(self):
+        store = _store()
+        _labelled_store(store)
+        info = pages.calibration_info(store)
+        family = info["tenants"][0]["families"][0]
+        self.assertFalse(family["ready"])
+        self.assertEqual(family["needed"], info["min_labels"] - family["n_labels"])
+        page = render_calibration(info)
+        self.assertIn("more", page)
+
+    def test_a_dismissed_finding_with_no_model_opinion_is_called_out(self):
+        """The one disagreement with no model opinion to blame. §5, §4.3.
+
+        It is listed as an argument about the metric rather than as a defect,
+        because a deterministic finding is recomputable from the trace and a
+        dismissal does not settle which side was wrong.
+        """
+        store = _store()
+        _labelled_store(store, verdicts=("dismissed", "confirmed"))
+        info = pages.calibration_info(store)
+        disputed = info["tenants"][0]["disputed_deterministic"]
+        self.assertEqual([d["finding_id"] for d in disputed], ["f-deterministic"])
+        page = render_calibration(info)
+        self.assertIn("raised with no model opinion", page)
+        self.assertIn("/step/one", page)
+        # The finding that carried a judgment was confirmed, so it is not a
+        # dispute — and the page must not list it as one.
+        self.assertNotIn("/step/two", page)
+
+    def test_every_family_is_shown_and_none_is_averaged_away(self):
+        store = _store()
+        _labelled_store(store)
+        page = render_calibration(pages.calibration_info(store))
+        self.assertIn("attributability", page)
+        self.assertIn("never averaged", page)
+
+    def test_the_page_is_reachable_and_says_what_it_costs_to_earn(self):
+        store = _store()
+        _labelled_store(store)
+        page = render_calibration(pages.calibration_info(store))
+        self.assertIn("50", page, "the floor is not stated")
+
+    def test_an_error_over_one_label_is_withheld_rather_than_shown(self):
+        """An error over one pair is not an error.
+
+        The same rule as `analytics.MIN_STEPS_TO_RANK`: a figure nobody should
+        act on is worse on a page than no figure, because it travels.
+        """
+        store = _store()
+        _labelled_store(store)
+        info = pages.calibration_info(store)
+        self.assertIsNotNone(info["tenants"][0]["families"][0]["ece"])
+        page = render_calibration(info)
+        self.assertIn("too few labels to measure", page)
+        self.assertNotIn("18%", page)

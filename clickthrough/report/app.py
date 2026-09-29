@@ -565,6 +565,136 @@ def build_live(store: TraceStore, scenario_id: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 
 
+def calibration_info(store: TraceStore) -> dict[str, Any]:
+    """What the labels collected so far say about the model's confidence. §7.
+
+    The feedback loop, read back. A label is a verdict left on a finding —
+    confirmed or dismissed — and it is the only ground truth this product has
+    that did not come from a model. §7 turns those into a slope and a floor per
+    question family, and this is the page that says whether that has happened
+    yet and how close each family is.
+
+    Two things it deliberately does not do. It does not average the families
+    into one trustworthiness figure, because the whole point of §7 is that
+    calibration error runs in different directions by question family and a
+    single number hides exactly that. And it does not call a label ground truth
+    about the *observation*: a dismissed finding disputes the interpretation of
+    what the agent did, never the fact that it did it, which is the determinism
+    seam again (§5) and the reason facts are never calibrated.
+    """
+    from ..calibration import (
+        DEFAULT_FLOOR,
+        MIN_LABELS,
+        CalibrationStore,
+        expected_calibration_error,
+        observations_from_labels,
+    )
+
+    labels = store.load_labels()
+    profiles = CalibrationStore(store.root / "calibration")
+
+    # A label names a finding, and the finding is what says which question
+    # family the verdict is about. A finding that is no longer in the store —
+    # its run was pruned — leaves a label that decides nothing, which is
+    # counted rather than dropped, because a shrinking label stream is worth
+    # seeing.
+    judgments: dict[str, list[tuple[str, float]]] = {}
+    findings: dict[str, Any] = {}
+    for label in labels:
+        if label.finding_id in findings:
+            continue
+        finding = store.find_finding(label.finding_id)
+        if finding is None:
+            continue
+        findings[label.finding_id] = finding
+        judgments[label.finding_id] = [
+            (j.kind.value, float(j.confidence)) for j in finding.judgments
+        ]
+
+    orphans = sum(1 for label in labels if label.finding_id not in findings)
+
+    by_tenant: dict[str, list[Any]] = {}
+    for label in labels:
+        by_tenant.setdefault(label.tenant_id or "", []).append(label)
+
+    # A tenant may have a fitted profile and no labels in this store — the
+    # labels were left somewhere else, or the store was pointed at a different
+    # directory. Its profiles are still worth showing, so tenants come from
+    # both sides.
+    for path in sorted(profiles.root.glob("*__*.json")):
+        by_tenant.setdefault(path.name.split("__", 1)[0], [])
+
+    tenants: list[dict[str, Any]] = []
+    for tenant in sorted(by_tenant):
+        tenant_labels = list(by_tenant[tenant])
+        pairs = observations_from_labels(tenant_labels, judgments)
+        stored = profiles.load_all(tenant) if tenant else {}
+
+        families = []
+        for family in sorted(set(pairs) | set(stored)):
+            profile = stored.get(family)
+            n_labels = len(pairs.get(family, ()))
+            if profile is not None:
+                n_labels = max(n_labels, int(profile.n_labels))
+            ece = profile.ece if profile is not None else None
+            live = expected_calibration_error(pairs.get(family, ()))
+            families.append(
+                {
+                    "family": family,
+                    "n_labels": n_labels,
+                    "needed": max(0, MIN_LABELS - n_labels),
+                    "ready": n_labels >= MIN_LABELS,
+                    "ece": live if live is not None else ece,
+                    "ece_fitted": ece,
+                    "floor": profile.floor if profile is not None else DEFAULT_FLOOR,
+                }
+            )
+
+        # The disagreement the page exists to show: a finding the *deterministic*
+        # analyzer raised that a person dismissed. It has no model opinion to
+        # blame, so it is the one case where the proxy itself was wrong.
+        def deterministic(finding: Any) -> bool:
+            return not finding.judgments
+
+        disputed = [
+            {
+                "finding_id": label.finding_id,
+                "summary": str(findings[label.finding_id].summary),
+                "kind": str(findings[label.finding_id].kind),
+                "screen": str(findings[label.finding_id].screen_ref),
+            }
+            for label in tenant_labels
+            if label.verdict == "dismissed"
+            and label.finding_id in findings
+            and deterministic(findings[label.finding_id])
+        ]
+
+        # Only findings somebody labelled, which is why these two are named for
+        # that rather than for what the analyzer raised.
+        labelled = [f for f in findings.values() if f.tenant_id == tenant]
+        tenants.append(
+            {
+                "tenant": tenant,
+                "total": len(tenant_labels),
+                "confirmed": sum(1 for x in tenant_labels if x.verdict == "confirmed"),
+                "dismissed": sum(1 for x in tenant_labels if x.verdict == "dismissed"),
+                "families": families,
+                "disputed_deterministic": disputed,
+                "labelled_deterministic": sum(1 for f in labelled if deterministic(f)),
+                "labelled_model": sum(1 for f in labelled if not deterministic(f)),
+            }
+        )
+
+    return {
+        "labels": len(labels),
+        "orphans": orphans,
+        "min_labels": MIN_LABELS,
+        "default_floor": DEFAULT_FLOOR,
+        "tenants": tenants,
+        "calibration_dir": str(profiles.root),
+    }
+
+
 def setup_info() -> dict[str, Any]:
     """The model configuration a run will use, and whether a run can start.
 

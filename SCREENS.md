@@ -10,9 +10,17 @@ while holding this tool.** "What is wrong with my page" is not answerable and is
 not here. "Which screen cost the most steps, and what did the agent do there" is
 answerable, and is.
 
-Six of these exist. Four do not, and they are marked so, because a screen
-described as if it were built is the same problem as a seam documented as if it
-were finished.
+All ten exist. An earlier draft of this said four did not, and it was wrong: the
+findings, the playback and the swimlane were already rendered as sections of the
+run page. They were sections of a single document about seventeen thousand pixels
+long, which is why they read as absent — "playback" and "swimlane" were things a
+reader scrolled past rather than places they went. They are screens now
+(`RUN_SCREENS`), reached from a tab strip on the run page, and each shows the
+section it owns and nothing else.
+
+A screen described as if it were built is the same problem as a seam documented
+as if it were finished, which is why the correction is written down rather than
+quietly folded in.
 
 ---
 
@@ -77,9 +85,10 @@ decision that followed.
 
 ## 5. Where to look — the analytics, per screen
 
-**Exists**, as a section at the top of a run's page (`#where`), not as its own
-route. `clickthrough/analytics.py` defines it, `report/data.py` puts it in the
-blob and `report/html.py:_analytics_html` renders it.
+**Exists** (`/run/<id>`, the overview). `clickthrough/analytics.py` defines it,
+`report/data.py` puts it in the blob and `report/html.py:_analytics_html` renders
+it. It is the overview because it answers the first question, and the statistics
+strip sits under it for the same reason.
 
 **The question.** I have three hours. Which screen do I open first.
 
@@ -102,8 +111,7 @@ page is, and before the statistics strip.
 
 ## 6. Findings — ranked, each with its evidence
 
-**Partly exists.** Findings render inside a run's report. There is no place that
-ranks them across a batch.
+**Exists** (`/run/<id>/findings`), with the two buttons that feed calibration.
 
 **The question.** What is wrong, worst first, and how sure is anybody.
 
@@ -117,7 +125,7 @@ engineering reader dismiss the entire report.
 
 ## 7. The recurrence swimlane — one scenario, N runs
 
-**Does not exist**, and §8.4 specifies it.
+**Exists** (`/run/<id>/swimlane`). §8.4 specifies it.
 
 **The question.** Is this the interface, or is this one model on one afternoon.
 
@@ -135,7 +143,7 @@ screen has to say which.
 
 ## 8. Playback — the run, replayed
 
-**Does not exist**, and §8.3 specifies it.
+**Exists** (`/run/<id>/playback`). §8.3 specifies it.
 
 **The question.** Show me the moment it went wrong.
 
@@ -149,22 +157,30 @@ it is a reading task rather than a chart.
 
 ## 9. Calibration — what the labels say about the analyzer
 
-**Does not exist.** §7 and §2.9 specify it, and `clickthrough/**` has the
-calibration store behind `Fact`/`Judgment`.
+**Exists** (`/calibration`), reachable from Settings and from the note under a
+finding's two buttons. §7 and §2.9 specify it.
 
-**The question.** Can I trust the deterministic number, or is it noise.
+**The question.** Can I trust the number, or is it noise.
 
-**What it shows.** The labels left on findings, and the agreement between them
-and the deterministic analyzer's verdict. This is §3 asked with the answer known:
-the proxy and a judgement, side by side, never averaged. If they disagree, the
-proxy is what has to be explained.
+**What it shows.** Per tenant and per question family: how many labels have been
+left, how many more before that family is fitted, the floor, and the calibration
+error — withheld below the floor, because an error over one pair is not an error
+and a figure nobody should act on travels anyway. Then the deterministic findings
+a person dismissed, listed separately, because those have no model opinion to
+blame and are an argument about the metric rather than a mistake by either side.
+
+**What it is not.** It is not a trustworthiness score. Calibration error runs in
+different directions by question family, which is the entire reason §7 is
+per-family, and averaging it would hide exactly that.
 
 ---
 
 ## 10. Handoff — the analysis as a document
 
-**Exists as a file** (`clickthrough/report/markdown.py` writes one per run), not
-as a screen.
+**Exists as a file and a served document** (`clickthrough/report/markdown.py`
+writes one per run and `/analysis.md` serves it), reached by the copy button on a
+run. It is deliberately not a screen of its own: it is the same content as a
+document, and its destination is another application entirely.
 
 **The question.** How do I get this into the session where I will actually fix
 it.
