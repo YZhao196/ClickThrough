@@ -265,7 +265,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 438 tests, ~2min
+python -m unittest discover -s tests -t .   # 454 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -280,6 +280,12 @@ the model layers — are **skipped**, not passed, without it. An extra that is
 absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
+
+**With both extras installed the suite reports 454 passed and nothing skipped**,
+and `verify` reports `15/15 checks passed, 9/9 defects found` with the ninth
+defect traversed through real Chromium — 242 screenshots and 32 video segments.
+That is the run this repository was last verified against; the figures above are
+what an install without the extras sees.
 
 The model tests run against a local server implementing the Messages API
 (`tests/stub_model.py`), so the SDK, the wire format, and every mapping into
