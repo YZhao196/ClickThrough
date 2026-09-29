@@ -32,6 +32,7 @@ from clickthrough.report.html import (
     _CSS,
     _analytics_html,
     render_calibration,
+    render_projects,
     render_new,
     render_run,
     render_runs,
@@ -1089,3 +1090,70 @@ class TheCalibrationPageReadsTheLabelsBack(unittest.TestCase):
         page = render_calibration(info)
         self.assertIn("too few labels to measure", page)
         self.assertNotIn("18%", page)
+
+
+class EveryControlLooksLikeOne(unittest.TestCase):
+    """A control that does not look like one is found by accident or not at all.
+
+    These are structural checks on the markup and the stylesheet rather than
+    appearance tests: what can be asserted here is that the affordance exists and
+    that nothing has been given a style that removes it.
+    """
+
+    def test_a_thumbnail_says_it_opens(self) -> None:
+        """It is a picture in a box. Nothing about a screenshot says "Enlarge"."""
+        page = render_projects(
+            [
+                _FakeProject(
+                    id="p", name="An App", where="C:/an-app",
+                    preview_ref="runs/x/steps/0.png",
+                )
+            ]
+        )
+        self.assertIn('class="preview preview-open"', page)
+        self.assertIn('<span class="preview-hint" aria-hidden="true">Enlarge</span>', page)
+        self.assertIn(".preview-hint{", _CSS)
+
+    def test_a_thumbnail_with_nothing_to_show_is_not_a_button(self) -> None:
+        page = render_projects([_FakeProject(id="p", name="An App", where="C:/an-app")])
+        card = page.split('<li class="project-card"', 1)[1].split("</li>", 1)[0]
+        self.assertIn('class="preview preview-empty"', card)
+        self.assertNotIn("<button", card, "a control that opens nothing was offered")
+
+    def test_the_base_button_reacts_to_the_pointer(self) -> None:
+        """A border and a background alone read as a chip, not a control."""
+        self.assertIn(".btn:hover{", _CSS)
+        self.assertIn(".btn:active{", _CSS)
+
+    def test_a_link_used_as_a_button_is_drawn_as_one(self) -> None:
+        """Cancel, Open calibration and Watch the live view are anchors, not buttons.
+
+        They sit where a button goes, so they are drawn as one — otherwise the
+        page asks a reader to know which of two identical-looking things is
+        clickable.
+        """
+        self.assertIn("a.btn{", _CSS)
+        page = render_setup(pages.setup_info())
+        self.assertIn('class="btn" href="/calibration"', page)
+
+    def test_plain_links_underline_on_hover(self) -> None:
+        self.assertIn("a:hover{text-decoration:underline}", _CSS)
+
+    def test_a_disclosure_keeps_its_marker(self) -> None:
+        self.assertIn("summary::marker{", _CSS)
+
+
+class _FakeProject:
+    """Enough of a project to render one card."""
+
+    def __init__(self, *, id, name, where, preview_ref="", live_run_id=""):
+        self.id = id
+        self.name = name
+        self.where = where
+        self.preview_ref = preview_ref
+        self.live_run_id = live_run_id
+        self.run_count = 1
+        self.in_progress = 0
+        self.last_when = "2026-01-01T00:00:00+00:00"
+        self.newest = {"id": "s"}
+

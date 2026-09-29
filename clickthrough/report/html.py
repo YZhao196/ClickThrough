@@ -1266,7 +1266,7 @@ def _watch_banner(watching: int) -> str:
     return (
         '<div class="watch-banner" role="note"><strong>Happening now.</strong> '
         f"{esc(str(watching))} {noun} being written to the trace store. "
-        '<a href="/watch">Watch the live view</a>.</div>'
+        '<a class="btn" href="/watch">Watch the live view</a></div>'
     )
 
 
@@ -1421,7 +1421,7 @@ def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
         watch = (
             '<div class="watch-banner" role="note"><strong>Happening now.</strong> '
             f'{esc(str(watching))} {noun} being written to the trace store. '
-            '<a href="/watch">Watch the live view</a>.</div>'
+            '<a class="btn" href="/watch">Watch the live view</a></div>'
         )
     head = _page_head(
         "Runs",
@@ -1457,11 +1457,16 @@ def _preview_html(*, ref: str, live_run_id: str, goal: str, scenario: str = "") 
         else ""
     )
     src = "/artifact?ref=" + quote(ref, safe="")
+    # The affordance is on the button rather than in `content:`, so it is real
+    # text: a screen reader reads it, the §8.1 word guard scans it, and it is
+    # there whether or not the pointer ever arrives. A thumbnail that shows only
+    # a picture is a picture, and nothing about a screenshot says it opens.
     return (
         f'<button type="button" class="preview preview-open"'
         f' data-preview-ref="{esc(ref)}" data-preview-scenario="{esc(scenario)}"'
         f' aria-label="{esc(label)}"{live}>'
         f'<img class="preview-shot" src="{esc(src)}" alt="" loading="lazy" decoding="async">'
+        '<span class="preview-hint" aria-hidden="true">Enlarge</span>'
         "</button>"
     )
 
@@ -3151,7 +3156,22 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .marker-note .sub.data{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word}
 .marker-note .reasoning{font-style:italic}
 .finding-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
-.btn{font:inherit;font-size:13px;padding:5px var(--spacing-05);border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);background:var(--layer-01);color:var(--text-primary);cursor:pointer}
+/* A control has to look like one. `.btn` carried a border and a background but
+   no reaction to the pointer, so "Copy for Claude" and "Cancel" read as static
+   chips until they were clicked. Hover and active states are what make a
+   rectangle a button; the motion token keeps the change from being a flicker. */
+.btn{
+  font:inherit;font-size:13px;padding:5px var(--spacing-05);
+  border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);
+  background:var(--layer-01);color:var(--text-primary);cursor:pointer;
+  transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
+}
+.btn:hover{background:var(--background-hover);border-color:var(--border-strong-01)}
+.btn:active{background:var(--background-active)}
+/* A link in the place a button goes — "Cancel", "Open calibration", "Watch the
+   live view" — is a button to anybody looking at it, so it is drawn as one. */
+a.btn{display:inline-block;text-decoration:none}
+a.btn:hover{text-decoration:none}
 .btn.confirm{border-color:var(--ok);color:var(--ok)}
 .btn.confirm:hover{background:var(--ok-bg)}
 .btn.dismiss{border-color:var(--line);color:var(--muted)}
@@ -3300,6 +3320,17 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .scenario-goal{color:var(--ink-2)}
 .scenario-links a{color:var(--muted);font-size:12px}
 a{color:var(--accent-ink)}
+/* Coloured text is not self-evidently a link, and this product has links that
+   sit in prose — "Watch the live view", the commands under a notice. The
+   underline appears on hover and only there, so a page of text is still a page
+   of text; the components that are buttons or tabs opt out by declaring their
+   own decoration, and they do. */
+a:hover{text-decoration:underline}
+/* A disclosure is a control too. The marker is drawn explicitly rather than
+   left to the user-agent, because `list-style:none` anywhere above it removes
+   the triangle and leaves a line of text that opens when clicked. */
+summary{cursor:pointer}
+summary::marker{color:var(--accent-ink)}
 /* live view */
 /* Banner, variant ‘success’: something is happening and it is going well. */
 .watch-banner{margin-top:var(--spacing-03);padding:var(--spacing-05);border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-success);border-radius:var(--border-radius-medium);background:var(--layer-01)}
@@ -3451,8 +3482,18 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .project-name a:hover{text-decoration:underline}
 .project-where{margin:0 0 6px;font-size:12px;color:var(--muted);word-break:break-all}
 .project-facts,.project-when{margin:0;font-size:12px;color:var(--muted)}
-.preview{display:block;width:132px;height:88px;padding:0;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--layer-accent-01);overflow:hidden}
+.preview{display:block;width:132px;height:88px;padding:0;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--layer-accent-01);overflow:hidden;position:relative}
 .preview-open{cursor:zoom-in}
+.preview-open:hover,.preview-open:focus-visible{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:1px}
+/* Always visible, not on hover. A thumbnail that only admits to being a button
+   once the pointer is over it is a picture until the moment it is not, and the
+   pointer has to arrive somewhere for that to happen. */
+.preview-hint{
+  position:absolute;left:0;right:0;bottom:0;
+  font-size:11px;letter-spacing:0.02em;text-align:center;
+  padding:2px 0;color:#fff;background:rgba(22,22,22,0.62);
+}
+.preview-open:hover .preview-hint,.preview-open:focus-visible .preview-hint{background:var(--accent)}
 .preview-shot{display:block;width:100%;height:100%;object-fit:cover;object-position:top left;animation:ct-fade var(--motion-transition-enter) both}
 /* The run list gains a thumbnail column; every child declares its own place
    already, so the three of them move together. */

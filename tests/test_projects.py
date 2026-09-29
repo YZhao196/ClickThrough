@@ -22,6 +22,7 @@ from clickthrough.report.projects import (
     project_id,
     projects_index,
     target_key,
+    title_for,
 )
 from clickthrough.schema import Scenario
 from clickthrough.target import LaunchError, LaunchSpec
@@ -118,7 +119,7 @@ class Grouping(unittest.TestCase):
                 row("b", folder="C:/new", when="2026-02-01T00:00:00"),
             ]
         )
-        self.assertEqual([p.name for p in found], ["new", "old"])
+        self.assertEqual([p.name for p in found], ["New", "Old"])
 
     def test_a_running_run_is_counted_and_still_ordered_first(self) -> None:
         found = projects_index(
@@ -132,9 +133,14 @@ class Grouping(unittest.TestCase):
         self.assertEqual(found[0].newest["id"], "live")
 
     def test_a_project_is_named_after_its_newest_run(self) -> None:
-        """One target reached two ways is described by the most recent way."""
+        """One target reached two ways is described by the most recent way.
+
+        The name is a title and `where` is the path the machine gave it. Both
+        are shown, because a heading reading "Placeholder" is not enough to
+        find the folder again.
+        """
         found = projects_index([row("older", folder="C:/placeholder", when="2026-01-01")])
-        self.assertEqual(found[0].name, "placeholder")
+        self.assertEqual(found[0].name, "Placeholder")
         self.assertEqual(found[0].where, "C:/placeholder")
 
     def test_find_returns_nothing_for_an_unknown_identifier(self) -> None:
@@ -181,3 +187,56 @@ class TheLauncherAcceptsATarget(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ATargetIsTitledRatherThanRenderedAsAnIdentifier(unittest.TestCase):
+    """The project list is read by a person; the names in it are machine names.
+
+    Rendering `buildnexus-design-system` at the top of a page put an identifier
+    where a heading goes. These are the shapes a name actually arrives in here.
+    """
+
+    def test_separators_and_case_boundaries_become_words(self) -> None:
+        for raw, wanted in (
+            ("buildnexus-design-system", "Buildnexus Design System"),
+            ("my_app", "My App"),
+            ("myApp", "My App"),
+            ("my--app--v2", "My App V2"),
+        ):
+            self.assertEqual(title_for(raw), wanted, raw)
+
+    def test_an_initialism_stays_one(self) -> None:
+        self.assertEqual(title_for("api-client"), "API Client")
+        self.assertEqual(title_for("ui-tests"), "UI Tests")
+
+    def test_a_host_is_one_name_not_words_split_on_dots(self) -> None:
+        """`bbc.co.uk` is a name. Splitting it gives "Bbc Co Uk"."""
+        self.assertEqual(title_for("buildnexus.diy"), "Buildnexus.diy")
+        self.assertEqual(title_for("www.example.co.uk"), "Example.co.uk")
+
+    def test_a_leading_date_is_not_turned_into_three_numbers(self) -> None:
+        self.assertEqual(
+            title_for("2026-09-25-agentic-ux-tester-design"),
+            "2026-09-25 Agentic UX Tester Design",
+        )
+
+    def test_a_run_with_no_target_still_reads_as_a_title(self) -> None:
+        self.assertEqual(title_for(NO_TARGET), "No target")
+        self.assertEqual(title_for(""), "No target")
+
+    def test_the_name_is_a_title_and_the_id_is_unchanged_by_it(self) -> None:
+        """A project URL must not move because its heading improved."""
+        rows = [row("a", folder="C:/buildnexus-design-system")]
+        found = projects_index(rows)
+        self.assertEqual(found[0].name, "Buildnexus Design System")
+        self.assertEqual(
+            found[0].id,
+            project_id(target_key(folder="C:/buildnexus-design-system"),
+                       "buildnexus-design-system"),
+        )
+
+    def test_the_page_shows_the_title_and_the_path_both(self) -> None:
+        """A heading alone loses the string somebody would type to find it."""
+        found = projects_index([row("a", folder="C:/my-app")])
+        self.assertEqual(found[0].name, "My App")
+        self.assertEqual(found[0].where, "C:/my-app")

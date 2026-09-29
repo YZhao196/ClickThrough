@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -100,12 +101,84 @@ def name_for(row: dict[str, Any]) -> str:
     return NO_TARGET
 
 
+# Tokens that are initialisms in every directory name they appear in. Kept
+# short on purpose: guessing "Ai" should be "AI" and "Cad" should not be "CAD"
+# is a coin flip, and a wrong guess is more conspicuous than a plain word.
+_INITIALISMS = frozenset(
+    {
+        "api", "cli", "cms", "crm", "css", "csv", "db", "html", "http", "https",
+        "json", "pdf", "sdk", "sql", "svg", "ui", "url", "ux", "xml",
+    }
+)
+
+
+def _words(raw: str) -> list[str]:
+    """Split an identifier into words, on separators and on case boundaries.
+
+    A folder is named by whoever made it and the conventions do not agree:
+    ``build-nexus``, ``build_nexus`` and ``buildNexus`` are one name written
+    three ways. Splitting on all three is what makes one title out of them.
+    """
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", raw)
+    return [w for w in re.split(r"[^A-Za-z0-9]+", spaced) if w]
+
+
+# A folder named after the day it was made — `2026-09-25-agentic-ux-tester` —
+# is common enough here to be worth recognising, because title-casing it turns
+# the date into three unrelated numbers: "2026 09 25 Agentic UX Tester".
+_LEADING_DATE = re.compile(r"^(\d{4})[-_](\d{2})[-_](\d{2})[-_ ]+(.+)$")
+
+
+def title_for(name: str) -> str:
+    """A target's name as a title rather than as an identifier.
+
+    The project list is read by a person, and every name in it arrives as
+    whatever the machine called it — a folder basename, or a host. Rendering
+    that raw put ``buildnexus-design-system`` at the top of a page as if it were
+    a heading. It is a heading, so it reads like one: "Buildnexus Design System".
+
+    Case is not recovered, because it cannot be. A folder named
+    ``buildnexus`` has thrown away the capital N, and inventing it by matching
+    the name against anything else would be guessing at a brand rather than
+    reading a field.
+    """
+    if not name or name == NO_TARGET:
+        return "No target"
+
+    dated = _LEADING_DATE.match(name)
+    if dated:
+        rest = title_for(dated.group(4))
+        return f"{dated.group(1)}-{dated.group(2)}-{dated.group(3)} {rest}"
+
+    # A host is one name, not words separated by dots: splitting `bbc.co.uk`
+    # would produce "Bbc Co Uk". Its first letter is capitalised and the rest is
+    # left exactly as the site writes it. `www.` carries no meaning and is
+    # dropped, the same way `origin` drops it when deciding what a project is.
+    if "://" not in name and "." in name and " " not in name:
+        host = name[4:] if name.lower().startswith("www.") else name
+        return host[:1].upper() + host[1:]
+
+    out = []
+    for word in _words(name):
+        low = word.lower()
+        if low in _INITIALISMS:
+            out.append(low.upper())
+        elif word.isupper() and len(word) > 1:
+            out.append(word)
+        else:
+            out.append(word[:1].upper() + word[1:])
+    return " ".join(out) if out else name
+
+
 @dataclass
 class Project:
     """One application, and every run pointed at it."""
 
     id: str
     key: str
+    # The target as a title for the heading, and as its own path or address in
+    # `where` — the page shows both, because a title alone loses the string
+    # somebody would type to find it again.
     name: str
     folder: str
     url: str
@@ -168,10 +241,14 @@ def projects_index(rows: Iterable[dict[str, Any]]) -> list[Project]:
     for key, group in grouped.items():
         group.sort(key=lambda r: str(r.get("sort_when") or ""), reverse=True)
         newest = group[0]
-        name = name_for(newest)
+        # The id comes from the identifier, not the title, so a project's URL is
+        # the same whatever the title becomes — and `slug` lowercases and
+        # hyphenates anyway, so the two agree today and are not required to.
+        identifier = name_for(newest)
+        name = title_for(identifier)
         projects.append(
             Project(
-                id=project_id(key, name),
+                id=project_id(key, identifier),
                 key=key,
                 name=name,
                 folder=str(newest.get("folder") or ""),
