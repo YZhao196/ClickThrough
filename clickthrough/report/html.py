@@ -770,6 +770,124 @@ def _report_header(blob: dict[str, Any]) -> list[str]:
     ]
 
 
+def _analytics_html(analytics: dict[str, Any], screen_titles: dict[str, Any]) -> str:
+    """Where to look first. §8.1's statistics, read one screen at a time.
+
+    ``clickthrough/analytics.py`` computes this and ``ANALYTICS.md`` is the
+    reasoning; this renders it. Three rules from that reasoning are load-bearing
+    in the markup:
+
+    - Every rate is shown with its denominator. A bare percentage over four steps
+      and one over forty look identical on a page and are not the same claim.
+    - A screen below the floor is reported and not ranked, in its own table
+      underneath, because a rate over one step is not a rate and ranking it
+      teaches a reader to ignore the ranking.
+    - Screen names and run ids come from the store, so they carry
+      ``data-quoted``: a URL path is not copy this module authored (§8.1).
+    """
+    screens = list(analytics.get("screens") or [])
+    if not screens:
+        return '<p class="empty">No run recorded a step, so there is nothing to rank.</p>'
+
+    by_screen = {str(s.get("screen", "")): s for s in screens}
+    order = [s for s in (analytics.get("hardest") or []) if s in by_screen]
+    unranked = [s for s in screens if s["screen"] not in set(order)]
+    order += [s["screen"] for s in sorted(unranked, key=lambda s: str(s.get("screen", "")))]
+
+    rows = []
+    for name in order:
+        info = by_screen[name]
+        title = str(info.get("title") or "")
+        label = (
+            f'<span data-quoted>{esc(title)}</span> '
+            f'<code data-quoted>{esc(name)}</code>'
+            if title and title != name
+            else f'<code data-quoted>{esc(name)}</code>'
+        )
+        flagged = [] if info.get("rankable") else ['<span class="unranked">too few steps to rank</span>']
+        if info.get("misread"):
+            flagged.append(
+                f'<span class="unranked">{esc(_fmt_num(info["misread"]))} read as something else</span>'
+            )
+        rows.append(
+            "<tr>"
+            f'<td class="where-screen">{label}{" ".join(flagged)}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("reached_by", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("steps", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("no_progress", 0)))} of '
+            f'{esc(_fmt_num(info.get("steps", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_value(info.get("failure_rate"), "percent"))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("longest_visit", 0)))}</td>'
+            "</tr>"
+        )
+    table = (
+        '<table class="per-screen where"><caption>Screen by screen, worst first'
+        "</caption><thead><tr><th>Screen</th><th>Reached by</th><th>Steps</th>"
+        "<th>Changed nothing</th><th>Rate</th><th>Longest stay</th>"
+        f'</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+    )
+
+    return (
+        _where_line(
+            "The first wrong turn, per run",
+            "The earliest step at which the interface stopped communicating. "
+            "Usually the highest-value line on this page.",
+            [
+                (f'<span data-quoted>{esc(run_id)}</span>', f"step {esc(_fmt_num(index))}")
+                for run_id, index in sorted((analytics.get("first_wrong_turn") or {}).items())
+            ],
+            empty="Every run that acted, acted on something that changed.",
+        )
+        + _where_line(
+            "Where runs stopped",
+            "Abandonment is not spread evenly. A screen several runs stopped on is "
+            "the finding regardless of anything else measured here.",
+            [
+                (
+                    f'<span data-quoted>{esc(run_id)}</span>',
+                    f'<span data-quoted>{esc(by_screen.get(screen, {}).get("title") or screen)}</span>',
+                )
+                for run_id, screen in sorted((analytics.get("stopped_at") or {}).items())
+            ],
+            empty="No run stopped anywhere yet.",
+        )
+        + _where_line(
+            "Controls read as something else",
+            "A click carries the description the agent gave of what it was "
+            "pressing, and the substrate knows what was actually under the point. "
+            "Where those disagree, the label failed to communicate — on the exact "
+            "control where it failed.",
+            [
+                (
+                    f'<span data-quoted>{esc(m.get("believed", ""))}</span>',
+                    "was <span data-quoted>{}</span> at step {} ({})".format(
+                        esc(m.get("actual", "")),
+                        esc(_fmt_num(m.get("step", ""))),
+                        f'<span data-quoted>{esc(m.get("run_id", ""))}</span>',
+                    ),
+                )
+                for m in (analytics.get("misreadings") or [])
+            ],
+            empty="No click was described as one thing and labelled another.",
+        )
+        + table
+    )
+
+
+def _where_line(
+    heading: str, blurb: str, pairs: list[tuple[str, str]], *, empty: str
+) -> str:
+    if not pairs:
+        body = f'<p class="empty">{esc(empty)}</p>'
+    else:
+        body = (
+            '<ul class="where-list">'
+            + "".join(f"<li>{left} — {right}</li>" for left, right in pairs)
+            + "</ul>"
+        )
+    return f"<h3>{esc(heading)}</h3><p class=\"where-blurb\">{esc(blurb)}</p>{body}"
+
+
 def _report_sections(blob: dict[str, Any]) -> list[str]:
     """The report's body sections, in the order a reader should meet them.
 
@@ -785,6 +903,19 @@ def _report_sections(blob: dict[str, Any]) -> list[str]:
     trace_only = bool(blob.get("trace_only"))
 
     sections: list[str] = []
+    analytics = blob.get("analytics") or {}
+    if analytics.get("screens"):
+        sections += [
+            '<section id="where"><h2>Where to look '
+            '<span class="hint">screen by screen, worst first — every rate beside '
+            "its denominator</span></h2>",
+            '<p class="where-blurb">Ranked by steps that changed nothing, which is '
+            "the measure of a screen that did not communicate. It describes agents "
+            "and no one else. Read it as a list of places to open, not as a score "
+            "for the application.</p>",
+            _analytics_html(analytics, blob.get("screen_titles") or {}),
+            "</section>",
+        ]
     if modules:
         sections += [
             '<section id="modules"><h2>Statistics <span class="hint">every figure '
@@ -1418,7 +1549,7 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
     head = _page_head(
         "New run",
         "Point the agents at a folder, with a goal",
-        crumbs=[("All runs", "/")],
+        crumbs=[("Projects", "/")],
     )
     body = "<main>" + banners + warning + form + "</main>"
     return _finish(_shell("New run — ClickThrough", head, body, active="/new"))
@@ -1607,7 +1738,7 @@ def render_run(
     if blob is None:
         goal = meta.get("goal") or meta.get("id") or "Run"
         head = (
-            _crumb_html([("All runs", "/")])
+            _crumb_html([("Projects", "/")])
             + '<header class="page-head">'
             + f'<h1><span data-quoted>{esc(goal)}</span></h1>'
             + f'<p class="subtitle data-quoted">{esc(meta.get("folder") or "")}</p>'
@@ -1620,7 +1751,7 @@ def render_run(
 
     scenario = blob.get("scenario") or {}
     goal = scenario.get("goal") or meta.get("goal") or meta.get("id") or "Run"
-    head = _crumb_html([("All runs", "/")]) + "".join(_report_header(blob))
+    head = _crumb_html([("Projects", "/")]) + "".join(_report_header(blob))
 
     main = [_job_banner(job), _live_section(live, job), *_report_sections(blob)]
     body = "<main>" + "".join(main) + "</main>"
@@ -1787,7 +1918,7 @@ def render_watch(payload: dict[str, Any]) -> str:
     head = _page_head(
         "Live runs",
         "Watching the trace store as it is written",
-        crumbs=[("All runs", "/")],
+        crumbs=[("Projects", "/")],
         note="<strong>What this shows.</strong> The newest screen a model was given, "
         "read from the trace store as the run writes it. It describes what a model "
         "did, never a person; a run with no screenshots shows its rendered text "
@@ -1819,7 +1950,7 @@ def render_live(payload: dict[str, Any]) -> str:
     head = _page_head(
         "Live run",
         f"run {run_id}",
-        crumbs=[("All runs", "/"), ("Watch", "/watch")],
+        crumbs=[("Projects", "/"), ("Live runs", "/watch")],
         note="<strong>What this shows.</strong> The newest screen the model was "
         "given, read from the trace store as the run writes it. It describes what a "
         "model did, never a person.",
@@ -2669,7 +2800,11 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .kind-l{font-weight:600;color:var(--ink-2)}
 .screen-l{color:var(--muted)}
 .recurrence{margin-left:auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
-.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
+/* The tag that marks a structural finding. Scoped, because a bare `.structural`
+   is also a modifier on `.swim-ep` and `.swatch`, and it was dressing all three:
+   the episode bars carried a dashed border and the legend's key was 18px wide
+   instead of 14. Every one of those carries its own modifier rule. */
+.finding-head>.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
 .finding-summary{margin:10px 0 0;font-size:15px}
 .breakdown{margin:12px 0 0;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
 .breakdown ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px}
@@ -2776,6 +2911,16 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .infra li{padding:3px 0}
 .infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
 /* E. swimlane */
+.where-blurb{font-size:12px;color:var(--muted);margin:0 0 10px;max-width:78ch}
+.where h3{font-size:13px;margin:18px 0 2px}
+.where-list{margin:0;padding-left:18px;font-size:13px;color:var(--ink-2)}
+.where-list li{margin:2px 0}
+.where-screen code{font-size:11px;color:var(--muted)}
+.where-screen .unranked{
+  display:inline-block;margin-left:6px;font-size:11px;color:var(--muted);
+  border:1px dashed var(--border-subtle-00);border-radius:3px;padding:0 5px;
+}
+#where table{margin-top:14px}
 .swimlane{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
 .lane-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px}
 .lane-row{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
@@ -2783,7 +2928,10 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .lane-run{display:block;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane-sub{display:block;color:var(--muted);font-size:11px}
 .lane-track{position:relative;height:22px;background:var(--panel);border-radius:4px}
-.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
+/* Scoped to the lane it marks. As a bare `.np` this also matched the legend's
+   `swatch np`, and its `position:absolute` won there — the key for the mark
+   floated to the top of the page and sat there as a stray black bar. */
+.lane-track>.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
 .lane-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .legend-item{display:flex;align-items:center;gap:6px}
 .swatch.structural{background:var(--accent);border-radius:2px;width:14px;height:10px}
@@ -2845,6 +2993,11 @@ a{color:var(--accent-ink)}
 .nav-link:hover{background:var(--background-hover);color:var(--text-primary)}
 .nav-link.is-active{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00)}
 .crumbs{font-size:12px;color:var(--muted);margin:0 0 10px}
+/* A crumb a page-head owns is already inside the reading column. A crumb a page
+   emits on its own is a direct child of the content wrapper, and without this it
+   sits at the window edge while everything below it is inset — which is what the
+   run page did. */
+.ct-enter>.crumbs{max-width:1060px;margin:0 auto;padding:28px 24px 0}
 .crumbs a{color:var(--muted);text-decoration:none}
 .crumbs a:hover{color:var(--accent-ink);text-decoration:underline}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}

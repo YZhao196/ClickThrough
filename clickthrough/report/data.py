@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..analytics import MIN_STEPS_TO_RANK, compute as compute_analytics
 from ..consensus import screen_sequence
 from ..drift import detect as detect_drift
 from ..drift import probe_of_analysis, probe_of_snapshot
@@ -120,6 +121,7 @@ def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]
             ],
         },
         "caveat": AGENT_CAVEAT,
+        "analytics": _analytics(analysis),
         "modules": _modules(store, analysis),
         "findings": [_finding(f, analysis) for f in analysis.findings],
         "suppressed": [
@@ -172,6 +174,50 @@ def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]
 
 
 SURFACE_FLOOR = 0.2
+
+
+def _analytics(analysis: ScenarioAnalysis) -> dict[str, Any]:
+    """Where to look first, computed here and rendered by :func:`_analytics_html`.
+
+    Serialised to plain dictionaries so the standalone report and the served page
+    read the same numbers, which is the same reason everything else is in this
+    blob. ``ANALYTICS.md`` is the reasoning; ``clickthrough/analytics.py`` is the
+    definition. This function only shapes it for the page.
+
+    The screen names are store data — a URL path or a screen id — and the page
+    marks them ``data-quoted``, because a path is not copy this product authored
+    (§8.1).
+    """
+    measured = compute_analytics(analysis)
+    return {
+        "runs": measured.runs,
+        "finished": measured.finished,
+        "floor": MIN_STEPS_TO_RANK,
+        # Worst first, and `hardest` is the same order as `screens` would be if
+        # every screen were rankable — the page reads the order, not a second
+        # copy of the rows, so the two cannot disagree.
+        "hardest": [s.screen for s in measured.hardest],
+        "screens": [
+            {
+                "screen": s.screen,
+                "title": s.title,
+                "reached_by": s.reached_by,
+                "visits": s.visits,
+                "steps": s.steps,
+                "no_progress": s.no_progress,
+                "misread": s.misread,
+                "reversals": s.reversals,
+                "loops": s.loops,
+                "longest_visit": s.longest_visit,
+                "failure_rate": round(s.failure_rate, 4),
+                "rankable": s.rankable,
+            }
+            for s in measured.screens
+        ],
+        "first_wrong_turn": measured.first_wrong_turn,
+        "stopped_at": measured.stopped_at,
+        "misreadings": measured.misreadings,
+    }
 
 
 def _assert_ui_copy_clean(blob: dict[str, Any]) -> None:

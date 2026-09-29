@@ -109,7 +109,7 @@ went, and it is where a person's patience would go too.
 
 ---
 
-## The two that need something recorded first
+## The one that needed something recorded, and is now computed
 
 ### 10. Misread controls — what the agent thought it clicked
 
@@ -118,13 +118,21 @@ believed it was pressing. The substrate hit-tests the coordinate and knows what
 was actually there. Where those disagree, the interface said one thing and the
 agent read another.
 
-**Why it matters.** This is the single most useful measurement this tool could
-make, because it is not a proxy for anything. It is a direct record of a label
-failing to communicate, on the exact control where it failed.
+**Why it matters.** This is the single most useful measurement this tool makes,
+because it is not a proxy for anything. It is a direct record of a label failing
+to communicate, on the exact control where it failed.
 
-**What is missing.** The label that was actually under the point is computed,
-used, and then discarded. The step records only `hit_target_missed`, a boolean.
-**Persisting the hit label is a one-line change** and unlocks this metric.
+**Recorded, and computed.** The label actually under the point was computed,
+used and discarded; `Step.hit_label` keeps it now, and `analytics.compute`
+reports every disagreement it finds. Two refinements were needed before it could
+be trusted. Comparing the two labels for equality flagged almost every
+successful click, because an agent describing a control says more than the label
+does — "Community navigation link" for a link reading "Community" is a correct
+reading — so `_same_label` accepts either label containing the other. And an
+absent reading is not a disagreement: a substrate that records no label is
+scored as silent, not as wrong.
+
+## The one that is now computable and is not computed
 
 ### 11. Controls nobody touched
 
@@ -133,10 +141,29 @@ used, and then discarded. The step records only `hit_target_missed`, a boolean.
 **Why it matters.** An affordance nobody used is either invisible, or not
 believed to be interactive, and both are defects worth knowing about.
 
-**What is missing.** The rendered page's controls are captured per step in the
-accessibility snapshot, but a folder-and-goal run acts by coordinate, so which
-control was clicked is only known from the hit test — which is item 10. With
-the hit label recorded, "offered but never pressed" becomes computable.
+**What is missing.** Nothing to record — item 10 supplies the hit label, and
+the rendered page's controls are already captured per step in the accessibility
+snapshot. What is missing is the join: matching a per-step accessibility
+snapshot's controls against the labels hit on that screen across every run, and
+reporting the ones never pressed. It is deliberately not in this version,
+because on a screen with forty controls it produces thirty-eight lines, and a
+list that long is read as noise rather than as a finding. It needs a filter —
+only controls above the fold, only controls that look interactive — before it
+earns a place on the page.
+
+---
+
+## Where these appear
+
+The first nine and item 10 are rendered, worst screen first, in the **Where to
+look** section of a run's page — `clickthrough/report/html.py:_analytics_html`,
+computed by `clickthrough/report/data.py:_analytics`. Every rate is shown beside
+the count it was taken over, and a screen with fewer than `MIN_STEPS_TO_RANK`
+steps is reported in the same table and marked unranked rather than given a
+position.
+
+`SCREENS.md` §5 is what that section is for, and where the rest of these should
+go.
 
 ---
 

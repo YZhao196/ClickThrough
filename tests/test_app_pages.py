@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import tempfile
 import threading
 import time
@@ -25,7 +26,10 @@ from clickthrough.apps.defect_suite import get_app, scenarios
 from clickthrough.orchestrator import run_scenario
 from clickthrough.report import app as pages
 from clickthrough.report.html import (
+    NAV,
     FORBIDDEN_UI_WORDS,
+    _CSS,
+    _analytics_html,
     render_new,
     render_run,
     render_runs,
@@ -704,3 +708,158 @@ class TheLauncherOffersTheSafeMode(BringYourOwnKey):
         self.assertIn('name="sanctioned"', page)
         self.assertIn("deliberate friction", page.lower())
         self.assertIn("/path: why it is there", page)
+
+
+# --------------------------------------------------------------------------
+# Where to look — the analytics, rendered
+# --------------------------------------------------------------------------
+
+
+class ThePageSaysWhereToLook(unittest.TestCase):
+    """`ANALYTICS.md` is the reasoning; this is the page it was for.
+
+    The page is the only place a person meets these numbers, so what it has to
+    get right is not the arithmetic — `tests/test_analytics.py` holds that — but
+    the two things that make a number trustworthy on a page: it is shown with
+    its denominator, and a screen without enough steps to rank is not ranked.
+    """
+
+    def _blob(self, store: TraceStore) -> dict:
+        _modelled_batch(store, n=3)
+        return pages.run_blob(store, "upgrade_workspace")
+
+    def test_the_section_is_rendered_from_the_blob(self):
+        store = _store()
+        blob = self._blob(store)
+        self.assertIn("analytics", blob, "the blob carries no analytics")
+        page = render_run(blob, pages.run_meta(store, "upgrade_workspace"))
+        self.assertIn('id="where"', page)
+        self.assertIn("Where to look", page)
+
+    def test_the_analytics_come_before_the_statistics_strip(self):
+        """It answers "which screen do I open", which is the first question."""
+        store = _store()
+        page = render_run(self._blob(store), pages.run_meta(store, "upgrade_workspace"))
+        self.assertLess(page.index('id="where"'), page.index('id="findings"'))
+
+    def test_a_rate_is_never_shown_without_its_denominator(self):
+        store = _store()
+        blob = self._blob(store)
+        page = render_run(blob, pages.run_meta(store, "upgrade_workspace"))
+        for screen in blob["analytics"]["screens"]:
+            self.assertIn(
+                f'{screen["no_progress"]} of {screen["steps"]}',
+                page,
+                "a rate was rendered without the count it was taken over",
+            )
+
+    def test_a_screen_with_too_few_steps_is_reported_and_not_ranked(self):
+        """Ranking a screen on one step teaches a reader to ignore the ranking.
+
+        Built by hand because the fixture's screens all have enough steps, and a
+        skipped test would leave the one rule that matters most here unchecked.
+        """
+        def row(screen, steps, no_progress, rankable):
+            return {
+                "screen": screen, "title": screen, "reached_by": 1, "visits": 1,
+                "steps": steps, "no_progress": no_progress, "misread": 0,
+                "reversals": 0, "loops": 0, "longest_visit": steps,
+                "failure_rate": no_progress / steps, "rankable": rankable,
+            }
+
+        # Named so that alphabetical order is the opposite of the ranking, or the
+        # ordering assertion below would pass without the ranking doing anything.
+        section = _analytics_html(
+            {
+                "runs": 2,
+                "finished": 2,
+                "floor": 3,
+                "hardest": ["/zebra"],
+                "screens": [row("/apple", 1, 0, False), row("/zebra", 4, 4, True)],
+                "first_wrong_turn": {"r1": 0},
+                "stopped_at": {"r1": "/zebra"},
+                "misreadings": [
+                    {
+                        "run_id": "r1",
+                        "step": "2",
+                        "screen": "/zebra",
+                        "believed": "Save draft",
+                        "actual": "Delete pipeline",
+                    }
+                ],
+            },
+            {},
+        )
+        self.assertIn("too few steps to rank", section)
+        self.assertIn("4 of 4", section, "the ranked screen lost its denominator")
+        self.assertIn("Save draft", section)
+        self.assertIn("Delete pipeline", section)
+        self.assertLess(
+            section.index("/zebra"),
+            section.index("/apple"),
+            "the worst screen was not put first",
+        )
+
+    def test_the_screen_names_come_back_quoted(self):
+        """A screen name is a URL path, which is store data and not our copy. §8.1."""
+        store = _store()
+        blob = self._blob(store)
+        page = render_run(blob, pages.run_meta(store, "upgrade_workspace"))
+        for screen in blob["analytics"]["screens"]:
+            self.assertIn(f'<code data-quoted>{screen["screen"]}</code>', page)
+
+
+class TheBreadcrumbSaysWhatTheNavSays(unittest.TestCase):
+    def test_every_crumb_home_uses_the_nav_word(self):
+        """A crumb is a link to a named place, so it has to use that name.
+
+        The nav's first entry was renamed to "Projects" and the run, watch and
+        new-run pages kept saying "All runs" — two names for one destination, on
+        the same page, one above the other.
+        """
+        words = dict(NAV)
+        home = words["/"]
+        for document in (
+            render_new(),
+            render_run(None, {"id": "x", "goal": "do a thing", "folder": ""}),
+        ):
+            crumb = re.search(r'<p class="crumbs">.*?</p>', document, re.S)
+            self.assertIsNotNone(crumb, "a page lost its breadcrumb")
+            self.assertIn(f'href="/">{home}</a>', crumb.group(0))
+            self.assertNotIn("All runs", crumb.group(0))
+
+    def test_a_page_owned_crumb_is_placed_by_the_page_head(self):
+        """The run page emits its crumb itself, outside `.page-head`.
+
+        Everything else on that page sits in a 1060px column with 24px of side
+        padding, so a crumb the shell did not place rendered at the window edge,
+        hard left of the title it belongs above.
+        """
+        page = render_run(None, {"id": "x", "goal": "do a thing", "folder": ""})
+        self.assertIn('<div class="ct-enter">', page)
+        self.assertLess(
+            page.index('<p class="crumbs">'),
+            page.index('<header class="page-head">'),
+            "the crumb is no longer outside the page head, so this test is stale",
+        )
+        self.assertIn(".ct-enter>.crumbs{", _CSS)
+
+
+class TheModifierClassesDoNotLeak(unittest.TestCase):
+    """Three marks share two class names, and a bare selector crossed them.
+
+    `.np` is the 2px lane marker and also the name of the legend's swatch for
+    it, so `position:absolute` from the lane rule applied to the legend, which
+    floated out of the legend and sat near the top of the page as a stray black
+    bar. `.structural` is both a finding tag and a modifier on `.swim-ep` and
+    `.swatch`, so the tag's dashed border and padding dressed episode bars and
+    made the legend's key 18px wide instead of 14.
+    """
+
+    def test_the_lane_marker_rule_is_scoped_to_the_lane(self):
+        self.assertIn(".lane-track>.np{", _CSS)
+        self.assertNotIn("\n.np{", _CSS)
+
+    def test_the_structural_tag_rule_is_scoped_to_the_finding_head(self):
+        self.assertIn(".finding-head>.structural{", _CSS)
+        self.assertNotIn("\n.structural{", _CSS)
