@@ -533,6 +533,7 @@ def cmd_explore(args) -> int:
         goal=args.goal,
         success=args.success,
         label=args.tenant,
+        sanctioned=args.sanctioned,
     )
 
     def announce(target) -> None:
@@ -1028,6 +1029,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow", action="append", default=None, metavar="LABEL",
                    help="a label the deny-list would otherwise refuse, because "
                         "this goal genuinely needs it; repeatable")
+    p.add_argument("--sanctioned", action="append", default=None,
+                   metavar="PATH:REASON",
+                   help="a screen whose friction is deliberate, e.g. "
+                        "'/verify: confirming the email is intentional'. Without "
+                        "it the reviewer reports a good safeguard as a defect; "
+                        "repeatable")
     p.add_argument("--runs", dest="runs", default="runs",
                    help="trace store directory (default: ./runs)")
     p.set_defaults(func=cmd_explore)

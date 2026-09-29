@@ -93,10 +93,16 @@ never averaged. Whichever you ship is the claim the product makes.
 
 ### 2.2 How a customer declares intentional friction
 
-§4.3's sanctioned-friction list is per-scenario configuration. A folder-and-goal
-run has nowhere to put it, so a confirmation dialog on a destructive action — a
-deliberate safeguard — will be reported as an unnecessary screen. Without this,
-the report tells customers their good decisions are bugs.
+**Addressed.** §4.3's list was per-scenario configuration and a folder-and-goal
+run had nowhere to put it, so a confirmation dialog on a destructive action came
+back as an unnecessary screen. `explore --sanctioned "/verify: confirming the
+email is deliberate"` declares it, the reasoning travels with the declaration,
+and the reviewer classifies that screen as intentional-but-costly rather than a
+defect — which it already knew how to do and had no way to be told.
+
+The launcher page offers it too — a free-text field, one `/path: reason` per
+line — because a guard or a feature reachable only from a terminal is one most
+people will never use.
 
 ### 2.3 Isolation
 
@@ -168,6 +174,15 @@ Three things are **not** done and are decisions rather than oversights:
   a certificate and an identity, not code.
 - **The installer itself has not been run.** The unpacked build has; the NSIS
   package was produced but not installed. One manual install is the last step.
+
+---
+
+### 2.8 The validation study
+
+The design is written (`STUDY.md`) and the study is not run: it needs 20–30
+participants with no familiarity with the application. That is recruiting and
+facilitation, not engineering, and it is the only thing that would let the
+product make a claim about people rather than about agents.
 
 ---
 

@@ -1154,6 +1154,14 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         "page shows what the agents would have done. The only mode that is safe on "
         "an application with real consequences; on a seeded copy it usually matters "
         "less, and on anything else it matters most.</span></label>"
+        '<label class="field"><span class="field-k">Deliberate friction '
+        '<span class="field-opt">optional</span></span>'
+        '<textarea name="sanctioned" rows="2" autocomplete="off" data-quoted '
+        f'placeholder="/verify: confirming the email is intentional">{val("sanctioned")}</textarea>'
+        '<span class="field-h">One per line, as <code>/path: why it is there</code>. '
+        "A confirmation dialog before something destructive is a safeguard, not a "
+        "defect — without saying so, the review reports it as an unnecessary "
+        "screen.</span></label>"
         '<label class="field field-narrow"><span class="field-k">Label</span>'
         f'<input name="label" type="text" autocomplete="off" data-quoted '
         f'value="{val("label", "local")}">'

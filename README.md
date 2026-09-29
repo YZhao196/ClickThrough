@@ -351,7 +351,11 @@ distinction is the honest part:
   probe produces, and that movement is the product (§1.2, §3).
 
 Until §14's slice 6 — correlation against real participants — exists, every
-figure describes a comprehension probe and never a person (§1.2).
+figure describes a comprehension probe and never a person (§1.2). That study's
+design is written and not run: `STUDY.md` names the statistic that would carry
+the claim, the falsification test most likely to fail, and the parity rules that
+stop an agent and a participant being asked different questions. What it does not
+have is participants.
 
 `for-human.md` lists every loose end, in the order I would fix them.
 

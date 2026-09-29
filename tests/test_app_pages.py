@@ -580,3 +580,16 @@ class TheLauncherOffersTheSafeMode(BringYourOwnKey):
         )
         self.assertEqual(status, 400)
         self.assertIn('name="dry_run" type="checkbox" value="1" checked', page)
+
+    def test_the_form_offers_declared_friction(self):
+        """§4.3 has to be reachable from the interface, or it is a terminal feature.
+
+        A run started from this page that cannot say "this confirmation is
+        deliberate" will report the safeguard as a defect, and there is nothing
+        on the page to suggest otherwise.
+        """
+        status, page = self._get("/new")
+        self.assertEqual(status, 200)
+        self.assertIn('name="sanctioned"', page)
+        self.assertIn("deliberate friction", page.lower())
+        self.assertIn("/path: why it is there", page)

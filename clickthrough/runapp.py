@@ -38,8 +38,38 @@ def slug(text: str, limit: int = 40) -> str:
     return (cleaned[:limit].rstrip("-")) or "goal"
 
 
+def parse_sanctioned(specs: list[str] | None) -> list:
+    """Turn ``"/verify: the email step is deliberate"`` into declared intent. §4.3.
+
+    The screen is named by its URL path, because for an application nobody has a
+    model of that is the only name a screen has. The reasoning is the person's
+    own words and travels with the declaration, so a reviewer reading it later
+    can tell a deliberate safeguard from a bug rather than being told to assume.
+    """
+    from .schema import SanctionedFriction
+
+    out = []
+    for spec in specs or ():
+        path, _, description = spec.partition(":")
+        if not path.strip():
+            continue
+        out.append(
+            SanctionedFriction(
+                screen_ref=path.strip(),
+                description=description.strip()
+                or "declared intentional; treat as intentional-but-costly, not a defect",
+            )
+        )
+    return out
+
+
 def scenario_for(
-    *, folder: str | Path, goal: str, success: str | None = None, label: str = "local"
+    *,
+    folder: str | Path,
+    goal: str,
+    success: str | None = None,
+    label: str = "local",
+    sanctioned: list[str] | None = None,
 ) -> Scenario:
     """The scenario a folder-and-goal run is recorded under. §2.1.
 
@@ -56,6 +86,12 @@ def scenario_for(
         goal_text=goal,
         success_condition=success or f"The goal is accomplished: {goal}",
         repo_ref=str(Path(folder).expanduser().resolve()),
+        # §4.3: the minimal path through source is not automatically the humane
+        # one. A confirmation dialog on a destructive action presents as an
+        # unnecessary screen, and without a way to say so the report tells a
+        # customer their good decision is a bug — which is how an engineering
+        # reader comes to dismiss the whole report.
+        sanctioned_frictions=parse_sanctioned(sanctioned),
         app_ref=None,
     )
 

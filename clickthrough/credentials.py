@@ -17,23 +17,30 @@ that rather than from any account system:
   a shell that exports one for a single command behaves the way it always has,
   and nothing here quietly overrides an explicit setting.
 
-**At rest it is encrypted on Windows**, through DPAPI (`CryptProtectData`), which
-is the OS encryption tied to your own account and needs no dependency. On macOS
-and Linux it is not: those need Keychain or libsecret, and writing a path here
-that has never been run would be a claim rather than a feature. The module says
-which protection is in force rather than implying one, and a file written by an
+**At rest the key is protected wherever the platform offers a store this package
+can reach without a dependency.** On Windows that is DPAPI
+(`CryptProtectData`), encryption tied to your own account and needing nothing
+installed. On macOS it is the login keychain, through the `security` command; on
+Linux it is your keyring, through `secret-tool` from libsecret. Where that tool
+is absent — libsecret is not part of a default Linux install — the key is
+written as plain text and the module says so, because a fallback that posed as
+encryption would be worse than one that admits it is not. The module names which
+protection is in force rather than implying one, and a file written by an
 earlier version still loads.
 
-The encryption is at rest only. It does not protect against anything running as
-you — which is the honest scope of every OS keychain too — and it is why the
-file is still written owner-only.
+The protection is at rest only. It does not defend against anything running as
+you — the honest scope of every OS keychain too — and it is why the file is
+still written owner-only.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
+import subprocess
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 

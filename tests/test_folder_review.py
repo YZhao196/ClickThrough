@@ -304,3 +304,55 @@ class TestTheFolderReviewer(FolderFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeclaredFriction(unittest.TestCase):
+    """§4.3 for the folder path, where there is no app model to declare it in.
+
+    The reviewer already classifies a sanctioned screen as intentional-but-costly
+    rather than a defect. What was missing is any way for the person to *say* so
+    for an application nobody has a model of, so a confirmation dialog on a
+    destructive action came back as a bug — and a report that calls a customer's
+    safeguard a defect is one they stop reading.
+    """
+
+    def test_a_declaration_becomes_sanctioned_friction(self) -> None:
+        from clickthrough.runapp import parse_sanctioned
+        from clickthrough.schema import SanctionedFriction
+
+        declared = parse_sanctioned(["/verify: confirming the email is deliberate"])
+        self.assertEqual(len(declared), 1)
+        self.assertIsInstance(declared[0], SanctionedFriction)
+        self.assertEqual(declared[0].screen_ref, "/verify")
+        self.assertIn("deliberate", declared[0].description)
+
+    def test_nothing_declared_is_not_an_error(self) -> None:
+        from clickthrough.runapp import parse_sanctioned
+
+        self.assertEqual(parse_sanctioned(None), [])
+        self.assertEqual(parse_sanctioned([]), [])
+
+    def test_a_path_with_no_reason_still_declares_intent(self) -> None:
+        # Somebody who names the screen and stops typing has still told us the
+        # important half; inventing a reason for them would be worse than a
+        # placeholder that says it was declared.
+        from clickthrough.runapp import parse_sanctioned
+
+        declared = parse_sanctioned(["/billing/sales"])
+        self.assertEqual(declared[0].screen_ref, "/billing/sales")
+        self.assertTrue(declared[0].description)
+
+    def test_an_empty_spec_is_ignored_rather_than_declaring_the_root(self) -> None:
+        from clickthrough.runapp import parse_sanctioned
+
+        self.assertEqual(parse_sanctioned([": something"]), [])
+        self.assertEqual(parse_sanctioned([""]), [])
+
+    def test_it_reaches_the_scenario_that_is_recorded(self) -> None:
+        from clickthrough.runapp import scenario_for
+
+        scenario = scenario_for(
+            folder=".", goal="log in", sanctioned=["/verify: deliberate"]
+        )
+        self.assertTrue(scenario.is_sanctioned("/verify"))
+        self.assertIsNone(scenario.is_sanctioned("/somewhere-else"))

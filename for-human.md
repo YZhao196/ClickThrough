@@ -213,6 +213,7 @@ layers, is all of them.
 | — | **Acting needed element references, which your app does not have.** | `BrowserSession.click_point` and `type_keys` are part of the seam; the adapter clicks a real coordinate and reads back what it hit as evidence, without injecting anything. The probe answers in image pixels, and the image's own dimensions are read from its header rather than assumed. | Eleven tests in `tests/test_explore.py`, including the one that asserts the probe is never told anything about the app. |
 | — | **You could not watch a run.** | `explore --watch` runs it headed on your screen; headless otherwise, and unchanged either way — a watched run must not become a different measurement. Every step's frame is written as it is taken, so `/watch` in the review server follows a run in progress from any browser tab on the machine. | `python -m clickthrough serve`, then `/watch`. |
 | — | **The folder started the app but did not judge it.** The other half of what the folder is for (§4.1). | `reviewer/folder.py` reads your source, retrieves the files the recorded URL paths name — bounded, and never the whole repo — and judges the traversal against it: the necessary route, the divergence point, the unnecessary steps, and an attributability call per finding. A citation it cannot resolve against your folder is discarded and counted rather than published (§4.5). | `python -m clickthrough review --folder <your app> --scenario explore-<goal>`. |
+| — | **A deliberate safeguard came back as a bug.** §4.3's intent check needs the person to *declare* intent, and a folder-and-goal run had nowhere to put the declaration — so a confirmation dialog on a destructive action was reported as an unnecessary screen. That is the finding that makes an engineering reader dismiss the whole report. | `explore --sanctioned "/verify: confirming the email is deliberate"`, repeatable. The reasoning travels with the declaration and the reviewer classifies that screen as intentional-but-costly. The reviewer already knew how; it just had no way to be told. **Still open:** the launcher page does not offer it, so a run started from the interface needs a terminal to declare friction. | `explore --help`, or read `parse_sanctioned` in `runapp.py`. |
 | — | **It would click anything.** An autonomous agent aimed at a real application, with nothing between a bad decision and a purchase or a deletion. `SHIP.md` §1.2 called this the one thing I would not ship without resolving. | `safety.py` refuses a click whose control reads as consequential, judged from the label **actually under the point**, read from the live page *before* the click — not from the model's description of what it thinks it is clicking. `--deny` adds labels, `--allow` permits one the goal needs, `--dry-run` clicks nothing and records what the probe would have done. A refusal is its own kind of event: never an application error, and **never a finding** — the analyzer is told, so the guard cannot manufacture evidence out of its own defence. Seventeen tests, including one that asserts the default guard does not change what the defect suite finds. **It is a deny-list, not a proof**, and says so: it cannot know that a control labelled "Continue" deletes an account. | `explore --dry-run` against a seeded copy is the mode to use before trusting it on anything real. |
 | — | **A key had to be exported for every shell.** | BYOK: one key, entered once in the Setup page or with `python -m clickthrough model --set-key`, stored in `~/.clickthrough/credentials.json` — outside this project and never rendered back. **Encrypted at rest on Windows** through DPAPI, tied to your account, with a test that reads the file back and asserts the key is not in it. macOS and Linux get plain text and the module says so in those words, because a Keychain path that has never been run is a claim rather than a feature. The Setup page shows `sk-ant-…4f2a` and whether the key in use came from the environment or the file, never the key itself, and a test fails if any module under `clickthrough/report/` so much as names the raw field. An `ANTHROPIC_API_KEY` in the environment still wins. **Not done deliberately:** the file is plain text, not an OS keychain — that is a platform-specific dependency this package does not take, and §2.6 of `SHIP.md` says when to revisit it. | `python -m clickthrough model` shows what is in effect; the Setup page in `serve`. |
 | — | **It was a website.** You had to remember a port and open a browser tab. | `desktop/` is an Electron shell: it starts the Python backend itself, waits for the address it prints, and puts the window on it — with a menu, one window, and the backend's lifetime tied to its own. `npm start --prefix desktop`. **What it is not** is a different interface: the pages are the HTML the server renders, which is what every Electron application is. Rewriting them in a renderer would have thrown away a hundred tested pages to buy nothing visible. | `npm run smoke --prefix desktop` starts it, captures the window, and exits non-zero if anything failed — that is how it was verified here, and it is how to check a change to the shell without a person watching. |
@@ -323,11 +324,11 @@ tenant who would rather have an answer from a substituted model than none.
 
 ---
 
-## 3. The validation study does not exist
+## 3. The validation study has a protocol and no results
 
 | # | Loose end | Design ref |
 |---|---|---|
-| 17 | **§14 slice 6 — correlation against real participants — has not been run, and cannot be run from here.** | §1.2, §11, §14 |
+| 17 | **§14 slice 6 — correlation against real participants — has not been run, and cannot be run from here.** Its **design is written**: `STUDY.md`, answering §15 q6. | §1.2, §11, §14 |
 
 This is the gate on the product's actual claim, and it is the reason §1.2 is
 still enforced rather than relaxed. The code enforces it structurally: the
@@ -338,6 +339,13 @@ evidence for one.
 
 Until the study exists, treat every number as: "a comprehension probe did this",
 never "a person would".
+
+`STUDY.md` is a protocol rather than a result, and saying which it is matters:
+it names the statistic that would carry the claim (Spearman over screens, with
+the direction and the minimum effect fixed in advance), the falsification test
+that is most likely to fail, the parity rules that stop the agent and the
+participant being asked different questions, and the one number a statistician
+should review before it runs. What it does not have is twenty-five people.
 
 **There is now a second gate in front of this one, and it is cheaper to open.**
 §14 slice 6 correlates agent behaviour against people. Before that is even

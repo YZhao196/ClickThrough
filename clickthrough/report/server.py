@@ -334,6 +334,13 @@ class _Handler(BaseHTTPRequestHandler):
         label = field("label", "local")
         watch = bool(form.get("watch"))
         dry_run = bool(form.get("dry_run"))
+        # One declaration per line. Blank lines are dropped rather than passed
+        # on, because an empty declaration would name the root screen.
+        sanctioned = [
+            line.strip()
+            for line in (field("sanctioned") or "").splitlines()
+            if line.strip()
+        ]
         try:
             agents = int(field("agents", "3"))
         except ValueError:
@@ -347,6 +354,7 @@ class _Handler(BaseHTTPRequestHandler):
             "agents": agents,
             "watch": watch,
             "dry_run": dry_run,
+            "sanctioned": field("sanctioned"),
         }
 
         error = self._validate(folder, goal, start)
@@ -367,7 +375,9 @@ class _Handler(BaseHTTPRequestHandler):
 
         from ..runapp import scenario_for
 
-        scenario = scenario_for(folder=folder, goal=goal, label=label)
+        scenario = scenario_for(
+            folder=folder, goal=goal, label=label, sanctioned=sanctioned
+        )
         jobs = self.server.jobs
         if not jobs.is_active(scenario.id):
             jobs.submit(
