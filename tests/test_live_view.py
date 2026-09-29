@@ -121,7 +121,7 @@ class TheLiveViewIsHonest(unittest.TestCase):
         store = _store()
         _in_progress_run(store)
         page = render_live(live_payload(store, RUN_ID))
-        self.assertIn("rendered screen text (no screenshot captured)", page)
+        self.assertIn("The screen's rendered text, because no screenshot", page)
         # The text view is the visible one, and no image is offered at all: an
         # absent screenshot is never left in place to show as a broken icon.
         self.assertIn('id="live-text">', page)

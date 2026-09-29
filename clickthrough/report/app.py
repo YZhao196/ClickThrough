@@ -567,6 +567,77 @@ def build_live(store: TraceStore, scenario_id: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 
 
+def welcome_info(store: TraceStore) -> dict[str, Any]:
+    """The three steps, and whether each is already done. §2.10.
+
+    "Already done" is read from the same sources the pages read: whether a key
+    resolves and whether a run exists. Nothing is tracked separately, so a
+    person who set the tool up from the command line never sees a step telling
+    them to do what they have already done.
+    """
+    from ..runapp import browser_available, credential_status
+
+    has_key = bool(credential_status().get("configured"))
+    rows = runs_index(store)
+    has_run = bool(rows)
+    has_browser = browser_available()
+
+    steps = [
+        {
+            "title": "Give it a key",
+            "body": (
+                "The navigating is done by a model, and you bring your own key. "
+                "It is stored outside this project and never shown back."
+            ),
+            "why": (
+                "Not done yet, so a run cannot start."
+                if not has_key
+                else "Done. The key in use is shown on the settings page."
+            ),
+            "done": has_key,
+            "href": "/settings",
+            "action": "Add your key",
+        },
+        {
+            "title": "Point it at an application",
+            "body": (
+                "A folder on this machine, or an address the application is "
+                "already being served on. The folder also becomes the key that "
+                "says what was necessary, so it is worth pointing at the real "
+                "one."
+            ),
+            "why": (
+                "The browser substrate is missing, so a run cannot start. The "
+                "settings page names the one command that installs it."
+                if not has_browser
+                else "A run has been made, so this is set up."
+                if has_run
+                else "Not done yet."
+            ),
+            "done": has_run,
+            "href": "/new",
+            "action": "Start a run",
+        },
+        {
+            "title": "Read what came back",
+            "body": (
+                "The report says which screens cost the most steps, where a run "
+                "stopped, and which controls were read as something other than "
+                "what they say."
+            ),
+            "why": (
+                "Waiting on a run."
+                if not has_run
+                else "Open a run from the projects list."
+            ),
+            "done": has_run,
+            "href": "/",
+            "action": "Open the projects",
+        },
+    ]
+    return {"steps": steps}
+
+
 def bundles_for(store: TraceStore, project_key: str) -> list[Any]:
     """This project's bundles, most recently made first."""
     return sorted(

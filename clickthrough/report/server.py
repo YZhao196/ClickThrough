@@ -37,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .. import onboarding
 from ..runapp import RunJobs, clear_model_settings, model_configured, save_model_settings
 from ..schema import Label, utc_now
 from ..store import TraceStore
@@ -53,6 +54,7 @@ from .app import (
     run_meta,
     runs_index,
     setup_info,
+    welcome_info,
 )
 from .html import (
     RUN_SCREENS,
@@ -69,6 +71,7 @@ from .html import (
     render_runs,
     render_setup,
     render_watch,
+    render_welcome,
 )
 from .live import _is_simple_name, live_payload, watch_payload
 from .projects import find
@@ -123,6 +126,13 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.default_scenario:
                 self._redirect("/run/" + urllib.parse.quote(self.server.default_scenario, safe=""))
                 return
+            # Offered once, and only to somebody who has nothing to look at. A
+            # returning person with runs in front of them is past this, and a
+            # redirect they cannot get out of is how a first-run flow becomes a
+            # nuisance.
+            if self._should_welcome():
+                self._redirect("/welcome")
+                return
             self._projects()
             return
         if path == "/runs":
@@ -135,6 +145,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/new":
             self._new()
+            return
+        if path == "/welcome":
+            self._welcome()
             return
         if path.startswith("/bundle/"):
             self._bundle(urllib.parse.unquote(path[len("/bundle/") :]))
@@ -200,6 +213,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
         if path == "/label":
             self._label()
+            return
+        if path == "/welcome":
+            self._leave_welcome()
             return
         if path == "/bundle":
             self._create_bundle()
@@ -319,6 +335,30 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _new(self) -> None:
         self._html(HTTPStatus.OK, render_new(extras=self._extras()))
+
+    def _should_welcome(self) -> bool:
+        """Whether to send the projects route to the welcome instead.
+
+        Two conditions, both required: the flow has not been seen, and there is
+        nothing to look at yet. Either one on its own is wrong — the first alone
+        would hide somebody's own work behind a welcome screen, and the second
+        alone would announce a first run to a person who has forty.
+        """
+        if onboarding.is_done():
+            return False
+        return not runs_index(self.server.store, self.server.jobs)
+
+    def _welcome(self) -> None:
+        """The way in, for somebody who has not been shown it. §2.10."""
+        self._html(
+            HTTPStatus.OK,
+            render_welcome(welcome_info(self.server.store)),
+        )
+
+    def _leave_welcome(self) -> None:
+        """Stop offering the flow. Its one job is to not appear again."""
+        onboarding.mark_done(utc_now())
+        self._redirect("/")
 
     def _calibration(self) -> None:
         """What the labels say about the model's confidence. §7."""

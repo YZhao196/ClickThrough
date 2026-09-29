@@ -235,7 +235,7 @@ def _module_html(module: dict[str, Any]) -> str:
             f'<span class="delta-word">{esc(word)}</span></div>'
         )
     else:
-        out.append('<div class="module-delta empty">no previous run to compare</div>')
+        out.append('<div class="module-delta empty">There is no previous run to compare against.</div>')
 
     out.append(_sparkline(module.get("history")))
     denom = _denom_label(module)
@@ -294,8 +294,8 @@ def _drift_html(drift: dict[str, Any]) -> str:
 
 def _facts_html(facts: list[dict[str, Any]]) -> str:
     head = (
-        '<h4>Observed <span class="hint">deterministic · recomputable from the '
-        "trace · no confidence attached</span></h4>"
+        '<h4>Observed <span class="hint">Deterministic, recomputable from the '
+        "trace, and carrying no confidence.</span></h4>"
     )
     if not facts:
         return f'<div class="kind-block facts">{head}<p class="empty">No deterministic facts attached.</p></div>'
@@ -325,8 +325,8 @@ def _facts_html(facts: list[dict[str, Any]]) -> str:
 
 def _judgments_html(judgments: list[dict[str, Any]]) -> str:
     head = (
-        '<h4>Inferred <span class="hint">model output · confidence shown · you are '
-        "taking this on trust</span></h4>"
+        '<h4>Inferred <span class="hint">Model output, with its confidence shown, '
+        "because you are taking this on trust.</span></h4>"
     )
     if not judgments:
         return f'<div class="kind-block judgments">{head}<p class="empty">No model judgments attached.</p></div>'
@@ -372,7 +372,8 @@ def _breakdown_html(breakdown: dict[str, Any]) -> str:
         )
     return (
         '<div class="breakdown"><h4>Severity breakdown '
-        '<span class="hint">deterministic facts + decomposed judgments — argue with it line by line</span>'
+        '<span class="hint">Composed from deterministic facts and decomposed '
+        'judgments, to be argued with line by line.</span>'
         f'</h4><ul>{"".join(rows)}</ul></div>'
     )
 
@@ -472,8 +473,8 @@ def _suppressed_html(items: list[dict[str, Any]]) -> str:
     return (
         f'<details class="suppressed"><summary>Show suppressed '
         f'<span class="count">{len(items)}</span> '
-        '<span class="hint">retained for calibration training, not surfaced as findings; '
-        "shown so nothing is hidden</span></summary>"
+        '<span class="hint">Retained for calibration training and not surfaced as '
+        "findings. They are shown here so that nothing is hidden.</span></summary>"
         f'<ul class="sup-list">{inner}</ul></details>'
     )
 
@@ -633,7 +634,7 @@ def _routes_html(routes: dict[str, Any], scenario: dict[str, Any]) -> str:
     )
     friction_block = (
         '<div class="frictions"><h4>Declared intentional friction '
-        '<span class="hint">§4.3 — the intent check</span></h4>'
+        '<span class="hint">The intent check (§4.3).</span></h4>'
         f'<ul>{friction_items}</ul></div>'
         if friction_items
         else '<div class="frictions"><h4>Declared intentional friction</h4>'
@@ -643,10 +644,11 @@ def _routes_html(routes: dict[str, Any], scenario: dict[str, Any]) -> str:
     return (
         '<div class="routes-grid">'
         '<div class="route-col"><h3>Necessary route '
-        '<span class="hint">from source and routing — what is possible and minimal</span></h3>'
+        '<span class="hint">Derived from the source and the routing: what is '
+        'possible, and minimal.</span></h3>'
         f'{_chain_html(routes.get("necessary_screens") or [])}</div>'
         '<div class="route-col"><h3>Modal route '
-        '<span class="hint">what agents actually attempted, unprompted</span></h3>'
+        '<span class="hint">What agents actually attempted, unprompted.</span></h3>'
         f'{_chain_html(routes.get("modal_screens") or [])}</div>'
         "</div>"
         + callout
@@ -690,8 +692,8 @@ def _playback_html(
         infra_block = (
             '<div class="infra"><h4>Infrastructure failures '
             f'<span class="count">{len(infra_runs)}</span>'
-            '<span class="hint">excluded from every application metric — reported so '
-            "the count is never hidden (§2.2)</span></h4>"
+            '<span class="hint">Excluded from every application metric, and '
+            "reported so that the count is never hidden (§2.2).</span></h4>"
             f'<ul>{rows}</ul></div>'
         )
 
@@ -1328,7 +1330,7 @@ def render_projects(projects: list[Any], watching: int = 0) -> str:
     toolbar = (
         '<div class="toolbar">'
         '<a class="btn btn-primary" href="/new">Start a new run</a>'
-        '<span class="hint">one goal, one application, several independent agents</span>'
+        '<span class="hint">One goal, one application, several independent agents.</span>'
         "</div>"
     )
     head = _page_head(
@@ -1402,7 +1404,7 @@ def render_project(
         )
         listing += (
             '<section id="bundles"><h2>Bundles '
-            '<span class="hint">runs of this application, grouped by hand</span></h2>'
+            '<span class="hint">Runs of this application, grouped by hand.</span></h2>'
             f'<ul class="bundle-list">{items}</ul></section>'
         )
 
@@ -1523,7 +1525,7 @@ def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
     toolbar = (
         '<div class="toolbar">'
         '<a class="btn btn-primary" href="/new">Start a new run</a>'
-        '<span class="hint">one goal, one folder, several independent agents</span>'
+        '<span class="hint">One goal, one folder, several independent agents.</span>'
         "</div>"
     )
     watch = ""
@@ -1605,7 +1607,12 @@ def _preview_overlay_html() -> str:
         "</div>"
         '<div class="overlay-body">'
         '<div class="overlay-screen">'
+        # The still is what a run always has. The recording, when the substrate
+        # made one, replaces it in place — a run is a sequence of actions and a
+        # single frame of the last one cannot show an action.
         '<img class="overlay-shot" id="preview-overlay-shot" alt="">'
+        '<video class="overlay-film" id="preview-overlay-film" controls '
+        'preload="metadata" hidden></video>'
         '<dl class="kv overlay-stats" id="preview-overlay-stats"></dl>'
         "</div>"
         '<div class="overlay-account">'
@@ -1784,6 +1791,92 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
 # --------------------------------------------------------------------------
 # Setup
 # --------------------------------------------------------------------------
+
+
+def render_welcome(info: dict[str, Any]) -> str:
+    """The way in, shown once.
+
+    Three steps, each of which says whether it is already done and links to the
+    page that does it. The flow does not do the work itself: the key is entered
+    on the settings page and a run is started on the launcher, and a welcome
+    flow that reimplemented either would be a second place for them to be wrong.
+
+    What it is for is the one thing neither page can say — that this is a tool
+    about an application somebody already has, that a model is pointed at it
+    knowing nothing about it, and that the point is what it could not work out.
+    A person who does not know that will start a run, watch it succeed, and
+    conclude the tool does nothing.
+    """
+    steps = list(info.get("steps") or [])
+    done = sum(1 for s in steps if s.get("done"))
+    rows = []
+    for index, step in enumerate(steps, start=1):
+        mark = (
+            '<span class="step-mark step-done" aria-hidden="true">done</span>'
+            if step.get("done")
+            else f'<span class="step-mark" aria-hidden="true">step {index}</span>'
+        )
+        action = ""
+        if not step.get("done"):
+            action = (
+                f'<a class="btn btn-primary" href="{esc(step.get("href", "/"))}">'
+                f'{esc(step.get("action", "Open"))}</a>'
+            )
+        else:
+            action = (
+                f'<a class="btn" href="{esc(step.get("href", "/"))}">'
+                "Look at it again</a>"
+            )
+        rows.append(
+            f'<li class="step{" is-done" if step.get("done") else ""}">'
+            f"{mark}"
+            f'<div class="step-body"><h3>{esc(step.get("title", ""))}</h3>'
+            f'<p>{esc(step.get("body", ""))}</p>'
+            f'<p class="step-why">{esc(step.get("why", ""))}</p></div>'
+            f'<div class="step-act">{action}</div></li>'
+        )
+
+    head = _page_head(
+        "Welcome to ClickThrough",
+        "Three steps, and then you are running",
+    )
+    body = (
+        "<main>"
+        '<section class="welcome-intro">'
+        "<h2>What this does</h2>"
+        "<p>You point it at an application you have already built and a goal "
+        "somebody might have — find the community page, upgrade the workspace, "
+        "work out what shipping costs. A model is then pointed at that "
+        "application knowing nothing about it: not your files, not your routes, "
+        "not what any control is called.</p>"
+        "<p>It reads the screen and clicks, the way somebody using your product "
+        "for the first time would. Where it succeeds, your interface communicated. "
+        "Where it acts and nothing happens, or gives up, or reads one control as "
+        "another, that is the finding — and it is the only kind of finding this "
+        "tool produces.</p>"
+        "<p class=\"welcome-caveat\">Every number it reports describes an agent, "
+        "never a person. An agent has no assistive needs, no screen reader and no "
+        "time pressure, so a figure about an agent is not a figure about a person, "
+        "and this tool never claims it is.</p>"
+        "</section>"
+        '<section class="welcome-steps"><h2>Getting set up '
+        f'<span class="hint">{esc(_fmt_num(done))} of {esc(_fmt_num(len(steps)))} done'
+        "</span></h2>"
+        f'<ol class="step-list">{"".join(rows)}</ol></section>'
+        '<section class="welcome-finish">'
+        "<h2>Done with this</h2>"
+        "<p>This screen appears once. Nothing here is a gate: the projects list, "
+        "the launcher and the settings page all work whether or not you finish "
+        "it.</p>"
+        '<form method="post" action="/welcome" class="welcome-form">'
+        '<button class="btn" type="submit" name="action" value="done">'
+        "Stop showing me this</button>"
+        "</form></section>"
+        "</main>"
+    )
+    return _finish(
+        _shell("Welcome — ClickThrough", head, body, active="/")
+    )
 
 
 def render_calibration(info: dict[str, Any]) -> str:
@@ -2301,9 +2394,9 @@ def _live_section(live: dict[str, Any] | None, job: dict[str, Any] | None) -> st
         else "This run has finished; it is not being polled."
     )
     return (
-        '<section id="live"><h2>Live <span class="hint">the newest step of '
+        '<section id="live"><h2>Live <span class="hint">The newest step of '
         f'<span class="mono">{esc(live.get("run_id", ""))}</span>, read from the '
-        "trace store as it is written</span></h2>"
+        "trace store as it is written.</span></h2>"
         f'<p class="live-status" id="live-status">{esc(_live_status_text(live))}</p>'
         + _live_screen_html(step)
         + _live_meta_html(step, in_progress)
@@ -2492,19 +2585,20 @@ def _live_screen_html(step: dict[str, Any] | None) -> str:
         f'<img class="step-shot" id="live-shot" alt="{esc(alt)}"{shot_src}'
         f'{"" if has_shot else " hidden"}>'
         f'<div class="no-video" id="live-text"{"" if has_text else " hidden"}>'
-        '<p class="mode">rendered screen text (no screenshot captured)</p>'
+        "<p class=\"mode\">The screen's rendered text, because no screenshot "
+        "was captured.</p>"
         '<p class="empty">This substrate produced no screenshot for this run. What is '
         "shown below is the screen text the agent was given, read from the trace store — "
         "it is not a picture, and it is labelled as what it is.</p>"
         f'<pre class="screen-text" id="live-screen-text" data-ref="{text_ref}"></pre>'
         "</div>"
         f'<div class="no-video" id="live-none"{"" if step is None else " hidden"}>'
-        '<p class="mode">no step yet</p>'
+        '<p class="mode">No step has been recorded yet.</p>'
         '<p class="empty">No step evidence has been written to the trace store for this '
         "run yet.</p></div>"
         f'<div class="no-video" id="live-noevidence"'
         f'{"" if (step is not None and not has_shot and not has_text) else " hidden"}>'
-        '<p class="mode">no screen evidence for this step</p>'
+        '<p class="mode">There is no screen evidence for this step.</p>'
         '<p class="empty">The step has been recorded, but the store holds neither a '
         "screenshot nor rendered screen text for it.</p></div>"
         "</div>"
@@ -2816,6 +2910,7 @@ _OVERLAY_JS = """
   if (!dlg || typeof dlg.showModal !== "function") { return; }
 
   var shot = document.getElementById("preview-overlay-shot");
+  var film = document.getElementById("preview-overlay-film");
   var title = document.getElementById("preview-overlay-title");
   var desc = document.getElementById("preview-overlay-desc");
   var stats = document.getElementById("preview-overlay-stats");
@@ -2883,7 +2978,18 @@ _OVERLAY_JS = """
         step.reasoning || "No account: this probe did not report one."
       )
     );
-    if (step.screenshot_png) {
+    // A run is a sequence of actions, and a still of the last one cannot show
+    // an action. Where the substrate recorded the screen, the step seeks the
+    // recording instead of replacing a frame.
+    var at = step.video_offset;
+    var seekable = film && film.getAttribute("src") && typeof at === "number";
+    if (seekable) {
+      li.classList.add("chat-seek");
+      li.addEventListener("click", function () {
+        film.currentTime = at;
+        film.play();
+      });
+    } else if (step.screenshot_png) {
       li.addEventListener("click", function () {
         shot.setAttribute("src", "/artifact?ref=" + encodeURIComponent(step.screenshot_png));
       });
@@ -2896,6 +3002,22 @@ _OVERLAY_JS = """
     var run = (blob.runs || [])[0] || {};
     if (title) { title.textContent = scenario.goal || scenario.id || ""; }
     if (desc) { desc.textContent = scenario.success_condition || ""; }
+    // The recording takes the place of the still rather than sitting beside it.
+    // Both are the same run at the same moment, and showing one above the other
+    // invites the reader to work out which is the truth.
+    if (film) {
+      if (run.video_ref) {
+        if (film.getAttribute("src") !== "/artifact?ref=" + encodeURIComponent(run.video_ref)) {
+          film.setAttribute("src", "/artifact?ref=" + encodeURIComponent(run.video_ref));
+        }
+        film.hidden = false;
+        if (shot) { shot.hidden = true; }
+      } else {
+        film.removeAttribute("src");
+        film.hidden = true;
+        if (shot) { shot.hidden = false; }
+      }
+    }
     if (stats) {
       clear(stats);
       stat("Outcome", run.outcome_label || run.outcome);
@@ -3371,6 +3493,31 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .infra li{padding:3px 0}
 .infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
 /* E. swimlane */
+.welcome-intro,.welcome-steps,.welcome-finish{max-width:78ch}
+.welcome-intro p,.welcome-finish p{font-size:14px;color:var(--ink-2)}
+.welcome-caveat{
+  border-left:4px solid var(--support-info);background:var(--layer-01);
+  padding:var(--spacing-05);border-radius:var(--border-radius-medium);
+  font-size:13px;color:var(--text-primary);
+}
+.step-list{list-style:none;margin:0;padding:0}
+.step{
+  display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:start;
+  padding:16px 0;border-bottom:1px solid var(--line);
+}
+.step.is-done{opacity:0.72}
+.step-mark{
+  font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);
+  border:1px solid var(--border-subtle-00);border-radius:var(--border-radius-small);
+  padding:2px 8px;white-space:nowrap;
+}
+.step-done{color:var(--ok);border-color:var(--ok);background:var(--ok-bg)}
+.step-body h3{margin:0 0 4px;font-size:15px}
+.step-body p{margin:0 0 6px;font-size:13px;color:var(--ink-2);max-width:60ch}
+.step-why{font-size:12px;color:var(--muted)}
+.step-act{white-space:nowrap}
+@media(max-width:700px){.step{grid-template-columns:1fr}}
+.welcome-form{margin:0}
 .run-tabs{
   max-width:1060px;margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
   gap:var(--spacing-03);border-bottom:1px solid var(--line);
@@ -3661,6 +3808,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 @media(max-width:900px){.overlay-body{grid-template-columns:1fr}}
 .overlay-screen{min-width:0}
 .overlay-shot{display:block;width:100%;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--panel)}
+.overlay-film{display:block;width:100%;max-height:70vh;border:1px solid var(--line);border-radius:var(--border-radius-small);background:#000}
 .overlay-stats{margin-top:var(--space-5)}
 .overlay-account{min-width:0}
 .overlay-desc{margin:0 0 var(--space-5);font-size:13px;color:var(--muted)}
@@ -3668,6 +3816,9 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .overlay-chat{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-3)}
 .chat-step{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--border-radius-small);padding:10px 12px;background:var(--layer-01);cursor:pointer;transition:background-color var(--motion-transition-hover)}
 .chat-step:hover{background:var(--panel)}
+/* A step that seeks the recording says so, so that clicking one is not a
+   surprise and not the only way to find out. */
+.chat-seek::after{content:"Play the recording from this step.";display:block;margin-top:6px;font-size:11px;color:var(--accent-ink)}
 .chat-head{margin:0 0 5px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-size:12px}
 .chat-n{color:var(--faint);font-variant-numeric:tabular-nums}
 .chat-act{font-weight:600;color:var(--ink-2)}
@@ -3786,9 +3937,9 @@ _JS = """
       wrap._video = video;
     } else {
       var box = el("div", "no-video");
-      box.appendChild(el("p", "mode", "rendered screen text (no video captured)"));
+      box.appendChild(el("p", "mode", "The screen's rendered text, because no video was captured."));
       box.appendChild(el("p", "empty", "This substrate produced no video for this run. What is shown below is the screen text the model was given, fetched from the trace store — it is not a video, and it is labelled as what it is."));
-      var pre = el("pre", "screen-text", "Select a step to load its rendered screen text.");
+      var pre = el("pre", "screen-text", "Select a step to load the text of the screen it was given.");
       box.appendChild(pre);
       wrap.appendChild(box);
       wrap._pre = pre;
