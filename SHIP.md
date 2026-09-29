@@ -4,10 +4,12 @@ Written 2026-09-29, after the folder-and-goal path was built. `for-human.md` is
 the full account of what is done and what is open; this is only the part that
 blocks a release, in the order I would work through it.
 
-The short version: **the machinery is finished and the product is unmeasured.**
-Nothing below is a code defect. Almost all of it is something that has to be
-done against a real application with a real model, and most of it is your call
-rather than mine.
+The short version: **the machinery is finished, and the product has now done the
+thing it exists to do — twice, on two applications written here.** It has never
+been pointed at an interface nobody involved had seen, so nothing is known yet
+about anyone else's product. Nothing below is a code defect; almost all of it is
+something that has to be done against a real application, and most of it is your
+call rather than mine.
 
 ---
 
@@ -15,14 +17,26 @@ rather than mine.
 
 ### 1.1 Run it once, for real
 
-Everything works against a stub. No comprehension number in this repository has
-ever been produced by a model, so **there is currently no evidence that the
-product does the thing it exists to do.**
+**Half done — the half that is not the point.** On 2026-09-29 a vision-capable
+model reached the goal on both apps here: `demo_app` in 7 steps, `spa_app` in 8,
+every action a coordinate click decided from the screenshot, with the prompt
+naming no control. `Get started`, `Select Pro` and `Confirm upgrade` were all
+found in the pixels. So there is now evidence the product does the thing it
+exists to do — on two applications built by the same hand as the tool.
 
-Done when: `explore` has run against an application you did not write, on a goal
-whose path you know exists, and the trace shows a model finding its way — or
-showing you exactly where your interface failed. Expect to rewrite the prompt
-before the numbers mean anything; expect the first run to be bad.
+The condition was an application **you did not write**, on a path you know
+exists, and that has not happened. Two self-authored fixtures cannot show what
+happens on an interface nobody involved has seen, which is the only question
+that matters to a customer. Expect the first real one to be worse; expect to
+rewrite the prompt before its numbers mean anything.
+
+One thing that came out of the two runs is worth knowing before you try:
+**the endpoint must be vision-capable**, and a gateway can accept an image
+block and drop it. That failure is invisible in the reply — the model answers
+as confidently as one that can see — and it cost a completed run that recorded
+`abandoned` for an app that navigates perfectly. `clickthrough model --check`
+now asks both questions before a run starts, and `explore` refuses if either
+is missing.
 
 ### 1.2 It clicks things in someone's real application
 
@@ -48,13 +62,21 @@ tuned against your own control vocabulary.
 
 ### 1.3 Cost and latency are unmeasured
 
-Every step is a model call with a screenshot in it, times N agents, times the
-steps each takes. §4.5 makes cost a first-class property of this system and the
-accounting is real — `explore` prints dollars at the end, `clickthrough model`
-shows the configured price — but nobody has seen the number.
+**Call count is now measured; dollars and time are not.** The two real runs took
+9 model calls for a 7-step traversal and 10 for an 8-step one — the steps, plus
+the two capability checks. A clean path on a small app is therefore ~10 calls per
+agent, and the budget `explore` prints (`agents × 40 steps`) is a ceiling neither
+run came close to.
 
-Done when: you know what one scenario costs and how long it takes, and have
-decided N.
+**The dollars are unknown for the model used, and the report now says so.** The
+model has no entry in the price table, so it accumulated zero dollars — printed
+as `$0.0000`, which reads as free. It is not free; it is unpriced, and the
+useful answer was unavailable. `explore` and `analyze` now print "cost unknown —
+no price for <model>" in that case, because §4.5 is about being able to say what
+a run cost *and* being able to say that you cannot. Latency was not timed.
+
+Done when: you know what one scenario costs and how long it takes, on a priced
+model, and have decided N.
 
 ### 1.4 The reviewer's correctness key is a heuristic
 
@@ -193,7 +215,16 @@ Two things are outside the installer and are decisions rather than oversights:
   download. When it is missing the app says so in a window, with the single
   command that fetches it through its own bundled interpreter.
 - **Nothing is code-signed**, so Windows and macOS will warn on install. That is
-  a certificate and an identity, not code.
+  a certificate and an identity, not code — and that claim has now been
+  *checked* rather than asserted. Building with a throwaway self-signed
+  certificate in `CSC_LINK` made `signtool.exe` sign the whole bundle, the
+  bundled `python.exe` included, and `Get-AuthenticodeSignature` reported a
+  signature from that certificate on both the app and the installer. The
+  `UnknownError` status it reports is only "self-signed, not a trusted root";
+  a real certificate is what turns that into `Valid`. So the machinery is wired
+  and the build signs automatically the moment `CSC_LINK` and
+  `CSC_KEY_PASSWORD` are set — no code to write, which is what makes this a
+  purchase rather than a task.
 
 **One packaging fault was found and fixed, and it is worth knowing about.**
 `electron-builder` 25.1.8 ships an NSIS template whose per-user install path

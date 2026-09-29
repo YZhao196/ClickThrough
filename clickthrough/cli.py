@@ -232,16 +232,35 @@ def _reviewer(args, repo):
     return ClaudeReviewer(_model_client(args), repo=repo)
 
 
+def _spend_line(report: dict) -> str:
+    """What a run cost, or that it cannot be priced — which is not the same.
+
+    A model with no entry in the price table accumulates zero dollars, and
+    printing that as `$0.0000` says the run was free when it says nothing at
+    all. §4.5 is about a deployment being able to say what a run cost, and
+    being unable to say is a different answer from nought.
+    """
+    calls = report.get("calls", 0)
+    if not report.get("priced"):
+        model = report.get("model") or "this model"
+        return f"{calls} call(s), cost unknown — no price for {model}"
+    return f"{calls} call(s), ${report.get('cost_usd', 0.0):.4f}"
+
+
 def _spend_note(*holders) -> str:
     """What the model layers cost this command. §4.5."""
-    calls = sum(
-        getattr(getattr(h, "client", None), "calls", 0) for h in holders
-    )
+    clients = [getattr(h, "client", None) for h in holders]
+    calls = sum(getattr(c, "calls", 0) for c in clients if c is not None)
     if not calls:
         return ""
-    usd = sum(
-        getattr(getattr(h, "client", None), "spend_usd", 0.0) for h in holders
+    priced = all(
+        getattr(getattr(c, "config", None), "price", lambda: None)() is not None
+        for c in clients
+        if c is not None
     )
+    if not priced:
+        return f"  model: {calls} call(s), cost unknown — no price for this model"
+    usd = sum(getattr(c, "spend_usd", 0.0) for c in clients if c is not None)
     return f"  model: {calls} call(s), ${usd:.4f}"
 
 
@@ -586,7 +605,7 @@ def _print_explore(report, store, scenario, client) -> None:
     print()
     print(f"{len(reached)}/{len(runs)} run(s) declared the goal accomplished")
     spend = client.spend_report()
-    print(f"model: {spend['calls']} call(s), ${spend['cost_usd']:.4f}")
+    print(f"model: {_spend_line(spend)}")
     print(f"\ntraces written to {store.root}")
     print(
         "next: the folder is what says whether that path was a reasonable one — "
@@ -636,7 +655,7 @@ def cmd_review(args) -> int:
         exits += len(result.findings)
     spend = client.spend_report()
     print(f"\n{exits} finding(s) across {len(runs)} run(s); "
-          f"model: {spend['calls']} call(s), ${spend['cost_usd']:.4f}")
+          f"model: {_spend_line(spend)}")
     print(f"findings written to {store.root}; `serve` shows them, "
           "and `/watch` follows a run in progress.")
     return 0

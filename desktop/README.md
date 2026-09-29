@@ -77,7 +77,12 @@ Two things are deliberately outside the installer:
   (`%LOCALAPPDATA%/ms-playwright`) so a reinstall does not repeat the ~150 MB.
   When it is absent the app says so in a window, with the one command that
   fetches it using its own bundled interpreter.
-- **Code-signing, auto-update and an application icon.**
+- **Code-signing, auto-update and an application icon.** Signing is the
+  certificate only: set `CSC_LINK` (a `.pfx`, or a base64 of one) and
+  `CSC_KEY_PASSWORD` before `npm run dist` and the build signs itself, bundled
+  Python included. Verified with a throwaway self-signed certificate — worth
+  doing once, because "it is only a certificate" is the kind of claim that
+  turns out to need code when you test it.
 
 Runs go to the OS user-data directory — `%APPDATA%/ClickThrough/runs` on
 Windows — and never into the install directory, so upgrading cannot wipe
