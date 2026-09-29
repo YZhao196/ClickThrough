@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..apps.base import App, Node, Screen, render
+from ..safety import SafetyPolicy
 from .browser import ActionResult
 
 SUBMIT_VALIDATION_ERROR = "This field is required."
@@ -27,8 +28,17 @@ class SimulatedBrowser:
     # substrate with a real engine would blend two different measurements.
     substrate = "simulated"
 
-    def __init__(self, app: App, viewport: int | None = None) -> None:
+    def __init__(
+        self,
+        app: App,
+        viewport: int | None = None,
+        safety: SafetyPolicy | None = None,
+    ) -> None:
         self.app = app
+        # The guard, which refuses a click that reads as consequential. Defaults
+        # to the standard deny-list so a caller who has not thought about it gets
+        # the protection rather than none.
+        self.safety = safety or SafetyPolicy()
         self.viewport_override = viewport
         self.screen_id = ""
         self.scroll_pos = 0
@@ -97,6 +107,11 @@ class SimulatedBrowser:
     def click(self, node_ref: str) -> ActionResult:
         node, visible = self._resolve(node_ref)
         before = self.observe()
+
+        if node is not None and visible:
+            refusal = self._guarded(node.label, node.ref)
+            if refusal is not None:
+                return refusal
 
         if node is None or not visible:
             # The model acted on a control that is not on the rendered screen.
@@ -175,6 +190,19 @@ class SimulatedBrowser:
         # A control that does nothing. §2.5's dead end, produced honestly.
         return self._delta(before)
 
+    def _guarded(self, *labels: str | None) -> ActionResult | None:
+        """Refuse a consequential click before it happens.
+
+        The simulated substrate enforces the guard too, and not for symmetry:
+        it means the policy is exercised by the fast suite rather than only by a
+        browser run, which is the difference between a guard that is tested and
+        one that is tested *sometimes*.
+        """
+        verdict = self.safety.verdict(*labels)
+        if verdict.allowed:
+            return None
+        return ActionResult(ok=False, refused=verdict.reason)
+
     def click_point(self, x: int, y: int) -> ActionResult:
         """Click at a coordinate, resolved against the rendered page.
 
@@ -194,6 +222,9 @@ class SimulatedBrowser:
         # is a miss rather than a click on whatever happened to be closest.
         if abs(nearest.y - page_y) > 24:
             return ActionResult(ok=False, hit_target_missed=True)
+        refusal = self._guarded(nearest.label, nearest.ref)
+        if refusal is not None:
+            return refusal
         return self.click(nearest.ref)
 
     def type_keys(self, text: str) -> ActionResult:

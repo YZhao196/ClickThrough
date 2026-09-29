@@ -223,7 +223,11 @@ class AgentRunner:
                 ax_after_ref=f"{run_id}/steps/{index:04d}.ax.json",
                 dwell_seconds=cfg.think_seconds,
                 hit_target_missed=result.hit_target_missed,
-                error_message=result.error,
+                # A refusal is its own field, never `error_message`: the
+                # analyzer counts errors as application trouble, and our own
+                # guard declining to act is not that (§2.2).
+                refused=result.refused,
+                error_message=result.error if not result.refused else None,
                 console_events=result.console_events,
                 network_events=result.network_events,
             )
@@ -232,6 +236,15 @@ class AgentRunner:
             if self._is_success(browser.current_url()):
                 achieved = True
                 break
+
+        refusals = [s for s in run.steps if s.refused]
+        if refusals:
+            # Loud, because a run that was stopped is not a run that finished,
+            # and somebody reading the report needs to know the guard acted.
+            run.notes.append(
+                f"the safety guard refused {len(refusals)} action(s); "
+                f"the first was: {refusals[0].refused}"
+            )
 
         final = browser.observe()
         run.final_state_ref = final.fingerprint()

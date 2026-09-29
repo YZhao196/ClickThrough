@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ..apps.base import App, Node, RenderedScreen, Screen, _render_line
+from ..safety import SafetyPolicy
 from .browser import ActionResult
 
 # Every element the model declares, with the browser's verdict on whether a
@@ -110,8 +111,12 @@ class PlaywrightBrowser:
         action_timeout_ms: int = 5000,
         viewport_width: int = 1000,
         viewport_height: int = 800,
+        safety: SafetyPolicy | None = None,
     ) -> None:
         self.app = app
+        # The guard. Defaulted rather than optional-by-omission: a caller who
+        # has not thought about it should get the protection, not none.
+        self.safety = safety or SafetyPolicy()
         self.base_url = base_url.rstrip("/")
         self.store = store
         self.headless = headless
@@ -323,6 +328,11 @@ class PlaywrightBrowser:
             # Not an application error: its own fact, counted separately.
             return ActionResult(ok=False, hit_target_missed=True)
 
+        if node is not None:
+            refusal = self.safety.verdict(node.label, node.ref)
+            if refusal.refused:
+                return ActionResult(ok=False, refused=refusal.reason)
+
         self._drain_events()  # discard anything from before the action
         if row["disabled"]:
             # Clicking a disabled control changes nothing and raises nothing,
@@ -370,6 +380,18 @@ class PlaywrightBrowser:
         communicated what it was, and reading the DOM does not change it.
         """
         before = self._snapshot()
+        # What would be clicked, read *before* clicking. This is the guard's
+        # strongest signal — it reads the control at those coordinates rather
+        # than the description the model gave of them — and it has to run here,
+        # because afterwards the page may have changed and the question is gone.
+        intended = self._hit_test(x, y)
+        verdict = self.safety.verdict(
+            intended.get("text"), intended.get("ref"), intended.get("href")
+        )
+        if verdict.refused:
+            self._last_hit = intended
+            return ActionResult(ok=False, refused=verdict.reason)
+
         self._drain_events()
         try:
             self._page.mouse.click(x, y)

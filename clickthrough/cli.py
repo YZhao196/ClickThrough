@@ -489,7 +489,33 @@ def cmd_explore(args) -> int:
     would show up as the browser measuring something this command does not.
     """
     from .runapp import RunUnavailable, execute_explore, scenario_for
+    from .runner.agent import RunConfig
+    from .safety import SafetyPolicy
     from .target import LaunchError
+
+    safety = SafetyPolicy.build(
+        deny=args.deny, allow=args.allow, dry_run=args.dry_run
+    )
+    # Stated before anything starts, because whether the probe may click is the
+    # first thing an operator should know and the last thing they should have to
+    # infer from the trace.
+    print(f"guard: {safety.describe()}")
+    # §4.5 makes cost a property of this system, and the honest thing to state
+    # before a run is the *bound* rather than a guess at the average: every step
+    # is one model call carrying a screenshot, so the ceiling is agents × the
+    # step budget. The actual is printed when it finishes.
+    budget = args.agents * RunConfig.max_steps
+    print(
+        f"budget: at most {budget} model call(s) "
+        f"({args.agents} agent(s) × {RunConfig.max_steps} steps), each carrying "
+        "a screenshot"
+    )
+    if args.dry_run:
+        print(
+            "dry run: every action is recorded and none is taken. What you get "
+            "is what the probe would have done — the only safe way to point "
+            "this at an application with real consequences."
+        )
 
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         # Not fatal — the SDK also reads a logged-in profile — but the failure
@@ -527,6 +553,7 @@ def cmd_explore(args) -> int:
             watch=args.watch,
             no_video=args.no_video,
             ready_timeout=args.ready_timeout,
+            safety=safety,
             on_target=announce,
         )
     except RunUnavailable as exc:
@@ -700,8 +727,10 @@ def cmd_model(args) -> int:
     print(f"  from       : {stored.source}")
     if not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         print(f"  stored in  : {credentials.credentials_path()}")
-        print("               plain text, owner-only where the platform supports it,")
-        print("               outside this project so it cannot be committed.")
+        # From the module that writes it, so this cannot drift from the truth
+        # about whether the file is encrypted.
+        for line in _wrap(credentials.describe_protection(), 60):
+            print(f"               {line}")
     print(f"  model      : {config.model}")
     print(f"  effort     : {config.effort}  (one of {', '.join(EFFORT_LEVELS)})")
     print(f"  base url   : {stored.effective_base_url or '(the SDK default)'}")
@@ -991,6 +1020,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-video", action="store_true", help="skip the .webm capture")
     p.add_argument("--ready-timeout", type=float, default=90.0,
                    help="seconds to wait for the application to come up")
+    p.add_argument("--dry-run", action="store_true",
+                   help="record what the probe would do and click nothing")
+    p.add_argument("--deny", action="append", default=None, metavar="LABEL",
+                   help="a control label that must never be clicked; repeatable, "
+                        "added to the built-in list")
+    p.add_argument("--allow", action="append", default=None, metavar="LABEL",
+                   help="a label the deny-list would otherwise refuse, because "
+                        "this goal genuinely needs it; repeatable")
     p.add_argument("--runs", dest="runs", default="runs",
                    help="trace store directory (default: ./runs)")
     p.set_defaults(func=cmd_explore)

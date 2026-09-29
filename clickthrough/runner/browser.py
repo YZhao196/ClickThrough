@@ -26,6 +26,11 @@ class ActionResult:
     error: str | None = None
     navigated: bool = False
     hit_target_missed: bool = False
+    # Set when the safety guard declined to take the action. Distinct from an
+    # application error and from an agent error: this is the harness refusing,
+    # and counting it as either would report our own guard as the interface
+    # failing (§2.2, `safety.py`).
+    refused: str = ""
     added: int = 0
     removed: int = 0
     changed: int = 0

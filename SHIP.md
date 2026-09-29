@@ -27,18 +27,24 @@ before the numbers mean anything; expect the first run to be bad.
 ### 1.2 It clicks things in someone's real application
 
 A goal like "check out" or "delete the workspace" is a sequence of irreversible
-actions chosen by a model that does not know your app. Right now nothing stands
-between a bad decision and a real effect: no confirmation, no deny-list, no
-read-only mode, no dry run.
+actions chosen by a model that does not know your app. This was the one item I
+would not ship without resolving.
 
-This is the one item I would not ship without resolving, and it is a product
-decision, not an engineering one. The cheapest defences, in order: point it at a
-seeded copy of the application rather than production; give the probe a goal
-that is true of a fresh account; and add a deny-list of control labels the probe
-may never click.
+**Addressed, and scoped honestly.** `clickthrough/safety.py` refuses a click
+whose control reads as consequential, judged from the label *actually under the
+point*, read from the live page before the click — not from the model's
+description of what it thinks it is clicking. `--deny` adds labels, `--allow`
+permits one the goal genuinely needs, and `--dry-run` clicks nothing at all and
+records what the probe would have done. A refusal is its own kind of event, never
+an application error and never a finding: the analyzer is told, so the guard
+cannot manufacture evidence out of its own defence, and there is a test whose
+whole job is that.
 
-Done when: you can name what stops a run from charging a card, and you are
-comfortable with it.
+**What it is not:** it is a deny-list, not a proof. It cannot know that a control
+labelled "Continue" deletes an account, and it does not claim to. The only mode
+that is genuinely safe on an application with real consequences is `--dry-run`
+against a seeded copy, and that is the mode to use until the guard has been
+tuned against your own control vocabulary.
 
 ### 1.3 Cost and latency are unmeasured
 
@@ -121,23 +127,28 @@ decide how credentials are supplied, stored and never shown to the probe.
 ### 2.6 A key is a key
 
 BYOK is implemented: a key is entered once, stored in
-`~/.clickthrough/credentials.json`, owner-only where the platform supports it,
-never rendered back, and never written into the trace store or a report — there
-are tests for each of those, including one that fails if any module under
-`clickthrough/report/` so much as mentions the raw field. The environment still
-wins, so an export for one command behaves as it always did.
+`~/.clickthrough/credentials.json`, never rendered back, and never written into
+the trace store or a report — there are tests for each of those, including one
+that fails if any module under `clickthrough/report/` so much as mentions the raw
+field. The environment still wins, so an export for one command behaves as it
+always did.
 
-What is **not** done, and is a deliberate scope call rather than an oversight:
-the file is plain text. An OS keychain (Keychain, DPAPI, libsecret) is a
-platform-specific dependency this package does not take, and pretending
-otherwise would be worse than saying it. If the tool is ever distributed
-publicly, this is the item to revisit — a plain-text credential file is
-acceptable for a tool you run yourself on your own machine and less so for one
-installed by somebody who has not read the docs.
+**At rest it is encrypted on Windows**, through DPAPI (`CryptProtectData`) via
+`ctypes` — the OS encryption tied to your own account, no dependency, and a test
+that reads the file back and asserts the key is not in it. macOS and Linux get
+plain text, and the module says so in those words rather than implying a
+protection it has not implemented: those need Keychain or libsecret, and a path
+that has never been run is a claim rather than a feature. The settings page and
+`clickthrough model` both print that sentence from the module itself, so the
+description cannot drift from the file.
+
+The remaining gap is therefore platform-shaped rather than conceptual: a macOS or
+Linux build is the work, and until one exists those two platforms store the key
+as plain text in an owner-only file.
 
 ---
 
-### 2.7 It ships as a desktop app with no installer
+### 2.7 Packaging
 
 `npm install --prefix desktop && npm start --prefix desktop` is how it runs
 today. There is no packaged build, no code-signing, no bundled Python, and no

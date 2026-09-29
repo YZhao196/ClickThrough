@@ -1272,13 +1272,18 @@ def render_setup(
         "</form>"
     )
 
+    # What is said about the file comes from the module that writes it, so the
+    # page cannot drift from the truth about encryption the way a hand-written
+    # sentence would. It read "plain text" for a while after the file stopped
+    # being plain text, which is the failure mode of describing storage in two
+    # places.
+    from ..credentials import describe_protection
+
     storage = (
-        f'<p class="hint">The key is written as plain text to '
+        f'<p class="hint">{esc(describe_protection())} It lives at '
         f'<code data-quoted>{where}</code> — outside your project, so it cannot be '
         "committed with it, and not in the trace store, so it is not copied into "
-        "any report. Where the platform supports it the file is owner-only; on "
-        "Windows it inherits the permissions your account profile already has, "
-        "which is the closest equivalent and not a stronger promise than that.</p>"
+        "any report.</p>"
     )
 
     browser_body = (

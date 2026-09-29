@@ -450,6 +450,15 @@ def analyze_run(
         if f.kind in NO_PROGRESS_FACTS and 0 <= f.step_index < run.step_count:
             a.no_progress[f.step_index] = True
 
+    # A step the safety guard refused is excluded, and this is not a nicety. The
+    # step produced no state change *because the harness declined to act*, so
+    # leaving it in would report our own guard as the interface failing to
+    # communicate — the product inventing a finding out of its own defence.
+    # (`Run.notes` records the refusal, so it is visible rather than silent.)
+    for step in run.steps:
+        if step.refused and 0 <= step.index < run.step_count:
+            a.no_progress[step.index] = False
+
     return a
 
 

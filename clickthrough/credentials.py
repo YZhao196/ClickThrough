@@ -17,9 +17,16 @@ that rather than from any account system:
   a shell that exports one for a single command behaves the way it always has,
   and nothing here quietly overrides an explicit setting.
 
-The file is plain text. That is the honest description of it, it is what every
-CLI that does this does, and the alternative — an OS keychain — is a
-platform-specific dependency this package does not take.
+**At rest it is encrypted on Windows**, through DPAPI (`CryptProtectData`), which
+is the OS encryption tied to your own account and needs no dependency. On macOS
+and Linux it is not: those need Keychain or libsecret, and writing a path here
+that has never been run would be a claim rather than a feature. The module says
+which protection is in force rather than implying one, and a file written by an
+earlier version still loads.
+
+The encryption is at rest only. It does not protect against anything running as
+you — which is the honest scope of every OS keychain too — and it is why the
+file is still written owner-only.
 """
 
 from __future__ import annotations
@@ -98,6 +105,116 @@ class StoredCredentials:
         )
 
 
+# --------------------------------------------------------------------------
+# At-rest protection
+# --------------------------------------------------------------------------
+
+PROTECTION_WINDOWS = "dpapi"
+PROTECTION_NONE = "none"
+
+
+def protection() -> str:
+    """Which at-rest protection this platform can actually provide."""
+    if os.name == "nt":
+        return PROTECTION_WINDOWS
+    return PROTECTION_NONE
+
+
+def describe_protection() -> str:
+    """One sentence for a settings page, true on the platform it runs on."""
+    kind = protection()
+    if kind == PROTECTION_WINDOWS:
+        return (
+            "The key is encrypted at rest with Windows DPAPI, tied to your "
+            "account, in a file only you can read."
+        )
+    return (
+        f"The key is written as plain text ({os.name}). Windows gets DPAPI "
+        "encryption; a macOS or Linux build would need Keychain or libsecret, "
+        "and that is not implemented rather than assumed."
+    )
+
+
+def _dpapi(data: bytes, *, unprotect: bool) -> bytes:
+    """Call CryptProtectData / CryptUnprotectData.
+
+    `argtypes` and `restype` are set explicitly, and not for tidiness: without
+    them ctypes truncates the pointers on 64-bit Windows and the call corrupts
+    memory instead of failing.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    buffer = ctypes.create_string_buffer(data, len(data))
+    source = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    result = Blob()
+
+    if unprotect:
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(Blob), ctypes.POINTER(ctypes.c_wchar_p),
+            ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(Blob),
+        ]
+        ok = crypt32.CryptUnprotectData(
+            ctypes.byref(source), None, None, None, None, 0, ctypes.byref(result)
+        )
+    else:
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(Blob), ctypes.c_wchar_p, ctypes.POINTER(Blob),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(Blob),
+        ]
+        ok = crypt32.CryptProtectData(
+            ctypes.byref(source), None, None, None, None, 0, ctypes.byref(result)
+        )
+
+    if not ok:
+        raise OSError(ctypes.get_last_error(), "DPAPI call failed")
+    try:
+        return ctypes.string_at(result.pbData, result.cbData)
+    finally:
+        kernel32.LocalFree(result.pbData)
+
+
+def _protect(text: str) -> tuple[str, str]:
+    """The API key as it should be written, and the protection used."""
+    if protection() == PROTECTION_WINDOWS:
+        try:
+            import base64
+
+            return base64.b64encode(_dpapi(text.encode("utf-8"), unprotect=False)).decode(
+                "ascii"
+            ), PROTECTION_WINDOWS
+        except OSError:
+            # Encryption that fails must not stop the key being saved — losing
+            # it silently would be worse — but the file says which it got, so
+            # nothing here implies a protection it does not have.
+            pass
+    return text, PROTECTION_NONE
+
+
+def _unprotect(value: str, kind: str) -> str:
+    if kind != PROTECTION_WINDOWS:
+        return value
+    try:
+        import base64
+
+        return _dpapi(base64.b64decode(value), unprotect=True).decode("utf-8")
+    except (OSError, ValueError):
+        # A file written on another machine, or under another account, cannot be
+        # decrypted here. Reading it as empty is the honest result: the key is
+        # not usable, and the settings page will say so rather than pretending.
+        return ""
+
+
 def home() -> Path:
     """Where this tool keeps its own files.
 
@@ -123,18 +240,51 @@ def load() -> StoredCredentials:
         # A corrupt settings file must not stop the tool from starting; the
         # settings page will show it as unconfigured and can be written again.
         return StoredCredentials()
-    return StoredCredentials.from_dict(data if isinstance(data, dict) else {})
+    if not isinstance(data, dict):
+        return StoredCredentials()
+
+    kind = str(data.get("protection") or PROTECTION_NONE)
+    if data.get("api_key_protected"):
+        # A file this module wrote with encryption. A file from an earlier
+        # version has a plain `api_key` and no marker, and is read as it always
+        # was — an upgrade must not silently forget somebody's key.
+        key = _unprotect(str(data["api_key_protected"]), kind)
+    else:
+        key = str(data.get("api_key") or "")
+    return StoredCredentials(
+        api_key=key,
+        base_url=str(data.get("base_url") or ""),
+        model=str(data.get("model") or ""),
+        effort=str(data.get("effort") or ""),
+    )
 
 
 def save(creds: StoredCredentials) -> Path:
-    """Write the credentials, owner-only, creating the directory if needed."""
+    """Write the credentials, owner-only and encrypted where the OS can.
+
+    The whole file is rewritten on every save, not merged: a key that was
+    cleared must actually leave the disk, and a merge would leave the previous
+    one sitting in a field nobody looked at.
+    """
     directory = home()
     directory.mkdir(parents=True, exist_ok=True)
     _restrict(directory, 0o700)
     path = credentials_path()
-    path.write_text(
-        json.dumps(creds.to_dict(), indent=2) + "\n", encoding="utf-8"
-    )
+
+    payload: dict[str, str] = {}
+    if creds.api_key:
+        value, kind = _protect(creds.api_key)
+        if kind == PROTECTION_WINDOWS:
+            payload["api_key_protected"] = value
+            payload["protection"] = kind
+        else:
+            payload["api_key"] = value
+            payload["protection"] = kind
+    payload["base_url"] = creds.base_url
+    payload["model"] = creds.model
+    payload["effort"] = creds.effort
+
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     _restrict(path, 0o600)
     return path
 

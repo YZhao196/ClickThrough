@@ -164,6 +164,7 @@ def execute_explore(
     watch: bool = False,
     no_video: bool = False,
     ready_timeout: float = 90.0,
+    safety: Any = None,
     on_target=None,
 ) -> ExploreResult:
     """Run the folder-and-goal path to completion. Blocking by design.
@@ -173,6 +174,11 @@ def execute_explore(
     coordinate, then stop the application again. The caller decides where it
     runs — a terminal, or a thread behind the server (:class:`RunJobs`) — because
     how long it blocks is not this function's business.
+
+    ``safety`` is the guard that refuses a click reading as consequential. It is
+    passed to the substrate rather than to the probe, because the substrate is
+    what acts — and a dry-run policy there makes every action recorded and none
+    taken.
 
     Raises :class:`RunUnavailable` when an extra is missing (nothing started) and
     ``target.LaunchError`` when the application itself will not come up.
@@ -209,6 +215,7 @@ def execute_explore(
             store=store,
             headless=not watch,
             record_video=not no_video,
+            safety=safety,
         )
 
     try:

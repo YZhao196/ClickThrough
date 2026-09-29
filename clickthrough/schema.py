@@ -280,6 +280,10 @@ class Step:
     # different node than the one the agent believed it targeted.
     hit_target_missed: bool = False
     error_message: str | None = None
+    # Why the harness declined to take this action, when it did. Not an error:
+    # a refused step is excluded from the no-progress facts, because otherwise
+    # the safety guard would report itself as the interface failing (§2.2).
+    refused: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -300,6 +304,7 @@ class Step:
             "dwell_seconds": round(self.dwell_seconds, 4),
             "hit_target_missed": self.hit_target_missed,
             "error_message": self.error_message,
+            "refused": self.refused,
         }
 
     @classmethod
@@ -336,6 +341,7 @@ class Step:
             dwell_seconds=d.get("dwell_seconds", 0.0),
             hit_target_missed=d.get("hit_target_missed", False),
             error_message=d.get("error_message"),
+            refused=d.get("refused", ""),
         )
 
 

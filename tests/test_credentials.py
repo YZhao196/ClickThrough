@@ -91,9 +91,79 @@ class TestStoring(unittest.TestCase):
         with sandbox():
             credentials.save(StoredCredentials(api_key=SECRET, model="m", effort="low"))
             stored = json.loads(credentials.credentials_path().read_text(encoding="utf-8"))
-            self.assertEqual(
-                sorted(stored), ["api_key", "base_url", "effort", "model"]
+            key_field = (
+                "api_key_protected"
+                if credentials.protection() == credentials.PROTECTION_WINDOWS
+                else "api_key"
             )
+            self.assertEqual(
+                sorted(stored),
+                sorted([key_field, "protection", "base_url", "effort", "model"]),
+            )
+
+
+class TestAtRestProtection(unittest.TestCase):
+    """Encrypted where the platform can, plain where it cannot, and never a lie."""
+
+    def test_the_module_says_which_protection_is_in_force(self) -> None:
+        sentence = credentials.describe_protection()
+        if credentials.protection() == credentials.PROTECTION_WINDOWS:
+            self.assertIn("encrypted", sentence)
+        else:
+            # The honest alternative to a feature nobody wrote.
+            self.assertIn("plain text", sentence)
+            self.assertIn("not implemented", sentence)
+
+    @unittest.skipUnless(
+        credentials.protection() == credentials.PROTECTION_WINDOWS,
+        "DPAPI is Windows-only",
+    )
+    def test_the_key_is_not_readable_in_the_file(self) -> None:
+        with sandbox():
+            credentials.save(StoredCredentials(api_key=SECRET))
+            raw = credentials.credentials_path().read_text(encoding="utf-8")
+            self.assertNotIn(SECRET, raw)
+            self.assertNotIn(SECRET[10:30], raw)
+            self.assertIn("api_key_protected", raw)
+            self.assertEqual(credentials.load().api_key, SECRET)
+
+    @unittest.skipUnless(
+        credentials.protection() == credentials.PROTECTION_WINDOWS,
+        "DPAPI is Windows-only",
+    )
+    def test_encryption_is_bound_to_this_account(self) -> None:
+        # Decrypting somebody else's blob must fail closed — an unusable key,
+        # not a crash and not a wrong value. Simulated by feeding the loader a
+        # blob that was never encrypted by DPAPI in the first place.
+        with sandbox():
+            credentials.credentials_path().write_text(
+                json.dumps(
+                    {
+                        "api_key_protected": "bm90LWEtZHBhcGktYmxvYg==",
+                        "protection": "dpapi",
+                        "base_url": "",
+                        "model": "",
+                        "effort": "",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loaded = credentials.load()
+            self.assertEqual(loaded.api_key, "")
+            self.assertFalse(loaded.configured)
+
+    def test_a_file_from_before_this_change_still_loads(self) -> None:
+        # An upgrade must not silently forget the key somebody already saved.
+        with sandbox():
+            credentials.credentials_path().write_text(
+                json.dumps(
+                    {"api_key": SECRET, "base_url": "", "model": "m", "effort": "low"}
+                ),
+                encoding="utf-8",
+            )
+            loaded = credentials.load()
+            self.assertEqual(loaded.api_key, SECRET)
+            self.assertEqual(loaded.model, "m")
 
 
 class TestNeverShowingIt(unittest.TestCase):
