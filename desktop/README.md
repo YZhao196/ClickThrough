@@ -62,15 +62,37 @@ npm run dist
 ```
 
 `electron-builder` produces NSIS on Windows, dmg/zip on macOS, AppImage/deb on
-Linux. The engine's source is bundled into `resources/`; **Python is not**, so
-the machine still needs an interpreter with the `playwright` and `anthropic`
-extras. Resolution order is `CLICKTHROUGH_PYTHON`, then a `resources/python/`
-drop-in (unused today), then a checkout's `.venv`, then PATH.
+Linux. `dist` runs `bundle:python` first, which stages an interpreter at
+`desktop/python-dist/` and electron-builder copies it to `resources/python/` —
+the official embeddable CPython plus `playwright` and `anthropic`, pinned in
+`scripts/bundle-python.mjs`. **The installed machine needs no Python, no pip and
+no network install.** Resolution order is `CLICKTHROUGH_PYTHON`, then the
+bundled `resources/python/`, then a checkout's `.venv`, then PATH — so from a
+checkout nothing changed, and the extras, which install per interpreter, land on
+the one it actually ran.
+
+Two things are deliberately outside the installer:
+
+- **Chromium**, which Playwright keeps in a per-user directory
+  (`%LOCALAPPDATA%/ms-playwright`) so a reinstall does not repeat the ~150 MB.
+  When it is absent the app says so in a window, with the one command that
+  fetches it using its own bundled interpreter.
+- **Code-signing, auto-update and an application icon.**
 
 Runs go to the OS user-data directory — `%APPDATA%/ClickThrough/runs` on
 Windows — and never into the install directory, so upgrading cannot wipe
 somebody's traces. `CLICKTHROUGH_RUNS` overrides it.
 
-Not done: code-signing, auto-update, icons, and a bundled interpreter. The
-unpacked build has been run and smoke-tested; the installer has not been
-installed.
+**The installer has been installed and smoke-tested.** A silent install to a
+temporary directory, from the installed copy, reported `ok: true` and named
+`resources\python\python.exe` as the interpreter — the bundled one, not the
+machine's — then uninstalled cleanly.
+
+> Windows 11 24H2 and later needs `electron-builder` 26.x. Version 25.1.8 ships
+> an NSIS template whose per-user install path reads a `SHGetKnownFolderPath`
+> result with a fixed-size buffer, and the overread crashes the installer with
+> `0xc0000005` in `System.dll` before it extracts anything — as an assisted,
+> per-user installer (`oneClick: false`, `perMachine: false`) does, which is
+> what this one is. 26.17.0 replaces the read with a bounded `lstrcpynW`. The
+> symptom is an installer that exits 1603 or aborts silently and installs
+> nothing; it is the packaging, not the application.

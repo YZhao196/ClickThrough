@@ -17,7 +17,7 @@
 // printed.
 
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -88,42 +88,88 @@ function argValue(flag) {
   return index >= 0 ? process.argv[index + 1] : null;
 }
 
-// The interpreter that runs the bundled engine. This build ships the engine's
-// *source* (in resources/) but not an interpreter: Python must be present on
-// the machine, with the `playwright` and `anthropic` extras. That is the
-// trade-off taken knowingly — a bundled interpreter plus those extras and a
-// Playwright browser is a second, platform-specific download measured in
-// hundreds of megabytes, and the engine itself is stdlib-only, so requiring an
-// interpreter keeps the installer small and honest. Resolution is, in order: an
-// explicit `CLICKTHROUGH_PYTHON`, a runtime bundled at `resources/python/` if a
-// future build ships one, the project's `.venv` from a checkout, then whatever
-// `python` the PATH offers. The extras install per interpreter, so which one
-// this lands on is the difference between an app that works and one that says
-// nothing useful.
+// The interpreter that runs the bundled engine. Installed, that is the one this
+// build ships at `resources/python/` — an embeddable Python with `playwright`
+// and `anthropic` already in it, so the machine needs neither an interpreter
+// nor pip nor a network install. `npm run dist` stages it (see
+// `scripts/bundle-python.mjs`). Resolution is, in order: an explicit
+// `CLICKTHROUGH_PYTHON`, the interpreter bundled into `resources/python/` (only
+// where one was shipped), the project's `.venv` from a checkout, then whatever
+// `python` the PATH offers — so from a checkout `npm start` resolves exactly
+// what it always did, and the extras, which install per interpreter, land on
+// the one this ran.
 function pythonExecutable() {
   const override = process.env.CLICKTHROUGH_PYTHON;
   if (override) return path.resolve(override);
 
+  const onWindows = process.platform === 'win32';
   const candidates = [];
+  // Bundled first, and only for a packaged build: from a checkout there is no
+  // `resources/`, and a machine that happens to have one is not ours to prefer.
   if (app.isPackaged) {
-    candidates.push(
-      path.join(process.resourcesPath, 'python', process.platform === 'win32' ? 'python.exe' : 'python3')
-    );
-  } else {
-    candidates.push(
-      path.join(
-        engineRoot(),
-        '.venv',
-        process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
-      )
-    );
+    candidates.push(path.join(process.resourcesPath, 'python', onWindows ? 'python.exe' : 'python3'));
   }
-  candidates.push(process.platform === 'win32' ? 'python.exe' : 'python3', 'python');
+  candidates.push(
+    path.join(engineRoot(), '.venv', onWindows ? 'Scripts/python.exe' : 'bin/python')
+  );
+  candidates.push(onWindows ? 'python.exe' : 'python3', 'python');
   for (const candidate of candidates) {
     if (candidate.includes(path.sep) && !fs.existsSync(candidate)) continue;
     return candidate;
   }
   return 'python';
+}
+
+// The one part of the browser extra the installer deliberately does not carry:
+// Playwright's Chromium, about 150 MB, which lives in a per-user directory that
+// survives reinstalls. Whether it is there is asked of the interpreter that will
+// actually drive it, by doing what a run does first — launching it. A path check
+// alone would pass while the headless shell was missing, and the headless shell
+// is the half a headless run uses.
+const BROWSER_PROBE = [
+  'import json, sys',
+  'out = {"ok": False, "why": "the probe produced nothing"}',
+  'try:',
+  '    from playwright.sync_api import sync_playwright',
+  'except Exception as exc:',
+  '    out["why"] = "the playwright package is not importable here: %s: %s" % (type(exc).__name__, exc)',
+  'else:',
+  '    try:',
+  '        p = sync_playwright().start()',
+  '        try:',
+  '            b = p.chromium.launch(headless=True)',
+  '            out = {"ok": True, "version": b.version}',
+  '            b.close()',
+  '        except Exception as exc:',
+  '            out = {"ok": False, "why": str(exc).splitlines()[0][:300]}',
+  '        finally:',
+  '            p.stop()',
+  '    except Exception as exc:',
+  '        out = {"ok": False, "why": str(exc).splitlines()[0][:300]}',
+  'sys.stdout.write(json.dumps(out))',
+].join('\n');
+
+// Why the browser is unusable here, or null if it is fine. Nothing above this
+// needs a browser — the shell and the pages render without one — so the
+// absence is found here, at launch, rather than deep inside a run's traceback.
+function missingBrowser() {
+  const probe = spawnSync(pythonExecutable(), ['-c', BROWSER_PROBE], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+  });
+  if (probe.error) return `could not check for a browser: ${probe.error.message}`;
+  let parsed = null;
+  try {
+    parsed = JSON.parse((probe.stdout || '').trim());
+  } catch {
+    /* not our JSON below */
+  }
+  if (!parsed) {
+    const seen = (probe.stderr || probe.stdout || '').trim().split('\n').slice(-3).join(' ').trim();
+    return `could not check for a browser: ${seen || `the probe exited with ${probe.status}`}`;
+  }
+  return parsed.ok ? null : parsed.why || 'the browser is not installed';
 }
 
 function startBackend() {
@@ -177,17 +223,33 @@ function startBackend() {
 
 // A window that says what went wrong, because the alternative is an app that
 // opens nothing and explains nothing — the worst failure a desktop app has.
-function showFailure(message) {
-  const detail = backendOutput.slice(-40).join('\n') || '(no output)';
+// `command` is the exact line that fixes it, shown verbatim so it can be copied
+// rather than reconstructed, and `stage` is what the smoke report categorises
+// the failure as.
+function showFailure(message, { stage = 'backend', command = '', hint = '' } = {}) {
+  const detail = backendOutput.slice(-40).join('\n') || (command ? '' : '(no output)');
   if (SMOKE) {
-    report({ ok: false, stage: 'backend', message, python: pythonExecutable(), output: detail });
+    report({
+      ok: false,
+      stage,
+      message,
+      command,
+      python: pythonExecutable(),
+      output: detail,
+    });
     app.exit(1);
     return;
   }
-  dialog.showErrorBox('ClickThrough could not start', `${message}\n\n${detail}`);
+  const tail =
+    hint ||
+    'If it lacks the optional extras, install them: <code>pip install playwright anthropic</code>.';
+  dialog.showErrorBox(
+    'ClickThrough could not start',
+    `${message}${command ? `\n\n${command}` : ''}\n\n${detail}`
+  );
   const win = new BrowserWindow({
     width: 720,
-    height: 420,
+    height: 460,
     title: 'ClickThrough could not start',
     backgroundColor: '#ffffff',
   });
@@ -198,10 +260,13 @@ function showFailure(message) {
           `<body style="font:16px/1.6 system-ui;padding:40px;color:#161616">` +
           `<h1 style="margin:0 0 12px">ClickThrough could not start</h1>` +
           `<p style="color:#525252">${escapeHtml(message)}</p>` +
+          (command
+            ? `<pre style="background:#161616;color:#f4f4f4;padding:16px;border-radius:6px;` +
+              `overflow:auto;font-size:13px">${escapeHtml(command)}</pre>`
+            : '') +
           `<pre style="background:#f4f4f4;padding:16px;border-radius:6px;overflow:auto;` +
-          `max-height:220px;font-size:12px">${escapeHtml(detail)}</pre>` +
-          `<p style="color:#525252">The interpreter used was <code>${escapeHtml(pythonExecutable())}</code>. ` +
-          `If it lacks the optional extras, install them: <code>pip install playwright anthropic</code>.</p>` +
+          `max-height:200px;font-size:12px">${escapeHtml(detail)}</pre>` +
+          `<p style="color:#525252">The interpreter used was <code>${escapeHtml(pythonExecutable())}</code>. ${tail}</p>` +
           `</body>`
       )
   );
@@ -358,6 +423,31 @@ app.whenReady().then(async () => {
   } catch (error) {
     showFailure(error.message);
     return;
+  }
+
+  // Installed, the interpreter and its extras are ours to guarantee and the
+  // browser is not: it is a per-user download the installer deliberately leaves
+  // out. Say so here, in a window, with the one command that fetches it —
+  // rather than letting the first run die inside Playwright. From a checkout
+  // this is skipped, so `npm start` behaves exactly as it always did.
+  if (app.isPackaged) {
+    const why = missingBrowser();
+    if (why) {
+      showFailure(
+        'the Chromium browser that Playwright drives is not installed yet, so a ' +
+          'run has nothing to drive. It is a one-time download, kept outside ' +
+          'this application, and installing it once fixes every future run.',
+        {
+          stage: 'browser',
+          command: `"${pythonExecutable()}" -m playwright install chromium`,
+          hint:
+            'That command uses this application\'s own interpreter, so it needs ' +
+            'nothing installed on the machine. Playwright keeps the browser in a ' +
+            `per-user directory, so a reinstall does not repeat it. (${escapeHtml(why)})`,
+        }
+      );
+      return;
+    }
   }
 
   if (!SMOKE) buildMenu();

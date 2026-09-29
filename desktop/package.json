@@ -9,13 +9,14 @@
   "scripts": {
     "start": "electron .",
     "smoke": "electron . --smoke",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder",
+    "bundle:python": "node scripts/bundle-python.mjs",
+    "pack": "npm run bundle:python && electron-builder --dir",
+    "dist": "npm run bundle:python && electron-builder",
     "postinstall": "node -e \"console.log('Run `npm start` to launch. `npm run smoke` starts the app, captures the window and exits. `npm run dist` builds an installer.')\""
   },
   "devDependencies": {
     "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^26.17.0"
   },
   "build": {
     "appId": "com.clickthrough.desktop",
@@ -46,6 +47,12 @@
     "win": {
       "target": [
         "nsis"
+      ],
+      "extraResources": [
+        {
+          "from": "python-dist",
+          "to": "python"
+        }
       ]
     },
     "nsis": {

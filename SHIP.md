@@ -171,24 +171,39 @@ with the next build for either.
 
 ### 2.7 Packaging
 
-**Done.** `npm run dist` builds an NSIS installer on Windows (dmg/zip on macOS,
-AppImage/deb on Linux) through `electron-builder`. Verified by running it: an
-82 MB installer built, and the unpacked build started its own backend, loaded a
-page and captured it. The engine's source travels inside the bundle; runs go to
-the OS user-data directory rather than the install directory, so an upgrade
-cannot wipe somebody's traces.
+**Done, and installed.** `npm run dist` builds an NSIS installer on Windows
+(dmg/zip on macOS, AppImage/deb on Linux) through `electron-builder`. It is
+131 MB, and it carries **its own interpreter**: `bundle:python` stages an
+embeddable CPython plus pinned `playwright` and `anthropic` into
+`resources/python/`, so the machine needs no Python, no pip and no network
+install. The engine's source travels inside the bundle; runs go to the OS
+user-data directory rather than the install directory, so an upgrade cannot wipe
+somebody's traces.
 
-Three things are **not** done and are decisions rather than oversights:
+Verified by installing it, not by building it. A silent install to a temporary
+directory, run from the installed copy, reported `ok: true`, started its own
+backend, loaded a page — and named `resources\python\python.exe` as the
+interpreter that did it, which is the bundled one and not the machine's. Then
+uninstalled cleanly.
 
-- **Python is required on the machine**, with the `playwright` and `anthropic`
-  extras. Bundling an interpreter plus a browser is a second, platform-specific
-  download and roughly doubles the installer for an engine that is itself
-  stdlib-only. `CLICKTHROUGH_PYTHON` and a `resources/python/` hook exist for
-  when that changes; neither is populated.
+Two things are outside the installer and are decisions rather than oversights:
+
+- **Chromium.** Playwright keeps it in a per-user directory that survives
+  reinstalls, so carrying it would add ~150 MB to every install to save one
+  download. When it is missing the app says so in a window, with the single
+  command that fetches it through its own bundled interpreter.
 - **Nothing is code-signed**, so Windows and macOS will warn on install. That is
   a certificate and an identity, not code.
-- **The installer itself has not been run.** The unpacked build has; the NSIS
-  package was produced but not installed. One manual install is the last step.
+
+**One packaging fault was found and fixed, and it is worth knowing about.**
+`electron-builder` 25.1.8 ships an NSIS template whose per-user install path
+reads a `SHGetKnownFolderPath` result into a fixed-size buffer; the overread
+crashes the installer with `0xc0000005` in `System.dll` before it extracts
+anything. It fires for an assisted installer with a per-user default
+(`oneClick: false`, `perMachine: false`) — precisely this one — on Windows 11
+24H2 and later. The symptom is an installer that installs nothing and says
+nothing. 26.17.0 replaces the read with a bounded `lstrcpynW`. The first
+install attempt here crashed; the same command after the upgrade exited 0.
 
 ---
 
@@ -203,8 +218,14 @@ product make a claim about people rather than about agents.
 
 ## 3. Before a pilot, not before shipping
 
-- **Packaging.** Stdlib plus two optional extras, installed by hand today. A
-  `pyproject.toml`, a pinned SDK version, and one documented install line.
+- **Packaging.** Largely answered by §2.7: the installer now carries its own
+  interpreter and pinned extras, so an end user installs nothing. What is still
+  missing is the engine *as a package* — there is no `pyproject.toml`, so it is
+  run from a checkout rather than installed, and the two extras are the
+  `pip install` lines in the README rather than extras a manifest declares. The
+  versions are pinned where they are built (`desktop/scripts/bundle-python.mjs`:
+  Python 3.14.6, playwright 1.63.0, anthropic 1.9.0) but nowhere the engine
+  itself reads.
 - **The report's design system.** Being applied now.
 - **Retention and privacy.** The trace store keeps screenshots and video of
   someone's application. Where do they live, for how long, and who can read them.
