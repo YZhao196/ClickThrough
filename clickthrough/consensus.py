@@ -82,8 +82,14 @@ def compute(
         for a, b in zip(seq, seq[1:]):
             transitions[(a, b)] += 1
 
-    result.visit_counts = dict(visits)
-    result.transition_counts = dict(transitions)
+    # Sorted, because the counters are filled by iterating a *set* of screen
+    # names and Python randomises string hashing per process. The counts were
+    # identical run to run and their order was not, so the report's embedded
+    # JSON differed byte for byte between two generations of the same data —
+    # which makes a committed artifact impossible to verify against a fresh
+    # one and turns every regeneration into a diff that means nothing.
+    result.visit_counts = dict(sorted(visits.items()))
+    result.transition_counts = dict(sorted(transitions.items()))
     result.per_run_sequences = per_run
     result.screens_by_run = by_run
     result.modal_route = _modal_route(per_run, transitions)

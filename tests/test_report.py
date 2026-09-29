@@ -68,6 +68,38 @@ class TheCohortNamesWhatRan(unittest.TestCase):
         self.assertIn(version, render_report(blob))
 
 
+class ReportsThatReproduce(unittest.TestCase):
+    def test_the_screen_visits_are_ordered(self) -> None:
+        """The contract the fix establishes, and the reason for it.
+
+        `visit_counts` was filled by iterating a *set* of screen names, and
+        Python randomises string hashing per process — so the report's embedded
+        JSON carried the same counts in a different key order every time it was
+        generated. Two runs of `demo` from fresh stores produced files that
+        differed byte for byte while saying exactly the same thing, which makes
+        a committed artifact impossible to check against a fresh generation and
+        turns every regeneration into a diff that means nothing.
+
+        A same-process test cannot see the original fault: within one process
+        the order is stable. This holds the contract instead, and the
+        end-to-end evidence is two `demo --runs <fresh>` runs producing
+        byte-identical reports.
+        """
+        _, analysis = _analyse()
+        visits = analysis.consensus.visit_counts
+        self.assertEqual(list(visits), sorted(visits), "the visits are not ordered")
+
+    def test_analysing_the_same_runs_twice_gives_the_same_order(self) -> None:
+        store, analysis = _analyse()
+        again = analyze_scenario(
+            store, analysis.scenario, analysis.app, DeterministicReviewer()
+        )
+        self.assertEqual(
+            list(again.consensus.visit_counts),
+            list(analysis.consensus.visit_counts),
+        )
+
+
 class TheLiveViewsScript(unittest.TestCase):
     def test_the_poll_only_calls_what_the_fallback_defines(self) -> None:
         """The live view has one silent failure mode, and this closes it.
