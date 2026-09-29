@@ -710,7 +710,7 @@ def _playback_html(
         + '<ul class="legend">'
         + legend_html
         + "</ul>"
-        + '<div id="run-view" class="run-view"><p class="empty">Select a run to review '
+        + '<div id="run-view" class="run-view ct-enter"><p class="empty">Select a run to review '
         "what the model did.</p></div>"
         + infra_block
     )
@@ -956,8 +956,13 @@ def _shell(
             f'<a class="brand" href="/">{esc(PRODUCT_NAME)}</a>',
             _nav_html(active),
             "</header>",
+            # The page's own content is the region a navigation changed, so it
+            # is the region that fades up — the chrome above it is the same on
+            # every page and stays still. One region per action, per motion.md.
+            '<div class="ct-enter">',
             head,
             body,
+            "</div>",
             script,
             "</body>",
             "</html>",
@@ -1749,6 +1754,16 @@ def _live_report_html(report_url: str | None, in_progress: bool) -> str:
 # a ref can name a file that is not readable at the instant it is fetched; the
 # view falls back to the rendered text, or says there is none.
 _LIVE_JS_FALLBACK = """
+// Re-run an entry animation on a node that is already in place. The live view
+// changes a screenshot's src rather than replacing the element, so the fade has
+// to be restarted by hand — without this, every step after the first snaps in.
+function ctRestart(node) {
+  if (!node) { return; }
+  node.style.animation = "none";
+  void node.offsetWidth;
+  node.style.animation = "";
+}
+
 function ctLoadScreenText(ref) {
   var pre = document.getElementById("live-screen-text");
   if (!pre) { return; }
@@ -1762,7 +1777,7 @@ function ctLoadScreenText(ref) {
       return res.text();
     })
     .then(function (body) {
-      if (pre.getAttribute("data-ref") === ref) { pre.textContent = body; }
+      if (pre.getAttribute("data-ref") === ref) { pre.textContent = body; ctRestart(pre); }
     })
     .catch(function (err) {
       if (pre.getAttribute("data-ref") === ref) {
@@ -1811,7 +1826,7 @@ _LIVE_JS_POLL = """
     if (!step) { show(none); return; }
     if (step.screenshot_ref) {
       var src = "/artifact?ref=" + encodeURIComponent(step.screenshot_ref);
-      if (src !== lastShot) { shot.src = src; lastShot = src; }
+      if (src !== lastShot) { shot.src = src; lastShot = src; ctRestart(shot); }
       shot.alt = "The screen the agent was shown at step " + step.index + ".";
       show(shot);
       return;
@@ -2010,6 +2025,24 @@ _CSS = """
   --space-5:var(--spacing-05);
   --space-6:var(--spacing-06);
   --space-7:var(--spacing-07);
+  /* Motion, from the design system. The durations are Carbon's and the
+     easings are the *productive* set, which `motion.md` prescribes for product
+     UI — the expressive curves are for marketing and onboarding. Named exactly
+     as BuildNexus names them, so every rule below can be read against
+     `motion.md` rather than against a number somebody picked here. */
+  --motion-duration-fast-01:70ms;
+  --motion-duration-fast-02:110ms;
+  --motion-duration-moderate-01:150ms;
+  --motion-duration-moderate-02:240ms;
+  --motion-duration-slow-01:400ms;
+  --motion-duration-slow-02:700ms;
+  --motion-easing-productive-standard:cubic-bezier(0.2,0,0.38,0.9);
+  --motion-easing-productive-entrance:cubic-bezier(0,0,0.38,0.9);
+  --motion-easing-productive-exit:cubic-bezier(0.2,0,1,0.9);
+  --motion-transition-hover:var(--motion-duration-fast-01) var(--motion-easing-productive-standard);
+  --motion-transition-press:var(--motion-duration-fast-02) var(--motion-easing-productive-standard);
+  --motion-transition-enter:var(--motion-duration-moderate-02) var(--motion-easing-productive-entrance);
+  --motion-transition-exit:var(--motion-duration-moderate-02) var(--motion-easing-productive-exit);
 }
 *{box-sizing:border-box}
 /* The live view toggles `hidden` on the screenshot and text panels. An author
@@ -2330,6 +2363,69 @@ a{color:var(--accent-ink)}
 }
 /* Banner variants used by the workspace pages */
 .notice-warning{border-left-color:var(--support-warning)}
+/* G. motion, following the design system's `motion.md`.
+   Short distances, productive curves, one region per action, and nothing that
+   loops — `motion.md` allows a loop only for a spinner or a progress bar, so
+   the live dot stays still rather than pulsing. Every rule here is undone
+   under `prefers-reduced-motion`, which the system requires of every one of
+   its components; a hand-written rule has to do it by hand.
+
+   One thing this deliberately does not copy is CountUp, which `motion.md`
+   sanctions for headline numbers. The numbers on these pages are measurements:
+   a figure caught mid-count is a wrong figure, and a screenshot of one is a
+   citation. So nothing here animates a value. */
+@keyframes ct-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes ct-fade{from{opacity:0}to{opacity:1}}
+/* PageTransition, the product variant: fade-up over moderate-02. */
+.ct-enter{animation:ct-enter var(--motion-transition-enter) both}
+/* Small moves fast: hover and focus, over fast-01. */
+a,.brand,.nav-link,.btn,.btn-primary,.scenario-link,.run-goal,.trace-step,
+.crumbs a,.live-report a,summary,input,select,textarea,.tl-marker,.ep-bar{
+  transition:color var(--motion-transition-hover),
+             background-color var(--motion-transition-hover),
+             border-color var(--motion-transition-hover),
+             opacity var(--motion-transition-hover);
+}
+/* Pressable: a 0.97 press-in over fast-02. A click registers straight away —
+   nothing here delays input. */
+.btn,.btn-primary,.nav-link{
+  transition:color var(--motion-transition-hover),
+             background-color var(--motion-transition-hover),
+             border-color var(--motion-transition-hover),
+             transform var(--motion-transition-press),
+             filter var(--motion-transition-hover);
+}
+.btn:active,.btn-primary:active,.nav-link:active{transform:scale(0.97)}
+/* Focus is visible, on the same curve as hover. */
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--border-interactive);outline-offset:2px;
+}
+/* HoverLift, on the one card that opens something: a run row. 4px and the
+   overlay shadow, on hover and on keyboard focus alike. */
+.run-row{
+  transition:transform var(--motion-transition-hover),
+             box-shadow var(--motion-transition-hover),
+             background-color var(--motion-transition-hover);
+}
+.run-row:hover,.run-row:focus-within{
+  transform:translateY(-4px);
+  box-shadow:0 6px 16px rgba(22,22,22,0.12);
+}
+/* Collapse: a panel's content eases in when it is opened, rather than jumping
+   the content below it. */
+.suppressed[open] .sup-list{animation:ct-enter var(--motion-transition-enter) both}
+/* The live screen arrives rather than snapping in; the poll restarts this on
+   each new step. */
+#live-shot,#live-screen-text{animation:ct-fade var(--motion-transition-enter) both}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:0.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:0.01ms !important;
+  }
+  .run-row:hover,.run-row:focus-within{transform:none}
+}
 """
 
 
@@ -2389,6 +2485,12 @@ _JS = """
   function render() {
     var run = getRun(state.runId);
     clear(viewEl);
+    // Switching runs is a view switch, so it fades up like one (motion.md,
+    // PageTransition). Restarted rather than re-classed: the class is already
+    // on from the last switch, and a class that never leaves animates once.
+    viewEl.style.animation = "none";
+    void viewEl.offsetWidth;
+    viewEl.style.animation = "";
     if (!run) {
       viewEl.appendChild(el("p", "empty", "No run selected."));
       return;
