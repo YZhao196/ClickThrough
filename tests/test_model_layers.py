@@ -315,5 +315,64 @@ class TestTheJudge(unittest.TestCase):
         self.assertEqual(response.answers, [])
 
 
+@requires_sdk
+class TheEndpointCheck(unittest.TestCase):
+    """Whether an endpoint can run a probe at all, asked before a run starts.
+
+    The failure this exists for was found by pointing the product at a real
+    gateway: it accepts a schema-constrained request, answers it, and returns
+    prose instead of the object. Every step of a run then fails — correctly, via
+    ``ProbeUnusable`` — but only after somebody's application and a browser have
+    been started to discover it, and after a run has been paid for.
+    """
+
+    def test_a_structured_answer_passes(self) -> None:
+        with StubModel(replies('{"action": "done", "reasoning": "ready"}')) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertTrue(check.ok, check.detail)
+
+    def test_prose_where_the_schema_asked_for_an_object_fails(self) -> None:
+        with StubModel(replies("done — the connection is working.")) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertFalse(check.ok)
+        self.assertIn("does not honour the requested output schema", check.detail)
+        # The reply is quoted, because it is the thing that tells an operator
+        # the endpoint is the problem and the probe is not.
+        self.assertIn("connection is working", check.reply_text)
+
+    def test_an_object_without_the_field_every_step_needs_fails(self) -> None:
+        with StubModel(replies('{"something": "else"}')) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertFalse(check.ok)
+
+    def test_the_check_names_the_model_that_actually_answered(self) -> None:
+        """A gateway that answers under another name is worth seeing.
+
+        The configured model was `claude-opus-5` and the endpoint served
+        `deepseek-v4-pro`; every provenance claim downstream inherits that, so
+        the check reports both rather than only the one that was asked for.
+        """
+        with StubModel(lambda _r: Reply(text='{"action": "done", "reasoning": "x"}',
+                                        model="deepseek-v4-pro")) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertTrue(check.ok, check.detail)
+        self.assertEqual(check.model_identity, ModelConfig().model)
+        self.assertEqual(check.model_version, "deepseek-v4-pro")
+
+    def test_an_unreachable_endpoint_is_a_failed_check_not_a_traceback(self) -> None:
+        """The caller's next move is the same either way; a traceback is worse."""
+        import anthropic
+
+        client = ModelClient(
+            ModelConfig(),
+            sdk=anthropic.Anthropic(
+                api_key="k", base_url="http://127.0.0.1:9", max_retries=0, timeout=2.0
+            ),
+        )
+        check = client.check_endpoint()
+        self.assertFalse(check.ok)
+        self.assertIn("could not be reached", check.detail)
+
+
 if __name__ == "__main__":
     unittest.main()

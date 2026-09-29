@@ -72,6 +72,20 @@ project, owner-only where the platform supports it, and never rendered back: the
 Setup page shows `sk-ant-…4f2a` and where the key in use came from, never the key.
 An `ANTHROPIC_API_KEY` in the environment always wins over the stored one.
 
+Before pointing this at a new endpoint — especially a gateway or a proxy — ask
+it the one question that decides whether a run can work at all:
+
+```bash
+python -m clickthrough model --check
+```
+
+The probe needs its action back as a JSON object. An endpoint that ignores the
+requested output schema answers in prose instead, and then every step of every
+run fails. `explore` runs this check itself *before starting your application*,
+so a misconfigured endpoint costs one cheap call rather than a booted app, a
+launched browser and a wasted run. The check also reports the model that
+actually answered, which is not always the model you asked for.
+
 ```bash
 python -m clickthrough run --scenario turn_off_email --browser playwright
 ```
@@ -265,7 +279,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 454 tests, ~2min
+python -m unittest discover -s tests -t .   # 466 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -281,7 +295,7 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 454 passed and nothing skipped**,
+**With both extras installed the suite reports 466 passed and nothing skipped**,
 and `verify` reports `15/15 checks passed, 9/9 defects found` with the ninth
 defect traversed through real Chromium — 242 screenshots and 32 video segments.
 That is the run this repository was last verified against; the figures above are

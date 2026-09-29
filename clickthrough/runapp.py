@@ -235,6 +235,23 @@ def execute_explore(
     if client is None:
         raise RunUnavailable(explain_unavailable())
 
+    # Before the application is started, not after. A run whose endpoint cannot
+    # answer in the shape the probe needs fails at its first decision, and the
+    # cost of finding that out should not include booting somebody's app and a
+    # browser first. One cheap call buys the answer either way, and the spend
+    # report counts it.
+    check = client.check_endpoint()
+    if not check.ok:
+        raise RunUnavailable(
+            "the model endpoint cannot run this probe:\n"
+            f"  {check.detail}\n"
+            f"  model : {check.model_identity or 'unknown'}"
+            + (f"  (the endpoint served {check.model_version})" if check.model_version else "")
+            + (f"\n  reply : {check.reply_text}" if check.reply_text else "")
+            + "\n\nNothing was started and no run was recorded. `clickthrough "
+            "model --check` asks the same question on its own."
+        )
+
     from .runner.playwright_browser import PlaywrightBrowser
 
     target = launch(

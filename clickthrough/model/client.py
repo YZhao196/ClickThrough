@@ -109,6 +109,40 @@ class ModelReply:
         return self.stop_reason == "refusal"
 
 
+# The same shape the computer-use probe asks for, reduced to one field. It is
+# deliberately not a toy schema: the question is whether *this* endpoint returns
+# a JSON object for a schema-constrained request, which is the thing the probe
+# needs and the thing a gateway that only half-implements the Messages API does
+# not do.
+CHECK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["click", "scroll", "done", "abandon"]},
+        "reasoning": {"type": "string"},
+    },
+    "required": ["action", "reasoning"],
+    "additionalProperties": False,
+}
+
+CHECK_SYSTEM = """You are being asked one question to check that this
+connection works. Answer with the single word `done` as the `action`, and one
+short sentence as `reasoning`. Nothing else."""
+
+CHECK_PROMPT = "Answer `done` with a short reason."
+
+
+@dataclass
+class EndpointCheck:
+    """What one schema-constrained request found out about the endpoint."""
+
+    ok: bool
+    detail: str = ""
+    model_identity: str = ""
+    model_version: str = ""
+    reply_text: str = ""
+    cost_usd: float | None = None
+
+
 def _image_block(png: bytes) -> dict[str, Any]:
     return {
         "type": "image",
@@ -262,6 +296,71 @@ class ModelClient:
         if reply.text.strip():
             reply.data = _try_json(reply.text)
         return reply
+
+    # -- capability -------------------------------------------------------
+
+    def check_endpoint(self) -> EndpointCheck:
+        """Ask the configured endpoint for a structured answer, cheaply.
+
+        The probe needs its action back as a JSON object. An endpoint that
+        ignores ``output_config.format`` answers in prose instead, and then
+        every step of a run fails with ``ProbeUnusable`` — correctly, but only
+        after the person's application and a browser have been started to
+        discover it, and after the run has been paid for.
+
+        This asks the same question in the cheapest way there is, so the answer
+        arrives before the run does. It is a *capability* check rather than a
+        health check: an endpoint that is up, answering, and returning no object
+        is exactly the failure this exists to catch.
+
+        Never raises for a bad answer. A refusal or an unreachable host is
+        reported as a failed check, because the caller's next move is the same
+        either way and a traceback is a worse way to say it.
+        """
+        try:
+            reply = self.complete(
+                system=CHECK_SYSTEM,
+                content=CHECK_PROMPT,
+                schema=CHECK_SCHEMA,
+                max_tokens=1024,
+            )
+        except ModelRefused as exc:
+            return EndpointCheck(
+                ok=False,
+                detail=f"the model declined the check: {exc}",
+                model_identity=self.config.model,
+            )
+        except Exception as exc:  # noqa: BLE001 — an unreachable host is a result
+            return EndpointCheck(
+                ok=False,
+                detail=f"the endpoint could not be reached: {type(exc).__name__}: {exc}",
+                model_identity=self.config.model,
+            )
+
+        seen = (reply.text or "").strip()
+        if len(seen) > 240:
+            seen = seen[:240] + "…"
+        data = reply.data if isinstance(reply.data, dict) else None
+        common = {
+            "model_identity": reply.model_identity,
+            "model_version": reply.model_version,
+            "reply_text": seen,
+            "cost_usd": reply.cost_usd,
+        }
+        if data is None or "action" not in data:
+            return EndpointCheck(
+                ok=False,
+                detail=(
+                    "the endpoint does not honour the requested output schema: a "
+                    "schema-constrained request came back without a JSON object. "
+                    "Every step of a run asks this way, so a run here would fail "
+                    "at its first decision."
+                ),
+                **common,
+            )
+        return EndpointCheck(
+            ok=True, detail="the endpoint returns a structured answer.", **common
+        )
 
     # -- reporting --------------------------------------------------------
 

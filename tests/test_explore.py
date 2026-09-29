@@ -29,7 +29,7 @@ from clickthrough.store import TraceStore
 from clickthrough.target import LaunchSpec, launch
 from clickthrough.vlm.computer_use import ComputerUsePolicy, png_size
 
-from tests.stub_model import StubModel, image_blocks, scripted
+from tests.stub_model import StubModel, image_blocks, replies, scripted
 
 try:
     from clickthrough.runner.playwright_browser import available as browser_available
@@ -279,6 +279,38 @@ class TheProbesOwnAccount(unittest.TestCase):
         self.assertEqual(record["point"], [240, 380])
         self.assertEqual(record["target"], "Get started")
         self.assertFalse(record["abstained"])
+
+
+@requires_both
+class TheEndpointIsCheckedBeforeAnythingStarts(unittest.TestCase):
+    """A run whose endpoint cannot answer in the probe's shape starts nothing.
+
+    The cost of finding that out should be one cheap call — not somebody's
+    application booting, a browser launching, and a run being paid for. The
+    folder this points at does not exist, so a preflight that did *not* run
+    would fail as a launch error instead; that is what lets this test tell the
+    two apart rather than merely asserting a message.
+    """
+
+    def test_it_refuses_before_launching_the_application(self) -> None:
+        import os
+        from unittest import mock
+
+        from clickthrough.runapp import RunUnavailable, execute_explore
+
+        root = pathlib.Path(tempfile.mkdtemp())
+        store = TraceStore(root / "runs")
+        scenario = Scenario(id="s", tenant_id="t", goal_text=GOAL, success_condition="x")
+        with StubModel(replies("done — the connection is working.")) as stub:
+            env = {"ANTHROPIC_API_KEY": "stub-key", "ANTHROPIC_BASE_URL": stub.base_url}
+            with mock.patch.dict(os.environ, env, clear=False):
+                with self.assertRaises(RunUnavailable) as caught:
+                    execute_explore(
+                        store, scenario, folder=root / "no-such-application", agents=1
+                    )
+        message = str(caught.exception)
+        self.assertIn("does not honour the requested output schema", message)
+        self.assertIn("Nothing was started", message)
 
 
 class AnAnswerThatIsNotAnAction(unittest.TestCase):

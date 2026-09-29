@@ -506,9 +506,9 @@ def cmd_explore(args) -> int:
     # step budget. The actual is printed when it finishes.
     budget = args.agents * RunConfig.max_steps
     print(
-        f"budget: at most {budget} model call(s) "
-        f"({args.agents} agent(s) × {RunConfig.max_steps} steps), each carrying "
-        "a screenshot"
+        f"budget: at most {budget} model call(s) of navigation "
+        f"({args.agents} agent(s) × {RunConfig.max_steps} steps), each carrying a "
+        "screenshot, plus one to check the endpoint before anything starts"
     )
     if args.dry_run:
         print(
@@ -517,15 +517,11 @@ def cmd_explore(args) -> int:
             "this at an application with real consequences."
         )
 
-    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-        # Not fatal — the SDK also reads a logged-in profile — but the failure
-        # otherwise surfaces as every run "crashing" with no reason, after the
-        # application has already been started.
-        print(
-            "note: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in this "
-            "environment. If the SDK has no profile either, every run will fail "
-            "at its first decision. `clickthrough model` reports what is set."
-        )
+    # There used to be a note here warning that a missing key would surface as
+    # every run crashing after the application had been started. `execute_explore`
+    # now asks the endpoint itself before starting anything, so the warning is
+    # replaced by the answer — and the answer covers a half-implemented gateway
+    # as well as a missing key.
 
     store = _store(args)
     scenario = scenario_for(
@@ -675,6 +671,50 @@ def _print_review(scenario, run, result, folder: Path) -> None:
     print()
 
 
+def _check_endpoint() -> int:
+    """One schema-constrained request, and what it says about running a probe.
+
+    The probe asks for its action as JSON. An endpoint that ignores the request
+    answers in prose, and then every step of every run fails — correctly, but
+    only after somebody's application and a browser have been started to find
+    out. This asks the question on its own, so the answer arrives first.
+    """
+    from .model.client import ModelClient
+
+    client = ModelClient.from_env()
+    if client is None:
+        from .model.config import explain_unavailable
+
+        print(f"[absent] {explain_unavailable()}")
+        return 1
+
+    check = client.check_endpoint()
+    print("Endpoint check\n" + "=" * 78)
+    print("  asked for : one structured action — the shape every step uses")
+    print(f"  model     : {check.model_identity or 'unknown'}")
+    if check.model_version and check.model_version != check.model_identity:
+        # Worth seeing rather than tidy: a gateway that answers under another
+        # name means the model in the configuration is not the model that ran,
+        # and every provenance claim downstream inherits that.
+        print(f"  served by : {check.model_version}")
+    if check.reply_text:
+        print(f"  reply     : {check.reply_text}")
+    if check.cost_usd is not None:
+        print(f"  cost      : ${check.cost_usd:.4f}")
+    print()
+    if check.ok:
+        print("  OK — a run against this endpoint can start.")
+        return 0
+    print(f"  FAILED — {check.detail}")
+    print()
+    print(
+        "  A run here fails at its first decision, after starting your "
+        "application. Nothing is wrong with the probe: this endpoint does not "
+        "return the structured answer every step depends on."
+    )
+    return 1
+
+
 def cmd_model(args) -> int:
     """Show your model setup, or change it. BYOK.
 
@@ -749,6 +789,9 @@ def cmd_model(args) -> int:
         return 0
     if local_interpreter():
         print(f"  interpreter: {local_interpreter()}")
+    if getattr(args, "check", False):
+        print()
+        return _check_endpoint()
     print()
     print("Command that uses it:")
     print("  python -m clickthrough explore --folder <your app> --goal \"<a goal>\"")
@@ -1073,7 +1116,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--set-model", default=None, help="e.g. claude-sonnet-5")
     p.add_argument("--set-effort", default=None, help="low, medium, high, xhigh, max")
     p.add_argument("--set-base-url", default=None, help="a gateway or proxy")
-    p.set_defaults(func=cmd_model)
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="send one schema-constrained request and report whether this "
+        "endpoint can run a probe",
+    )
     p.set_defaults(func=cmd_model)
 
     p = sub.add_parser("verify", help="run the §11 verification checks")
