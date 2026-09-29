@@ -78,7 +78,19 @@ uses for its own actions is part of what the measurement is of, and a prompt
 that guessed at them would be handing the agent a piece of the answer.
 
 For `click`, give `x` and `y` in the image's own pixel coordinates, measured from
-its top-left corner."""
+its top-left corner.
+
+Answer with a single JSON object and nothing else — no sentence before it and
+none after — with exactly these keys:
+
+  {"action": "click" | "type" | "scroll" | "back" | "done" | "abandon",
+   "x": 0, "y": 0, "text": "", "scroll_delta": 0,
+   "target": "", "reasoning": "", "confidence": 0.0}
+
+This is stated here as well as in the request's schema because not every
+endpoint honours a schema, and one that silently ignores it turns every step
+into prose this probe cannot act on. The format is all that is added: nothing
+here says which control to choose, and the instructions above are unchanged."""
 
 ACTION_SCHEMA: dict[str, Any] = {
     "type": "object",

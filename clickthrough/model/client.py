@@ -125,8 +125,11 @@ CHECK_SCHEMA: dict[str, Any] = {
 }
 
 CHECK_SYSTEM = """You are being asked one question to check that this
-connection works. Answer with the single word `done` as the `action`, and one
-short sentence as `reasoning`. Nothing else."""
+connection works. Answer with a single JSON object and nothing else — no
+sentence before it and none after — using the action `done` and one short
+sentence of reasoning:
+
+  {"action": "done", "reasoning": "<one short sentence>"}"""
 
 CHECK_PROMPT = "Answer `done` with a short reason."
 
