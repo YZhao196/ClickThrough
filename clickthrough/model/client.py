@@ -134,15 +134,88 @@ sentence of reasoning:
 CHECK_PROMPT = "Answer `done` with a short reason."
 
 
+# The second question, and the one the product cannot survive being wrong about.
+# A folder-and-goal run is a *vision* probe: it decides what to click from a
+# screenshot and nothing else. If the pixels never reach the model, every step
+# is a blind guess, the probe abstains on every screen, and the report says the
+# application could not be navigated — a fabricated interface finding, produced
+# entirely by a gateway that accepts image blocks and drops them.
+#
+# The failure is invisible from the reply, which is why it is asked here. A
+# model that cannot see says so, or guesses; a model that can see names the
+# colour. Four choices rather than a free answer, so a guess is wrong three
+# times in four instead of merely differently-worded.
+VISION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "colour": {"type": "string", "enum": ["red", "teal", "purple", "orange"]}
+    },
+    "required": ["colour"],
+    "additionalProperties": False,
+}
+
+VISION_SYSTEM = """You are being asked one question to check that images
+reach you. Answer with a single JSON object and nothing else, naming the
+colour of the image you were shown:
+
+  {"colour": "red" | "teal" | "purple" | "orange"}"""
+
+VISION_PROMPT = "What colour is this image?"
+
+# Teal, because it is the least guessable of the four: a model reaching for a
+# default colour says red or blue long before this one.
+VISION_COLOUR_NAME = "teal"
+VISION_COLOUR_RGB = (0, 128, 128)
+
+
+def _solid_png(rgb: tuple[int, int, int], width: int = 24, height: int = 24) -> bytes:
+    """A PNG of one flat colour, built here rather than loaded from a fixture.
+
+    Small on purpose: the question is whether pixels arrive at all, and a bigger
+    image only makes the answer more expensive to obtain. Written by hand
+    because the check must run wherever the client does, and a PNG library is
+    not a dependency this package takes.
+    """
+    import binascii
+    import struct
+    import zlib
+
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + tag
+            + payload
+            + struct.pack(">I", binascii.crc32(tag + payload) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
 @dataclass
 class EndpointCheck:
-    """What one schema-constrained request found out about the endpoint."""
+    """What the two questions found out about the endpoint.
+
+    Two capabilities are required, and they fail independently:
+
+    - ``structured_ok`` — a schema-constrained request comes back as an object.
+    - ``vision_ok`` — an image actually reaches the model.
+    """
 
     ok: bool
     detail: str = ""
+    structured_ok: bool = False
+    vision_ok: bool = False
     model_identity: str = ""
     model_version: str = ""
     reply_text: str = ""
+    colour_answer: str = ""
     cost_usd: float | None = None
 
 
@@ -303,46 +376,52 @@ class ModelClient:
     # -- capability -------------------------------------------------------
 
     def check_endpoint(self) -> EndpointCheck:
-        """Ask the configured endpoint for a structured answer, cheaply.
+        """Ask the endpoint the two questions a run depends on, cheaply.
 
-        The probe needs its action back as a JSON object. An endpoint that
-        ignores ``output_config.format`` answers in prose instead, and then
-        every step of a run fails with ``ProbeUnusable`` — correctly, but only
-        after the person's application and a browser have been started to
-        discover it, and after the run has been paid for.
+        A folder-and-goal probe needs two things, and they fail independently:
 
-        This asks the same question in the cheapest way there is, so the answer
-        arrives before the run does. It is a *capability* check rather than a
-        health check: an endpoint that is up, answering, and returning no object
-        is exactly the failure this exists to catch.
+        - **A structured answer.** Every step asks for its action as a JSON
+          object, and an endpoint that ignores ``output_config.format`` answers
+          in prose instead.
+        - **The pixels.** The probe decides what to click from a screenshot and
+          nothing else. An endpoint that accepts an image block and drops it
+          leaves the probe blind, and a blind probe abstains on every screen.
 
-        Never raises for a bad answer. A refusal or an unreachable host is
-        reported as a failed check, because the caller's next move is the same
-        either way and a traceback is a worse way to say it.
+        Both failures arrive looking like the *application* being unnavigable,
+        which is the one thing this tool must never report by accident (§9).
+        Both are asked here, before anything is started, so the answer costs one
+        cheap call rather than a run.
+
+        Never raises for a bad answer. A refusal or an unreachable host is a
+        failed check, because the caller's next move is the same either way and
+        a traceback is a worse way to say it.
         """
-        try:
-            reply = self.complete(
-                system=CHECK_SYSTEM,
-                content=CHECK_PROMPT,
-                schema=CHECK_SCHEMA,
-                max_tokens=1024,
-            )
-        except ModelRefused as exc:
-            return EndpointCheck(
-                ok=False,
-                detail=f"the model declined the check: {exc}",
-                model_identity=self.config.model,
-            )
-        except Exception as exc:  # noqa: BLE001 — an unreachable host is a result
-            return EndpointCheck(
-                ok=False,
-                detail=f"the endpoint could not be reached: {type(exc).__name__}: {exc}",
-                model_identity=self.config.model,
-            )
+        structured = self._check_structured_output()
+        vision = self._check_vision()
+        if not structured.ok:
+            detail = structured.detail
+        elif not vision.ok:
+            detail = vision.detail
+        else:
+            detail = "the endpoint returns a structured answer and delivers images."
+        costs = [c for c in (structured.cost_usd, vision.cost_usd) if c is not None]
+        return EndpointCheck(
+            ok=structured.ok and vision.ok,
+            detail=detail,
+            structured_ok=structured.ok,
+            vision_ok=vision.ok,
+            model_identity=structured.model_identity or vision.model_identity,
+            model_version=structured.model_version or vision.model_version,
+            reply_text=structured.reply_text,
+            colour_answer=vision.colour_answer,
+            cost_usd=sum(costs) if costs else None,
+        )
 
-        seen = (reply.text or "").strip()
-        if len(seen) > 240:
-            seen = seen[:240] + "…"
+    def _check_structured_output(self) -> EndpointCheck:
+        reply, error = self._ask(CHECK_SYSTEM, CHECK_PROMPT, CHECK_SCHEMA)
+        if error is not None:
+            return EndpointCheck(ok=False, detail=error, model_identity=self.config.model)
+        seen = _short(reply.text)
         data = reply.data if isinstance(reply.data, dict) else None
         common = {
             "model_identity": reply.model_identity,
@@ -361,9 +440,70 @@ class ModelClient:
                 ),
                 **common,
             )
-        return EndpointCheck(
-            ok=True, detail="the endpoint returns a structured answer.", **common
+        return EndpointCheck(ok=True, detail="structured answers arrive.", **common)
+
+    def _check_vision(self) -> EndpointCheck:
+        """Whether an image put on the wire actually reaches the model.
+
+        Asked with a flat colour and four choices, because the failure is
+        invisible otherwise: the model answers confidently either way. A model
+        that cannot see says so, or guesses — and three of the four answers are
+        wrong, which is the point of choosing four.
+        """
+        reply, error = self._ask(
+            VISION_SYSTEM,
+            VISION_PROMPT,
+            VISION_SCHEMA,
+            images=[_solid_png(VISION_COLOUR_RGB)],
         )
+        if error is not None:
+            return EndpointCheck(ok=False, detail=error, model_identity=self.config.model)
+        data = reply.data if isinstance(reply.data, dict) else None
+        answer = _short((data or {}).get("colour") or reply.text)
+        common = {
+            "model_identity": reply.model_identity,
+            "model_version": reply.model_version,
+            "colour_answer": answer,
+            "cost_usd": reply.cost_usd,
+        }
+        if (data or {}).get("colour") != VISION_COLOUR_NAME:
+            return EndpointCheck(
+                ok=False,
+                detail=(
+                    "the endpoint does not deliver images to the model: a solid "
+                    f"{VISION_COLOUR_NAME} image was sent and the answer was "
+                    f"{answer or 'nothing'!r}. A folder-and-goal run decides what "
+                    "to click from the screenshot and nothing else, so every step "
+                    "would be a blind guess — and a blind probe abstains on every "
+                    "screen, which reads as an application nobody can navigate."
+                ),
+                **common,
+            )
+        return EndpointCheck(ok=True, detail="images reach the model.", **common)
+
+    def _ask(
+        self,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+        images: list[bytes] | None = None,
+    ) -> tuple[Any, str | None]:
+        """One check request. Returns ``(reply, None)`` or ``(None, why)``."""
+        try:
+            return (
+                self.complete(
+                    system=system,
+                    content=prompt,
+                    schema=schema,
+                    images=images,
+                    max_tokens=1024,
+                ),
+                None,
+            )
+        except ModelRefused as exc:
+            return None, f"the model declined the check: {exc}"
+        except Exception as exc:  # noqa: BLE001 — an unreachable host is a result
+            return None, f"the endpoint could not be reached: {type(exc).__name__}: {exc}"
 
     # -- reporting --------------------------------------------------------
 
@@ -391,6 +531,12 @@ def _usage_of(response: Any) -> Usage:
         ),
         cache_read_input_tokens=int(getattr(raw, "cache_read_input_tokens", 0) or 0),
     )
+
+
+def _short(text: Any, limit: int = 240) -> str:
+    """A reply, trimmed for a message: enough to diagnose, short enough to read."""
+    seen = str(text or "").strip()
+    return seen if len(seen) <= limit else seen[:limit] + "…"
 
 
 def _try_json(text: str) -> dict[str, Any] | None:

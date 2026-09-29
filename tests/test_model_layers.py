@@ -38,7 +38,7 @@ from clickthrough.schema import Attributability, Provenance
 from clickthrough.store import TraceStore
 from clickthrough.vlm.scripted import PROFILES, ScriptedPolicy
 
-from tests.stub_model import Reply, StubModel, replies
+from tests.stub_model import Reply, StubModel, replies, scripted
 
 requires_sdk = unittest.skipUnless(
     available(), "the optional anthropic extra is not installed"
@@ -326,15 +326,20 @@ class TheEndpointCheck(unittest.TestCase):
     been started to discover it, and after a run has been paid for.
     """
 
-    def test_a_structured_answer_passes(self) -> None:
-        with StubModel(replies('{"action": "done", "reasoning": "ready"}')) as stub:
+    def test_both_capabilities_passing_is_what_ok_means(self) -> None:
+        with StubModel(
+            scripted('{"action": "done", "reasoning": "ready"}', '{"colour": "teal"}')
+        ) as stub:
             check = client_for(stub).check_endpoint()
+        self.assertTrue(check.structured_ok, check.detail)
+        self.assertTrue(check.vision_ok, check.detail)
         self.assertTrue(check.ok, check.detail)
 
     def test_prose_where_the_schema_asked_for_an_object_fails(self) -> None:
         with StubModel(replies("done — the connection is working.")) as stub:
             check = client_for(stub).check_endpoint()
         self.assertFalse(check.ok)
+        self.assertFalse(check.structured_ok)
         self.assertIn("does not honour the requested output schema", check.detail)
         # The reply is quoted, because it is the thing that tells an operator
         # the endpoint is the problem and the probe is not.
@@ -344,6 +349,40 @@ class TheEndpointCheck(unittest.TestCase):
         with StubModel(replies('{"something": "else"}')) as stub:
             check = client_for(stub).check_endpoint()
         self.assertFalse(check.ok)
+        self.assertFalse(check.structured_ok)
+
+    def test_an_endpoint_that_cannot_see_fails_even_though_it_answers(self) -> None:
+        """The failure that would have been published as an interface finding.
+
+        A gateway that accepts an image block and drops it leaves the probe
+        blind. Every step then abstains, and a run of abstentions is a report
+        saying nobody could navigate an application that is perfectly
+        navigable. It is invisible from the reply — the model answers
+        confidently either way — so it is asked with a colour it cannot guess.
+        """
+        with StubModel(
+            scripted(
+                '{"action": "done", "reasoning": "ready"}',
+                '{"colour": "red"}',  # answered, wrongly: it could not see teal
+            )
+        ) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertTrue(check.structured_ok, "the endpoint did answer structurally")
+        self.assertFalse(check.vision_ok)
+        self.assertFalse(check.ok, "answering is not seeing")
+        self.assertIn("does not deliver images", check.detail)
+        self.assertEqual(check.colour_answer, "red")
+
+    def test_a_model_that_says_it_cannot_see_fails_the_check(self) -> None:
+        with StubModel(
+            scripted(
+                '{"action": "done", "reasoning": "ready"}',
+                "I can't see the image you've attached.",
+            )
+        ) as stub:
+            check = client_for(stub).check_endpoint()
+        self.assertFalse(check.vision_ok)
+        self.assertFalse(check.ok)
 
     def test_the_check_names_the_model_that_actually_answered(self) -> None:
         """A gateway that answers under another name is worth seeing.
@@ -352,8 +391,8 @@ class TheEndpointCheck(unittest.TestCase):
         `deepseek-v4-pro`; every provenance claim downstream inherits that, so
         the check reports both rather than only the one that was asked for.
         """
-        with StubModel(lambda _r: Reply(text='{"action": "done", "reasoning": "x"}',
-                                        model="deepseek-v4-pro")) as stub:
+        both = '{"action": "done", "reasoning": "x", "colour": "teal"}'
+        with StubModel(lambda _r: Reply(text=both, model="deepseek-v4-pro")) as stub:
             check = client_for(stub).check_endpoint()
         self.assertTrue(check.ok, check.detail)
         self.assertEqual(check.model_identity, ModelConfig().model)

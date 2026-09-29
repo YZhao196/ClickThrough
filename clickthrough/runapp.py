@@ -245,11 +245,18 @@ def execute_explore(
         raise RunUnavailable(
             "the model endpoint cannot run this probe:\n"
             f"  {check.detail}\n"
-            f"  model : {check.model_identity or 'unknown'}"
+            f"  model  : {check.model_identity or 'unknown'}"
             + (f"  (the endpoint served {check.model_version})" if check.model_version else "")
-            + (f"\n  reply : {check.reply_text}" if check.reply_text else "")
+            + f"\n  asks   : structured answers {'yes' if check.structured_ok else 'NO'}"
+            + f", images {'yes' if check.vision_ok else 'NO'}"
+            + (f"\n  answer : {check.reply_text}" if check.reply_text else "")
+            + (
+                f"\n  image  : answered {check.colour_answer!r}"
+                if check.colour_answer
+                else ""
+            )
             + "\n\nNothing was started and no run was recorded. `clickthrough "
-            "model --check` asks the same question on its own."
+            "model --check` asks the same questions on its own."
         )
 
     from .runner.playwright_browser import PlaywrightBrowser

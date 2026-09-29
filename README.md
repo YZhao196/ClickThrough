@@ -73,16 +73,25 @@ Setup page shows `sk-ant-…4f2a` and where the key in use came from, never the 
 An `ANTHROPIC_API_KEY` in the environment always wins over the stored one.
 
 Before pointing this at a new endpoint — especially a gateway or a proxy — ask
-it the one question that decides whether a run can work at all:
+it the two questions that decide whether a run can work at all:
 
 ```bash
 python -m clickthrough model --check
 ```
 
-The probe needs its action back as a JSON object. An endpoint that ignores the
-requested output schema answers in prose instead, and then every step of every
-run fails. `explore` runs this check itself *before starting your application*,
-so a misconfigured endpoint costs one cheap call rather than a booted app, a
+A folder-and-goal run needs two things from a model, and they fail separately:
+
+- **A structured answer.** Every step asks for its action as a JSON object, and
+  an endpoint that ignores the requested output schema answers in prose.
+- **The pixels.** The probe decides what to click from the screenshot and
+  nothing else. An endpoint that accepts an image block and drops it leaves the
+  probe blind — and a blind probe abstains on every screen, which reads as an
+  application nobody can navigate.
+
+That second one is the dangerous one, because the model answers confidently
+either way. So the check sends a solid colour and asks for its name, and
+`explore` runs both checks itself *before starting your application*. A
+misconfigured endpoint costs two cheap calls rather than a booted app, a
 launched browser and a wasted run. The check also reports the model that
 actually answered, which is not always the model you asked for.
 
@@ -282,7 +291,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 471 tests, ~2min
+python -m unittest discover -s tests -t .   # 473 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -298,7 +307,7 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 471 passed and nothing skipped**,
+**With both extras installed the suite reports 473 passed and nothing skipped**,
 and `verify` reports `15/15 checks passed, 9/9 defects found` with the ninth
 defect traversed through real Chromium — 242 screenshots and 32 video segments.
 That is the run this repository was last verified against; the figures above are

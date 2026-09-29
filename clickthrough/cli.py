@@ -508,7 +508,7 @@ def cmd_explore(args) -> int:
     print(
         f"budget: at most {budget} model call(s) of navigation "
         f"({args.agents} agent(s) × {RunConfig.max_steps} steps), each carrying a "
-        "screenshot, plus one to check the endpoint before anything starts"
+        "screenshot, plus two to check the endpoint before anything starts"
     )
     if args.dry_run:
         print(
@@ -690,15 +690,21 @@ def _check_endpoint() -> int:
 
     check = client.check_endpoint()
     print("Endpoint check\n" + "=" * 78)
-    print("  asked for : one structured action — the shape every step uses")
+    print("  asked for : a structured action, and an image the model can see")
     print(f"  model     : {check.model_identity or 'unknown'}")
     if check.model_version and check.model_version != check.model_identity:
         # Worth seeing rather than tidy: a gateway that answers under another
         # name means the model in the configuration is not the model that ran,
         # and every provenance claim downstream inherits that.
         print(f"  served by : {check.model_version}")
-    if check.reply_text:
-        print(f"  reply     : {check.reply_text}")
+    print(
+        "  structured: " + ("yes" if check.structured_ok else "NO")
+        + (f" — {check.reply_text}" if check.reply_text else "")
+    )
+    print(
+        "  images    : " + ("yes" if check.vision_ok else "NO")
+        + (f" — answered {check.colour_answer!r}" if check.colour_answer else "")
+    )
     if check.cost_usd is not None:
         print(f"  cost      : ${check.cost_usd:.4f}")
     print()
@@ -708,9 +714,8 @@ def _check_endpoint() -> int:
     print(f"  FAILED — {check.detail}")
     print()
     print(
-        "  A run here fails at its first decision, after starting your "
-        "application. Nothing is wrong with the probe: this endpoint does not "
-        "return the structured answer every step depends on."
+        "  A run needs both, and without either it fails at its first decision "
+        "— after starting your application. Nothing is wrong with the probe."
     )
     return 1
 
@@ -1119,8 +1124,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--check",
         action="store_true",
-        help="send one schema-constrained request and report whether this "
-        "endpoint can run a probe",
+        help="send two requests and report whether this endpoint can run a "
+        "probe: a structured answer, and an image the model can see",
     )
     p.set_defaults(func=cmd_model)
 
