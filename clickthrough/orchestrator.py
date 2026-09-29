@@ -34,6 +34,9 @@ INFRA_FAULTS = (
     "model_unavailable",
     "harness_timeout",
     "broken_screenshot_pipeline",
+    # The probe was answered, and the answer was not an action: a schema the
+    # endpoint ignored, a truncated reply, a gateway that answered in prose.
+    "unusable_model_reply",
 )
 
 

@@ -24,7 +24,7 @@ import unittest
 from clickthrough.model.client import ModelClient
 from clickthrough.model.config import available as model_available
 from clickthrough.orchestrator import Orchestrator, RunPlan
-from clickthrough.schema import ActionKind, Outcome, Scenario
+from clickthrough.schema import ActionKind, FailureClass, Outcome, Scenario
 from clickthrough.store import TraceStore
 from clickthrough.target import LaunchSpec, launch
 from clickthrough.vlm.computer_use import ComputerUsePolicy, png_size
@@ -105,6 +105,28 @@ class ExploreRun(unittest.TestCase):
                 )
             )
             return store, report, stub, client
+
+    def test_a_model_that_answers_in_prose_is_an_infrastructure_failure(self) -> None:
+        """The bug the first real run found, at the level it was found at.
+
+        A reply carrying no action used to fall through to the click branch,
+        where ``_int(None)`` made it a click at (0, 0): a step in the trace,
+        recorded as evidence, that changed nothing. A cohort of those is a
+        report saying the agent could not infer a productive action on any
+        screen — the strongest finding this tool can make — when the truth is
+        that the model never answered. It is a harness fault, so it has to be
+        classified as one and kept out of every application metric.
+        """
+        store, report, _, _ = self._run(["I would click the button at (240, 380)."])
+        self.assertEqual(report.app_runs, 0, "a non-answer became an application run")
+        self.assertEqual(report.infra_runs, 1)
+        run = store.load_run(report.run_ids[0])
+        self.assertIs(run.failure_class, FailureClass.INFRA)
+        notes = " ".join(run.notes)
+        self.assertIn("ProbeUnusable", notes)
+        # The reply is quoted, so an operator can see the endpoint answered in
+        # prose rather than going looking for a fault in their application.
+        self.assertIn("I would click the button", notes)
 
     # -- the wall ---------------------------------------------------------
 
@@ -257,6 +279,98 @@ class TheProbesOwnAccount(unittest.TestCase):
         self.assertEqual(record["point"], [240, 380])
         self.assertEqual(record["target"], "Get started")
         self.assertFalse(record["abstained"])
+
+
+class AnAnswerThatIsNotAnAction(unittest.TestCase):
+    """A reply with no usable action fails. It never becomes a click.
+
+    Checked at the probe rather than only end to end, because this is the one
+    seam where a plumbing fault could be published as a finding about an
+    interface — and it needs no browser, since nothing here should ever get
+    that far.
+    """
+
+    def _observation(self):
+        from clickthrough.vlm.base import Observation
+
+        # A header `png_size` can read, so the probe believes it was shown a
+        # screen of known size. Nothing here decodes the image.
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + (4).to_bytes(4, "big")
+            + b"IHDR"
+            + (800).to_bytes(4, "big")
+            + (600).to_bytes(4, "big")
+        )
+        return Observation(
+            goal_text="Create a workspace",
+            screen_text="",
+            controls=(),
+            current_url="http://localhost/",
+            step_index=0,
+            screenshot_png=png,
+        )
+
+    def _policy(self, *, data, text=""):
+        from clickthrough.model.client import ModelReply
+        from clickthrough.vlm.computer_use import ComputerUsePolicy
+
+        class _Config:
+            model = "stub-model"
+
+        class _Client:
+            config = _Config()
+
+            def complete(self, **_kwargs):
+                return ModelReply(
+                    text=text, data=data, model_version="stub-model", cost_usd=0.0
+                )
+
+        return ComputerUsePolicy(_Client())
+
+    def test_a_reply_with_no_action_raises_rather_than_clicking(self) -> None:
+        from clickthrough.vlm.computer_use import ProbeUnusable
+
+        policy = self._policy(data=None, text="I would click the button at (240, 380).")
+        with self.assertRaises(ProbeUnusable) as caught:
+            policy.decide(self._observation())
+        message = str(caught.exception)
+        self.assertIn("no usable action", message)
+        self.assertIn("I would click the button", message)
+
+    def test_an_unknown_verb_is_not_read_as_a_click(self) -> None:
+        from clickthrough.vlm.computer_use import ProbeUnusable
+
+        policy = self._policy(data={"action": "press", "x": 240, "y": 380})
+        with self.assertRaises(ProbeUnusable):
+            policy.decide(self._observation())
+
+    def test_an_empty_object_is_not_read_as_a_click(self) -> None:
+        from clickthrough.vlm.computer_use import ProbeUnusable
+
+        policy = self._policy(data={})
+        with self.assertRaises(ProbeUnusable):
+            policy.decide(self._observation())
+
+    def test_a_real_click_is_still_a_click(self) -> None:
+        policy = self._policy(
+            data={"action": "click", "x": 240, "y": 380, "target": "Get started"}
+        )
+        action = policy.decide(self._observation())
+        self.assertIs(action.kind, ActionKind.CLICK)
+        self.assertEqual(action.point, (240, 380))
+
+    def test_abandoning_stays_an_abstention_and_not_a_failure(self) -> None:
+        """The model saying it sees no way forward is evidence, not a fault.
+
+        The distinction the failure exists to protect: one is a statement about
+        the screen, the other is not a statement at all.
+        """
+        policy = self._policy(
+            data={"action": "abandon", "reasoning": "nothing here leads there"}
+        )
+        action = policy.decide(self._observation())
+        self.assertIs(action.kind, ActionKind.ABANDON)
 
 
 if __name__ == "__main__":

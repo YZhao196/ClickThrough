@@ -31,6 +31,30 @@ from .base import Observation
 
 IDENTITY = "claude-computer-use"
 
+
+class ProbeUnusable(RuntimeError):
+    """A reply arrived and carried no action this probe can carry out.
+
+    **Not an abstention.** ``abandon`` is the model saying it can see no way
+    forward, which is a statement about the screen and is kept as evidence.
+    This is the reply not being an action at all — a structured-output request
+    an endpoint ignored, a truncated response, a gateway that answered in prose.
+
+    It has to be a failure rather than a default, because the default would be
+    a *click*. A reply with no verb used to fall through to the last branch of
+    ``_to_action``, where ``_int(None)`` made it a click at (0, 0): a real step,
+    written to the trace as evidence, that changed nothing. A run of those reads
+    as an agent that could not infer a productive action on any screen — the
+    strongest finding this tool can make against an application — when in truth
+    the model never answered. That is §9's false positive exactly, and §2.2's
+    rule that a harness fault must never become an application finding. It is
+    also expensive: the loop has no reason to stop, so it spends a full step
+    budget discovering nothing.
+
+    Raised, it is classified infrastructure, excluded from every application
+    metric, and named in the run's notes with the reply that caused it.
+    """
+
 SYSTEM = """You are using a web application to accomplish a goal.
 
 You will be shown the current screen as an image. Decide the single next action
@@ -95,6 +119,10 @@ ACTION_SCHEMA: dict[str, Any] = {
     ],
     "additionalProperties": False,
 }
+
+# Derived from the schema rather than written out twice: the enum is what the
+# model is asked for, and this is the set this module will act on.
+ACTION_VERBS: tuple[str, ...] = tuple(ACTION_SCHEMA["properties"]["action"]["enum"])
 
 
 class ComputerUsePolicy:
@@ -166,6 +194,11 @@ class ComputerUsePolicy:
         self, observation: Observation, data: dict[str, Any], reply: Any
     ) -> Action:
         verb = str(data.get("action") or "").strip().lower()
+        if verb not in ACTION_VERBS:
+            # No default action exists. `click` is the wrong guess in every
+            # direction: it is not what the model said, it is not neutral, and
+            # it is recorded as evidence. See `ProbeUnusable`.
+            raise ProbeUnusable(_unusable_reply(reply, verb))
         x, y = _int(data.get("x")), _int(data.get("y"))
         target = str(data.get("target") or "").strip()
         reasoning = str(data.get("reasoning") or "").strip()
@@ -274,3 +307,21 @@ def _int(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _unusable_reply(reply: Any, verb: str) -> str:
+    """Say enough about the failure to diagnose it from the run's notes alone.
+
+    The reply is quoted because the cause is usually visible in it: an endpoint
+    that ignored the requested schema answers in prose, and an operator who can
+    read that prose knows in one line that the fault is the deployment rather
+    than the application under test.
+    """
+    seen = str(getattr(reply, "text", "") or "").strip()
+    if len(seen) > 240:
+        seen = seen[:240] + "…"
+    return (
+        f"the model replied with no usable action (action={verb!r}, "
+        f"model={getattr(reply, 'model_version', '') or 'unknown'}). "
+        f"The reply was: {seen or '(empty)'}"
+    )
