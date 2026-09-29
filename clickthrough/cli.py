@@ -780,23 +780,46 @@ def cmd_study(args) -> int:
     import json
     from pathlib import Path
 
-    from .study import ScreenObservation, analyse, render
+    from .study import ScreenObservation, analyse, collect, from_csv, render
 
     path = Path(args.results)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise SystemExit(f"could not read {path}: {exc}")
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"{path} is not valid JSON: {exc}")
-    if not isinstance(raw, list):
-        raise SystemExit(
-            f"{path} should hold a JSON array of screens — one object per screen, "
-            "with scenario, screen, agent_visits, agent_failures, participant_visits "
-            "and participant_failures."
-        )
+
+    baseline = list(getattr(args, "baseline", None) or [])
+    if path.suffix.lower() == ".csv":
+        # The facilitator's sheet, read straight in. The rates §6 is written
+        # over are computed here rather than on somebody's spreadsheet, because
+        # arithmetic between the sheet and the analysis is where a study quietly
+        # stops being pre-registered.
+        try:
+            agents, people = from_csv(text)
+            rows = collect(agents, people, baseline_scenarios=baseline)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+    else:
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"{path} is not valid JSON: {exc}")
+        if not isinstance(raw, list):
+            raise SystemExit(
+                f"{path} should hold a JSON array of screens — one object per "
+                "screen, with scenario, screen, agent_visits, agent_failures, "
+                "participant_visits and participant_failures — or a .csv "
+                "facilitator sheet."
+            )
+        rows = [ScreenObservation.from_dict(row) for row in raw]
+        for row in rows:
+            if row.scenario in baseline:
+                rows[rows.index(row)] = ScreenObservation(
+                    **{**row.__dict__, "baseline": True}
+                )
+
     try:
-        result = analyse([ScreenObservation.from_dict(row) for row in raw])
+        result = analyse(rows)
     except ValueError as exc:
         raise SystemExit(str(exc))
     print(render(result))
@@ -1219,9 +1242,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--results",
         required=True,
-        help="a JSON array of per-screen rates: scenario, screen, agent_visits, "
-        "agent_failures, participant_visits, participant_failures, and "
-        "baseline for the screens the falsification test runs on",
+        help="the collected observations. A .csv facilitator sheet "
+        "(record,scenario,screen,who,outcome) is read straight in and the rates "
+        "computed; a .json array of per-screen rates is taken as given",
+    )
+    p.add_argument(
+        "--baseline",
+        action="append",
+        default=[],
+        metavar="SCENARIO",
+        help="a scenario whose screens are the clean baseline the falsification "
+        "test runs on (STUDY.md §6); repeatable",
     )
     p.set_defaults(func=cmd_study)
 

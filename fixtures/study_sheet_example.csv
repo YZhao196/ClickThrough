@@ -1,0 +1,27 @@
+record,scenario,screen,who,outcome
+# ILLUSTRATIVE SHAPE ONLY. These are invented rows, written to show the sheet a
+# facilitator fills in. They are not results, no study has been run, and reading
+# anything into them is the mistake STUDY.md exists to prevent.
+# One row per agent reaching a screen, and one per participant reaching it.
+agent,checkout,/,run-00,changed
+agent,checkout,/,run-01,changed
+agent,checkout,/,run-02,no_state_change
+agent,checkout,/plans,run-00,changed
+agent,checkout,/plans,run-01,no_state_change
+agent,checkout,/plans,run-02,no_state_change
+agent,checkout,/checkout/payment,run-00,no_state_change
+agent,checkout,/checkout/payment,run-01,no_state_change
+agent,checkout,/checkout/payment,run-02,no_state_change
+participant,checkout,/,p01,proceeded
+participant,checkout,/,p02,proceeded
+participant,checkout,/,p03,proceeded
+participant,checkout,/plans,p01,proceeded
+participant,checkout,/plans,p02,stalled
+participant,checkout,/plans,p03,asked_for_help
+participant,checkout,/checkout/payment,p01,stalled
+participant,checkout,/checkout/payment,p02,abandoned
+participant,checkout,/checkout/payment,p03,backtracked
+agent,clean,/baseline-home,run-00,changed
+agent,clean,/baseline-about,run-00,changed
+participant,clean,/baseline-home,p01,proceeded
+participant,clean,/baseline-about,p01,proceeded

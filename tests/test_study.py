@@ -17,9 +17,13 @@ from __future__ import annotations
 import unittest
 
 from clickthrough.study import (
+    AgentVisit,
+    ParticipantOutcome,
     ScreenObservation,
     analyse,
     bootstrap_ci,
+    collect,
+    from_csv,
     render,
     spearman,
 )
@@ -173,6 +177,111 @@ class TheAnalysis(unittest.TestCase):
         ]
         result = analyse(rows)
         self.assertEqual(result.n_screens, 6, "a screen with no participants was kept")
+
+
+class CollectingWhatWasRecorded(unittest.TestCase):
+    """The sheet is filled in by a person; the arithmetic is not.
+
+    `STUDY.md` §5 has a facilitator recording what happened, per participant,
+    per screen. Computing the rates on a spreadsheet between the sheet and the
+    analysis is where a study quietly stops being pre-registered: the numbers
+    are then whatever the spreadsheet did, and nothing in the record would show
+    it.
+    """
+
+    def test_it_computes_both_rates_from_raw_rows(self) -> None:
+        agents = [
+            AgentVisit("s", "a", "r1", False),
+            AgentVisit("s", "a", "r2", True),
+            AgentVisit("s", "b", "r1", True),
+            AgentVisit("s", "b", "r2", True),
+        ]
+        people = [
+            ParticipantOutcome("s", "a", "p1", "proceeded"),
+            ParticipantOutcome("s", "a", "p2", "proceeded"),
+            ParticipantOutcome("s", "b", "p1", "stalled"),
+            ParticipantOutcome("s", "b", "p2", "abandoned"),
+        ]
+        rows = collect(agents, people)
+        by_screen = {r.screen: r for r in rows}
+        self.assertEqual(by_screen["a"].agent_failures, 1)
+        self.assertEqual(by_screen["a"].agent_visits, 2)
+        self.assertEqual(by_screen["a"].participant_failures, 0)
+        self.assertEqual(by_screen["b"].participant_failures, 2)
+
+    def test_a_screen_nobody_reached_is_dropped_not_scored_zero(self) -> None:
+        """No denominator is not the same as nobody failing."""
+        agents = [AgentVisit("s", "unreached", "r1", True)]
+        self.assertEqual(collect(agents, []), [])
+
+    def test_it_marks_the_baseline_scenarios(self) -> None:
+        agents = [AgentVisit("clean", "home", "r1", False)]
+        people = [ParticipantOutcome("clean", "home", "p1", "proceeded")]
+        rows = collect(agents, people, baseline_scenarios=["clean"])
+        self.assertTrue(rows[0].baseline)
+
+    def test_every_failure_word_from_the_protocol_counts_as_one(self) -> None:
+        for outcome in ("stalled", "backtracked", "asked_for_help", "abandoned"):
+            with self.subTest(outcome=outcome):
+                self.assertTrue(ParticipantOutcome("s", "x", "p", outcome).failed)
+        self.assertFalse(ParticipantOutcome("s", "x", "p", "proceeded").failed)
+
+
+class TheFacilitatorsSheet(unittest.TestCase):
+    SHEET = """\
+record,scenario,screen,who,outcome
+# a comment a person left in the file
+agent,checkout,/,run-00,changed
+agent,checkout,/,run-01,no_state_change
+participant,checkout,/,p01,proceeded
+participant,checkout,/,p02,stalled
+"""
+
+    def test_it_reads_both_kinds_of_row_from_one_file(self) -> None:
+        agents, people = from_csv(self.SHEET)
+        self.assertEqual(len(agents), 2)
+        self.assertEqual(len(people), 2)
+        self.assertFalse(agents[0].no_state_change)
+        self.assertTrue(agents[1].no_state_change)
+        self.assertFalse(people[0].failed)
+        self.assertTrue(people[1].failed)
+
+    def test_comments_and_blanks_are_ignored(self) -> None:
+        """The sheet is filled in by a person, and the warning belongs on it."""
+        agents, people = from_csv(self.SHEET)
+        self.assertEqual(len(agents) + len(people), 4)
+
+    def test_an_unrecognised_outcome_stops_rather_than_vanishing(self) -> None:
+        """A row the analyst does not understand would leave the denominator.
+
+        A study whose denominators shrink silently is worse than one that
+        refuses to run, because nothing downstream would show it happened.
+        """
+        sheet = self.SHEET.replace("stalled", "confused")
+        with self.assertRaises(ValueError) as caught:
+            from_csv(sheet)
+        self.assertIn("confused", str(caught.exception))
+
+    def test_a_sheet_runs_end_to_end(self) -> None:
+        """Sheet in, pre-registered analysis out, with nothing done by hand.
+
+        Four screens is still below the protocol's floor for anything to be
+        concluded, but it is enough to carry the chain: rows recorded by a
+        person, rates computed here, the statistic and the falsification
+        comparison reported together.
+        """
+        lines = ["record,scenario,screen,who,outcome"]
+        for i, screen in enumerate(("home", "plans", "cart", "pay")):
+            # Agents and people struggle on the same screens, by construction.
+            lines.append(f"agent,s,{screen},r1,{'no_state_change' if i else 'changed'}")
+            lines.append(
+                f"participant,s,{screen},p1,{'stalled' if i else 'proceeded'}"
+            )
+        rows = collect(*from_csv("\n".join(lines)))
+        self.assertEqual(len(rows), 4)
+        result = analyse(rows)
+        self.assertGreater(result.rho, 0)
+        self.assertIn("falsification", render(result).lower())
 
 
 class TheReport(unittest.TestCase):

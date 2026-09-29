@@ -77,6 +77,148 @@ class ScreenObservation:
         )
 
 
+# What a facilitator records, one row per participant per screen. `STUDY.md` §5
+# names the vocabulary, and it is theirs rather than mine because the sheet is
+# filled in by a person watching, not by a program.
+PROGRESSED = "proceeded"
+FAILURE_OUTCOMES = ("stalled", "backtracked", "asked_for_help", "abandoned")
+
+# The two record kinds in one sheet. A person should not have to keep two files
+# in step with each other, and a study that loses its agent rows is a study with
+# nothing to correlate against.
+AGENT = "agent"
+PARTICIPANT = "participant"
+
+
+@dataclass(frozen=True)
+class AgentVisit:
+    """One agent reaching one screen, and whether it did anything there."""
+
+    scenario: str
+    screen: str
+    run: str
+    no_state_change: bool
+
+
+@dataclass(frozen=True)
+class ParticipantOutcome:
+    """One participant reaching one screen, and what they did next. §5."""
+
+    scenario: str
+    screen: str
+    participant: str
+    outcome: str
+
+    @property
+    def failed(self) -> bool:
+        return self.outcome.strip().lower() in FAILURE_OUTCOMES
+
+
+def collect(
+    agent_visits: Iterable[AgentVisit],
+    participant_outcomes: Iterable[ParticipantOutcome],
+    *,
+    baseline_scenarios: Iterable[str] = (),
+) -> list[ScreenObservation]:
+    """Turn what was recorded into the per-screen rates `analyse` is written over.
+
+    The rates are the unit of analysis (§6), but nobody should be computing
+    them by hand. A facilitator records what happened; this turns that into the
+    denominators the statistic needs. Arithmetic between the sheet and the
+    analysis is where a study quietly stops being pre-registered — the numbers
+    are then whatever somebody's spreadsheet did, and nothing in the record
+    would show it.
+
+    A screen nobody reached on one side is dropped rather than scored zero:
+    there is no denominator, and a rate of nought would read as "nobody failed
+    here" when it means "nobody got here".
+    """
+    baseline = set(baseline_scenarios)
+    agents: dict[tuple[str, str], list[AgentVisit]] = {}
+    for visit in agent_visits:
+        agents.setdefault((visit.scenario, visit.screen), []).append(visit)
+
+    people: dict[tuple[str, str], list[ParticipantOutcome]] = {}
+    for outcome in participant_outcomes:
+        people.setdefault((outcome.scenario, outcome.screen), []).append(outcome)
+
+    rows: list[ScreenObservation] = []
+    for (scenario, screen), visited in agents.items():
+        reached = people.get((scenario, screen), [])
+        if not reached:
+            continue
+        rows.append(
+            ScreenObservation(
+                scenario=scenario,
+                screen=screen,
+                agent_visits=len(visited),
+                agent_failures=sum(1 for v in visited if v.no_state_change),
+                participant_visits=len(reached),
+                participant_failures=sum(1 for o in reached if o.failed),
+                baseline=scenario in baseline,
+            )
+        )
+    return rows
+
+
+def from_csv(text: str) -> tuple[list[AgentVisit], list[ParticipantOutcome]]:
+    """Read a facilitator's sheet. One file, two kinds of row.
+
+    Columns: ``record,scenario,screen,who,outcome``. ``record`` is ``agent`` or
+    ``participant``; for an agent row ``outcome`` is ``changed`` or
+    ``no_state_change``, and for a participant it is one of the §5 vocabulary.
+    A single sheet because a study that has to keep two files in step will not.
+
+    Raises on an unknown outcome rather than ignoring the row: a value the
+    analyst does not recognise is a row that would silently leave the
+    denominator, and a study whose denominators quietly shrink is worse than
+    one that stops.
+    """
+    import csv
+    import io
+
+    # `#` lines and blanks are dropped before parsing. CSV has no comment
+    # syntax, and the sheet is filled in by a person: the top of it is exactly
+    # where a warning about what the numbers are belongs, and a sheet that
+    # cannot carry one ends up with the caveat in a separate file nobody opens.
+    body = [
+        line
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+    agents: list[AgentVisit] = []
+    people: list[ParticipantOutcome] = []
+    reader = csv.DictReader(io.StringIO("\n".join(body)))
+    for line, row in enumerate(reader, start=2):
+        record = (row.get("record") or "").strip().lower()
+        scenario = (row.get("scenario") or "").strip()
+        screen = (row.get("screen") or "").strip()
+        who = (row.get("who") or "").strip()
+        outcome = (row.get("outcome") or "").strip().lower()
+        if not (record and scenario and screen and who):
+            raise ValueError(f"line {line}: record, scenario, screen and who are all required")
+        if record == AGENT:
+            if outcome not in ("changed", "no_state_change"):
+                raise ValueError(
+                    f"line {line}: an agent outcome is 'changed' or "
+                    f"'no_state_change', not {outcome!r}"
+                )
+            agents.append(
+                AgentVisit(scenario, screen, who, outcome == "no_state_change")
+            )
+        elif record == PARTICIPANT:
+            if outcome != PROGRESSED and outcome not in FAILURE_OUTCOMES:
+                raise ValueError(
+                    f"line {line}: {outcome!r} is not one of "
+                    f"{', '.join((PROGRESSED, *FAILURE_OUTCOMES))}"
+                )
+            people.append(ParticipantOutcome(scenario, screen, who, outcome))
+        else:
+            raise ValueError(f"line {line}: record is 'agent' or 'participant', not {record!r}")
+    return agents, people
+
+
 @dataclass
 class StudyResult:
     """What the analysis produced, with the caveats attached to it."""

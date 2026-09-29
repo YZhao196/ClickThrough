@@ -116,11 +116,34 @@ is the whole of what pre-registration buys. The code is `clickthrough/study.py`,
 run with:
 
 ```bash
-python -m clickthrough study --results <your collected screens>
+python -m clickthrough study --results <your collected screens> --baseline clean
 ```
 
-`fixtures/study_example.json` shows the file shape; **its numbers are invented**
-and are there only to be copied from. The implementation deliberately applies no
+It takes either the facilitator's sheet directly, or a JSON array of per-screen
+rates. **The sheet is the one to use.** §5 has a person recording what happened,
+per participant, per screen — one file, two kinds of row, told apart by the
+`record` column:
+
+```
+record,scenario,screen,who,outcome
+agent,checkout,/,run-00,changed
+agent,checkout,/,run-01,no_state_change
+participant,checkout,/,p01,proceeded
+participant,checkout,/,p02,stalled
+```
+
+Agent outcomes are `changed` or `no_state_change`; participant outcomes are
+`proceeded`, `stalled`, `backtracked`, `asked_for_help` or `abandoned`. The
+rates are computed from those rows here rather than by hand, because arithmetic
+between the sheet and the analysis is where a study quietly stops being
+pre-registered — the numbers are then whatever the spreadsheet did, and nothing
+in the record would show it. A row whose outcome the analyst does not recognise
+stops the run rather than leaving the denominator, and a screen nobody reached
+on one side is dropped rather than scored zero: no denominator is not the same
+as nobody failing.
+
+`fixtures/study_sheet_example.csv` shows the shape; **its rows are invented** and
+are there only to be copied from. The implementation deliberately applies no
 significance threshold (see the paragraph above), reports the falsification
 comparison in the same block as the headline so the two cannot be read apart,
 and refuses to produce a figure at all below three screens — where a correlation
