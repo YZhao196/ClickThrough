@@ -411,6 +411,36 @@ class ServedWorkspace(unittest.TestCase):
         self.assertIn('action="/new"', body)
         self.assertIn('method="post"', body)
 
+    def test_saving_a_key_leaves_the_settings_the_page_does_not_offer(self):
+        """The page asks for one field; the store can hold four.
+
+        The model, the effort and the base URL are still settable from the
+        command line. Saving an API key on a page that never asked about them
+        must not clear them, which is what "everything else is replaced
+        outright" did until the page was narrowed to one field.
+        """
+        from clickthrough import credentials
+        from clickthrough.runapp import save_model_settings
+
+        save_model_settings(
+            key="sk-ant-first", model="a-model", effort="high", base_url="https://gw/"
+        )
+        status, _, _ = self._post("/settings", {"key": "sk-ant-second"})
+        self.assertEqual(status, 303)
+        stored = credentials.load()
+        self.assertEqual(stored.api_key, "sk-ant-second")
+        self.assertEqual(stored.model, "a-model")
+        self.assertEqual(stored.effort, "high")
+        self.assertEqual(stored.base_url, "https://gw/")
+
+    def test_a_field_submitted_empty_still_means_go_back_to_the_default(self):
+        from clickthrough import credentials
+        from clickthrough.runapp import save_model_settings
+
+        save_model_settings(key="k", model="a-model")
+        save_model_settings(key="k", model="")
+        self.assertEqual(credentials.load().model, "")
+
     def test_settings_reports_the_configuration(self):
         status, body = self._get("/settings")
         self.assertEqual(status, 200)

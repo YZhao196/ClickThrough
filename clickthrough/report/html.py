@@ -1492,6 +1492,11 @@ def render_setup(
     ]
 
     where = esc(info.get("key_path", ""))
+    # One field. The store can hold a model, an effort and a base URL as well,
+    # and a page that asked for all four made a person answer three questions
+    # they did not have in order to answer the one they did. The others are
+    # still settable, from the command line, by whoever wants them — and saving
+    # this form leaves them exactly as they were rather than clearing them.
     form = (
         '<form class="run-form" method="post" action="/settings">'
         '<label class="field"><span class="field-k">API key</span>'
@@ -1499,30 +1504,10 @@ def render_setup(
         'placeholder="sk-ant-…">'
         '<span class="field-h">Pasted here, stored, and never shown back. Leave it '
         "blank to keep the key already in use.</span></label>"
-        '<label class="field"><span class="field-k">Model '
-        '<span class="field-opt">optional</span></span>'
-        f'<input name="model" type="text" autocomplete="off" data-quoted '
-        f'placeholder="{esc(info.get("model", ""))}" value="{esc(info.get("stored_model") or "")}">'
-        '<span class="field-h">Leave blank to use the default. Set it to point at a '
-        "self-hosted endpoint or a proxy model.</span></label>"
-        '<label class="field field-narrow"><span class="field-k">Effort '
-        '<span class="field-opt">optional</span></span>'
-        f'<input name="effort" type="text" autocomplete="off" data-quoted '
-        f'placeholder="{esc(info.get("effort", ""))}" '
-        f'value="{esc(info.get("stored_effort") or "")}">'
-        f'<span class="field-h">One of {esc(", ".join(info.get("effort_levels") or []))}.</span></label>'
-        '<label class="field"><span class="field-k">Base URL '
-        '<span class="field-opt">optional</span></span>'
-        f'<input name="base_url" type="text" autocomplete="off" data-quoted '
-        f'placeholder="{esc(info.get("base_url") or "(the SDK default)")}" '
-        f'value="{esc(info.get("stored_base_url") or "")}">'
-        '<span class="field-h">Only for an endpoint that is not the SDK default. '
-        "This machine's ANTHROPIC_BASE_URL, if set, wins over this.</span></label>"
         '<div class="form-actions">'
         '<button class="btn btn-primary" type="submit">Save</button>'
         f'<button class="btn" type="submit" name="action" value="clear" '
         'formnovalidate>Forget the stored key</button>'
-        '<a class="btn" href="/new">Go to New run</a>'
         "</div>"
         "</form>"
     )
@@ -1564,14 +1549,17 @@ def render_setup(
     )
 
     commands = (
-        "<p>These use the same configuration, verbatim:</p>"
+        "<p>The same configuration, from a terminal:</p>"
         '<pre class="cmd">python -m clickthrough model'
         "\npython -m clickthrough explore --folder &lt;your app&gt; --goal &lt;a goal&gt;"
-        "\npython -m clickthrough run --policy claude --browser playwright"
-        "\npython -m clickthrough analyze --reviewer claude --repo-config fixtures/retrieval.json"
-        "\npython -m clickthrough analyze --judge --engine claude</pre>"
-        '<p class="hint">Environment: CLICKTHROUGH_MODEL, CLICKTHROUGH_EFFORT, '
-        "CLICKTHROUGH_MAX_TOKENS, CLICKTHROUGH_FALLBACKS, ANTHROPIC_BASE_URL.</p>"
+        "\npython -m clickthrough explore --url &lt;an app already running&gt; --goal &lt;a goal&gt;</pre>"
+        '<p class="hint">The model, the effort and the base URL are not on this '
+        "page, because most people have no reason to change them. They are still "
+        "settable: <code>python -m clickthrough model --set-model NAME</code>, and "
+        "the variables <code>CLICKTHROUGH_MODEL</code>, "
+        "<code>CLICKTHROUGH_EFFORT</code>, <code>CLICKTHROUGH_MAX_TOKENS</code> "
+        "and <code>ANTHROPIC_BASE_URL</code>. Anything set that way is shown "
+        "above and is left alone when you save a key here.</p>"
     )
 
     head = _page_head(

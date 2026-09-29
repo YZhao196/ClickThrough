@@ -153,28 +153,38 @@ def credential_status() -> dict[str, Any]:
 
 
 def save_model_settings(
-    *, key: str = "", model: str = "", effort: str = "", base_url: str = ""
+    *,
+    key: str = "",
+    model: str | None = None,
+    effort: str | None = None,
+    base_url: str | None = None,
 ) -> str:
-    """Merge a submitted setup form with what is stored. "" or a readable error.
+    """Merge a submitted settings form with what is stored. "" or an error.
 
-    A blank key field keeps the stored key, so the model or the effort can be
-    changed without retyping a secret the page never shows back. Everything else
-    is replaced outright, because a field left blank there means "use the
-    default", not "keep the old value".
+    A blank key field keeps the stored key, so a setting can be changed without
+    retyping a secret the page never shows back.
+
+    **``None`` is not the same as ``""``.** ``None`` means the form did not
+    carry that field at all, and the stored value is left alone; ``""`` means
+    the field was submitted empty, which is a decision to go back to the
+    default. The distinction matters because the page offers fewer settings
+    than the store can hold — a model or a base URL set from the command line
+    would otherwise be wiped by saving an API key on a page that never asked
+    about them.
     """
     from . import credentials
     from .model.config import EFFORT_LEVELS
 
     current = credentials.load()
     merged_key = key.strip() or current.api_key
-    chosen_effort = effort.strip()
+    chosen_effort = current.effort if effort is None else effort.strip()
     if chosen_effort and chosen_effort not in EFFORT_LEVELS:
         return f"effort {chosen_effort!r} is not one of {', '.join(EFFORT_LEVELS)}"
     credentials.save(
         credentials.StoredCredentials(
             api_key=merged_key,
-            base_url=base_url.strip(),
-            model=model.strip(),
+            base_url=current.base_url if base_url is None else base_url.strip(),
+            model=current.model if model is None else model.strip(),
             effort=chosen_effort,
         )
     )

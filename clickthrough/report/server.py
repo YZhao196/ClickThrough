@@ -382,6 +382,15 @@ class _Handler(BaseHTTPRequestHandler):
             values = form.get(name)
             return values[0].strip() if values and values[0].strip() else ""
 
+        def offered(name: str) -> str | None:
+            """The field's value, or None when the form did not carry it.
+
+            A settings page offers one field and the store can hold four; the
+            three it does not ask about must survive the one it does.
+            """
+            values = form.get(name)
+            return values[0].strip() if values else None
+
         if field("action") == "clear":
             clear_model_settings()
             self._redirect("/settings?cleared=1")
@@ -389,9 +398,9 @@ class _Handler(BaseHTTPRequestHandler):
 
         error = save_model_settings(
             key=field("key"),
-            model=field("model"),
-            effort=field("effort"),
-            base_url=field("base_url"),
+            model=offered("model"),
+            effort=offered("effort"),
+            base_url=offered("base_url"),
         )
         if error:
             self._html(
