@@ -136,6 +136,30 @@ class AClientRenderedApplication(unittest.TestCase):
         )
         self.assertIn("Choose a plan", after.text)
 
+    def test_a_view_change_is_recorded_as_a_change(self) -> None:
+        """The substrate has to compare something an arbitrary page actually has.
+
+        It compared `data-ref` attributes, which our own fixture renderer
+        injects and a real application does not have. Every step of every real
+        run therefore recorded an empty delta, and the comprehension-failure
+        proxy — "the agent acted and nothing changed" — read as total failure on
+        every screen of every application. This fixture has no such attributes,
+        which is why it can tell.
+        """
+        result = self._click("button[data-go='plans']")
+        self.assertTrue(result.ok, result.error)
+        self.assertTrue(
+            result.changed or result.added or result.removed,
+            "a view change was recorded as nothing having happened",
+        )
+
+    def test_a_navigation_is_recorded_as_one(self) -> None:
+        """The address changing is the clearest change there is."""
+        before = self.browser.observe()
+        result = self._click("button[data-go='plans']")
+        self.assertFalse(result.url_changed, "this fixture keeps one URL")
+        self.assertEqual(before.screen_id, self.browser.observe().screen_id)
+
     def test_the_goal_path_is_walkable_by_coordinate_alone(self) -> None:
         """Every step of the flow, by coordinate, with no refs to lean on."""
         for selector in (

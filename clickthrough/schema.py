@@ -279,6 +279,13 @@ class Step:
     # Set when the action was aimed at a point but the hit test resolved to a
     # different node than the one the agent believed it targeted.
     hit_target_missed: bool = False
+    # The label that was *actually* under the point, read from the live page
+    # before the click. `Action.believed_label` is what the agent thought it was
+    # pressing; this is what was there. Where the two disagree the interface
+    # said one thing and the agent read another, which is the most direct
+    # evidence this tool produces — a label failing to communicate, recorded on
+    # the exact control where it failed, rather than inferred from a proxy.
+    hit_label: str = ""
     error_message: str | None = None
     # Why the harness declined to take this action, when it did. Not an error:
     # a refused step is excluded from the no-progress facts, because otherwise
@@ -303,6 +310,7 @@ class Step:
             "ax_after_ref": self.ax_after_ref,
             "dwell_seconds": round(self.dwell_seconds, 4),
             "hit_target_missed": self.hit_target_missed,
+            "hit_label": self.hit_label,
             "error_message": self.error_message,
             "refused": self.refused,
         }
@@ -340,6 +348,7 @@ class Step:
             ax_after_ref=d.get("ax_after_ref"),
             dwell_seconds=d.get("dwell_seconds", 0.0),
             hit_target_missed=d.get("hit_target_missed", False),
+            hit_label=str(d.get("hit_label") or ""),
             error_message=d.get("error_message"),
             refused=d.get("refused", ""),
         )

@@ -99,6 +99,12 @@ class PlaywrightBrowser:
     # has no pixels to offer says so by leaving this False.
     provides_pixels = True
 
+    # How long to wait for a click to *begin* a navigation. Long enough that a
+    # click which navigates is seen, short enough that one which does not is not
+    # punished for it. A navigation the browser is going to make starts within
+    # milliseconds; this is generous for that and small enough to pay.
+    NAVIGATION_START_MS = 700
+
     def __init__(
         self,
         app: App | None,
@@ -407,13 +413,29 @@ class PlaywrightBrowser:
 
         self._drain_events()
         try:
-            self._page.mouse.click(x, y)
-        except Exception as exc:  # noqa: BLE001 — a refused click is a miss
-            return ActionResult(
-                ok=False,
-                hit_target_missed=True,
-                error=f"the engine refused the click: {type(exc).__name__}",
-            )
+            # A click that navigates has to be waited for, and nothing else
+            # does it. `mouse.click` is the raw input event and has no
+            # navigation to auto-wait on, and `wait_for_load_state` sees the
+            # document that is *already* loaded and returns at once — so the
+            # page after the click was still the page before it. Every step
+            # after a navigating click recorded the old screen and an empty
+            # delta, the agent was told its click had done nothing, and it
+            # clicked again: exactly what a real run was seen to do on a real
+            # site. The window below is what telling the two apart costs, and it
+            # is paid only by clicks that navigate nowhere.
+            with self._page.expect_navigation(
+                wait_until="commit", timeout=self.NAVIGATION_START_MS
+            ):
+                self._page.mouse.click(x, y)
+        except Exception as exc:  # noqa: BLE001 — two different things land here
+            if "Timeout" not in type(exc).__name__:
+                # The click itself was refused. A click that merely navigated
+                # nowhere times out above and is the ordinary case.
+                return ActionResult(
+                    ok=False,
+                    hit_target_missed=True,
+                    error=f"the engine refused the click: {type(exc).__name__}",
+                )
         self._settle()
 
         hit = self._hit_test(x, y)
@@ -608,9 +630,6 @@ class PlaywrightBrowser:
                 return row
         raise KeyError(ref)
 
-    def _snapshot(self) -> dict:
-        return self._evaluate(OBSERVE_JS)
-
     def _evaluate(self, script: str, arg: Any = None) -> Any:
         """Read the page, surviving a navigation that lands mid-read.
 
@@ -663,6 +682,33 @@ class PlaywrightBrowser:
             pass
         self._page.wait_for_timeout(15)
 
+    def _snapshot(self) -> dict:
+        """The page as it stands, in whatever shape the page can offer.
+
+        A **modelled** application carries `data-ref` attributes because our own
+        renderer put them there, and comparing those refs is precise. An
+        arbitrary one carries none — and comparing them anyway reported every
+        step of every real run as having changed nothing, which is this
+        product's central measure, inverted, on the very path the product exists
+        for.
+
+        What an arbitrary page does have is its text and the names of its
+        controls, and those are what is compared instead. They are coarser than
+        a set of stable identifiers, and they are what exists.
+        """
+        if self.app is None:
+            raw = self._evaluate(PAGE_JS) or {}
+            return {
+                "path": self.current_url(),
+                "names": [
+                    str((control or {}).get("name") or "")
+                    for control in (raw.get("outline") or [])
+                    if control
+                ],
+                "text": str(raw.get("text") or ""),
+            }
+        return self._evaluate(OBSERVE_JS)
+
     def _result(
         self,
         before: dict,
@@ -671,15 +717,37 @@ class PlaywrightBrowser:
         changed_nodes: tuple[str, ...] = (),
     ) -> ActionResult:
         after = self._snapshot()
+        events = self._drain_events()
+        navigated = before["path"] != after["path"]
+
+        if self.app is None:
+            # The unmodelled case. A control that appeared or disappeared is
+            # the same event a ref appearing or disappearing is in a modelled
+            # one, and the page's text changing is what a view change looks
+            # like when there are no identifiers to track.
+            names_before, names_after = set(before["names"]), set(after["names"])
+            added = sorted(names_after - names_before)
+            removed = sorted(names_before - names_after)
+            return ActionResult(
+                ok=True,
+                navigated=navigated,
+                url_changed=navigated,
+                added=len(added),
+                removed=len(removed),
+                changed=0 if before["text"] == after["text"] else 1,
+                changed_nodes=tuple(added) + tuple(removed),
+                console_events=events[0],
+                network_events=events[1],
+            )
+
         visible_before = {r["ref"] for r in before["rows"] if r["on_screen"]}
         visible_after = {r["ref"] for r in after["rows"] if r["on_screen"]}
         added = sorted(visible_after - visible_before)
         removed = sorted(visible_before - visible_after)
-        events = self._drain_events()
         return ActionResult(
             ok=True,
-            navigated=before["path"] != after["path"],
-            url_changed=before["path"] != after["path"],
+            navigated=navigated,
+            url_changed=navigated,
             added=len(added),
             removed=len(removed),
             changed=changed,

@@ -227,6 +227,10 @@ class AgentRunner:
                 ax_after_ref=f"{run_id}/steps/{index:04d}.ax.json",
                 dwell_seconds=cfg.think_seconds,
                 hit_target_missed=result.hit_target_missed,
+                # Only a click has something under it. The substrate read the
+                # control at those coordinates before clicking, and that read
+                # was used by the safety guard and then thrown away.
+                hit_label=self._hit_label(browser) if action.kind is ActionKind.CLICK else "",
                 # A refusal is its own field, never `error_message`: the
                 # analyzer counts errors as application trouble, and our own
                 # guard declining to act is not that (§2.2).
@@ -358,6 +362,27 @@ class AgentRunner:
         self._save_states(run_id, states)
 
     # -- helpers ----------------------------------------------------------
+
+    def _hit_label(self, browser: Any) -> str:
+        """What was actually under the last click, where the substrate says.
+
+        The action already carries what the agent *believed* it was pressing.
+        This is the other half of that sentence: the label that was really
+        there. Kept because the disagreement between the two is the most direct
+        evidence this tool produces, and the substrate was computing it anyway
+        for the safety guard and then discarding it.
+
+        Optional like every other substrate hook — a substrate that acts by
+        element reference has no coordinate to hit-test and returns nothing.
+        """
+        read = getattr(browser, "last_hit", None)
+        if not callable(read):
+            return ""
+        try:
+            hit = read() or {}
+        except Exception:  # noqa: BLE001 — a missing label is not worth a run
+            return ""
+        return str(hit.get("text") or "")
 
     def _save_probe_record(self, run_id: str, index: int) -> None:
         """Persist the probe's own account of this step, when it gives one.
