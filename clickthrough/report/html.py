@@ -1250,6 +1250,10 @@ def _preview_overlay_html() -> str:
         '<dialog class="overlay" id="preview-overlay">'
         '<div class="overlay-bar">'
         '<span class="overlay-title" id="preview-overlay-title"></span>'
+        '<button type="button" class="btn" id="preview-copy-claude">'
+        "Copy for Claude</button>"
+        '<button type="button" class="btn" id="preview-copy-codex">'
+        "Copy for Codex</button>"
         '<button type="button" class="btn" id="preview-overlay-close">Close</button>'
         "</div>"
         '<div class="overlay-body">'
@@ -2377,9 +2381,72 @@ _OVERLAY_JS = """
     if (title) { title.textContent = button.getAttribute("aria-label") || ""; }
     if (chat) { clear(chat); }
     dlg.setAttribute("data-run", button.getAttribute("data-preview-run") || "");
+    dlg.setAttribute("data-scenario", button.getAttribute("data-preview-scenario") || "");
     load(button.getAttribute("data-preview-scenario") || "");
     dlg.showModal();
   });
+
+  // The whole point of the write-up is to be pasted into a coding session, so
+  // the button fetches it and puts it on the clipboard in one press.
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    var done = false;
+    try { done = document.execCommand("copy"); } catch (err) { done = false; }
+    document.body.removeChild(area);
+    return done ? Promise.resolve() : Promise.reject(new Error("the clipboard refused"));
+  }
+
+  // The modern clipboard is tried first and the old command is the fallback —
+  // including when the modern one *rejects*, which it does whenever the page is
+  // not focused. Falling back only when the API is absent left the button
+  // saying "could not copy" in exactly the case the fallback exists for.
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        return legacyCopy(text);
+      });
+    }
+    return legacyCopy(text);
+  }
+
+  function wireCopy(id, agent) {
+    var button = document.getElementById(id);
+    if (!button) { return; }
+    var resting = button.textContent;
+    button.addEventListener("click", function () {
+      var scenario = dlg.getAttribute("data-scenario") || "";
+      if (!scenario) { return; }
+      button.disabled = true;
+      button.textContent = "Copying…";
+      fetch(
+        "/analysis.md?run=" + encodeURIComponent(scenario) + "&agent=" + agent,
+        { cache: "no-store" }
+      )
+        .then(function (res) {
+          if (!res.ok) { throw new Error("HTTP " + res.status); }
+          return res.text();
+        })
+        .then(copyText)
+        .then(function () { button.textContent = "Copied"; })
+        .catch(function () { button.textContent = "Could not copy"; })
+        .then(function () {
+          setTimeout(function () {
+            button.disabled = false;
+            button.textContent = resting;
+          }, 1800);
+        });
+    });
+  }
+
+  wireCopy("preview-copy-claude", "claude");
+  wireCopy("preview-copy-codex", "codex");
 
   if (closer) { closer.addEventListener("click", function () { dlg.close(); }); }
   // The dialog itself only receives the click when the press landed outside

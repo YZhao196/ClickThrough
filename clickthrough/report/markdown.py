@@ -1,0 +1,266 @@
+"""A run written up as Markdown, for a person or for another agent to read.
+
+Two audiences, one document. A reader wants to know what the agent did and
+where it got stuck; a coding agent wants the same thing, plus enough framing to
+act on it. So the analysis is produced once and the framing is added around it,
+which is what makes the Claude and Codex variants the same analysis rather than
+two reports that can drift apart.
+
+**Why this exists at all.** The product's output was a page in a browser, which
+is the right thing to look at and the wrong thing to hand to an agent. A trace
+that can be pasted into a coding session is a trace somebody can act on in the
+tool they already have open.
+
+The Markdown is not the interface, so §8.1's word guard does not apply to it by
+construction — but the discipline behind that guard does, and it is kept: the
+figures describe agents, and the document says so rather than leaving a reader
+to assume otherwise.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# How much of a screen to quote. Enough that an agent can tell what was on it,
+# and not so much that one long page fills the whole document.
+SCREEN_EXCERPT = 700
+
+# What the agent did, in words. The same mapping the interface uses, repeated
+# here because a Markdown file has no CSS to read a label from.
+ACTION_WORDS = {
+    "click": "Clicked",
+    "type": "Typed into",
+    "scroll": "Scrolled the page",
+    "back": "Went back",
+    "navigate": "Navigated to",
+    "submit": "Submitted",
+    "wait": "Waited",
+    "done": "Declared the goal accomplished",
+    "abandon": "Gave up",
+}
+
+
+def _target(scenario: dict[str, Any]) -> str:
+    folder = str(scenario.get("repo_ref") or "")
+    url = str(scenario.get("target_url") or "")
+    if folder and url:
+        return f"{folder} (served at {url})"
+    return folder or url or "not recorded"
+
+
+def _action_line(step: dict[str, Any]) -> str:
+    verb = ACTION_WORDS.get(str(step.get("action")), "Acted")
+    label = str(step.get("believed_label") or "")
+    if label:
+        return f"{verb} “{label}”"
+    return verb
+
+
+def _seconds(value: Any) -> str:
+    """The recorded step time, or an honest admission that there is none.
+
+    It counts the thinking the runner *simulated*, not the time the run took,
+    so a zero means nobody recorded one rather than that it was instantaneous.
+    Printing "0.0 seconds" would read as a measurement.
+    """
+    if isinstance(value, (int, float)) and value > 0:
+        return f"{value} seconds"
+    return "not recorded"
+
+
+def _fact_lines(step: dict[str, Any]) -> list[str]:
+    out = []
+    for fact in step.get("facts") or []:
+        kind = str(fact.get("kind") or "").replace("_", " ")
+        detail = str(fact.get("detail") or "")
+        out.append(f"- Step {step.get('index')}: {kind} — {detail}")
+    return out
+
+
+def _finding_lines(blob: dict[str, Any]) -> list[str]:
+    out = []
+    for finding in blob.get("findings") or []:
+        severity = finding.get("severity")
+        kind = str(finding.get("kind") or "").replace("_", " ")
+        summary = str(finding.get("summary") or "")
+        screen = str(finding.get("screen_ref") or "")
+        where = f" on {screen}" if screen else ""
+        shown = f"{float(severity):.2f}" if isinstance(severity, (int, float)) else "—"
+        out.append(f"- **{kind}**{where} — {summary} (severity {shown})")
+    return out
+
+
+def analysis(
+    blob: dict[str, Any],
+    run: dict[str, Any] | None = None,
+    *,
+    screens: Any = None,
+) -> str:
+    """One agent's run written up in full.
+
+    ``run`` selects which agent of the batch to write about; without it the
+    first is used, which is what a single-agent run has anyway.
+
+    ``screens`` is an optional callable that turns a recorded artifact
+    reference into the text of that screen. It is a callable rather than a
+    store because the blob does not carry the words, only where they were
+    written — and this module should be readable and testable without a store
+    standing behind it.
+    """
+    scenario = blob.get("scenario") or {}
+    runs = blob.get("runs") or []
+    chosen = run if run is not None else (runs[0] if runs else {})
+    goal = str(scenario.get("goal") or scenario.get("id") or "a run")
+
+    lines: list[str] = [
+        f"# {goal}",
+        "",
+        f"An automated agent was given one goal in a web application and told "
+        f"nothing about it. This is what it did, in order, with the account it "
+        f"gave of each decision.",
+        "",
+        "| | |",
+        "|---|---|",
+        f"| Application | {_target(scenario)} |",
+        f"| Goal | {goal} |",
+        f"| Success condition | {scenario.get('success_condition') or 'not recorded'} |",
+        f"| Outcome | {chosen.get('outcome_label') or chosen.get('outcome') or 'not recorded'} |",
+        f"| Steps | {chosen.get('steps') if chosen.get('steps') is not None else 'not recorded'} |",
+        f"| Recorded step time | {_seconds(chosen.get('wall_clock'))} |",
+        f"| Model | {scenario.get('agent_version') or 'not recorded'} |",
+        f"| Probe | {chosen.get('agent_model') or scenario.get('agent_model') or 'not recorded'} |",
+        f"| Substrate | {scenario.get('substrate') or 'not recorded'} |",
+        "",
+    ]
+
+    route = chosen.get("screen_sequence") or []
+    if route:
+        lines += ["## Where it went", "", " → ".join(f"`{s}`" for s in route), ""]
+
+    lines += ["## What the agent did", ""]
+    for step in chosen.get("trace") or []:
+        title = str(step.get("screen_title") or step.get("screen_ref") or "a screen")
+        lines.append(f"### Step {step.get('index')} — {title}")
+        lines.append("")
+        lines.append(f"- **Did**: {_action_line(step)}")
+        reasoning = str(step.get("reasoning") or "").strip()
+        if reasoning:
+            lines.append(f"- **Said**: {reasoning}")
+        else:
+            lines.append(
+                "- **Said**: nothing. This probe left no account for this step, "
+                "which is the case for the scripted stand-in."
+            )
+        if step.get("error"):
+            lines.append(f"- **Error**: {step['error']}")
+        ref = str(step.get("screen_text") or "").strip()
+        screen = ""
+        if screens is not None and ref:
+            try:
+                screen = str(screens(ref) or "")
+            except Exception:  # noqa: BLE001 — an unreadable artifact is not fatal
+                screen = ""
+        if screen:
+            excerpt = screen[:SCREEN_EXCERPT]
+            ellipsis = "…" if len(screen) > SCREEN_EXCERPT else ""
+            lines += ["", "```text", excerpt + ellipsis, "```"]
+        elif ref:
+            lines.append(f"- The screen it was shown is recorded at `{ref}`.")
+        lines.append("")
+
+    facts = [line for step in chosen.get("trace") or [] for line in _fact_lines(step)]
+    lines += ["## What the trace shows on its own", ""]
+    if facts:
+        lines += [
+            "These are recomputed from the trace rather than judged by a model, "
+            "so they hold whatever one thinks of the model.",
+            "",
+            *facts,
+        ]
+    else:
+        lines.append("No deterministic struggle event was recorded on this run.")
+    lines.append("")
+
+    findings = _finding_lines(blob)
+    lines += ["## Findings", ""]
+    if findings:
+        lines += findings
+    else:
+        lines.append(
+            "No source review has been run for this batch, so there are no "
+            "findings yet. A folder-and-goal run has no model of the "
+            "application; the folder is what supplies one, and `review --folder` "
+            "reads it."
+        )
+    lines.append("")
+
+    lines += [
+        "## What this is not",
+        "",
+        "Every figure here describes an agent, never a person. A run that fails "
+        "shows that a capable reasoner given only the goal and a screen could "
+        "not infer a productive next action, which is evidence about the "
+        "interface rather than about how anybody would behave. Nothing here is "
+        "a claim about accessibility, and the agent has no assistive needs, no "
+        "screen reader and no motor or cognitive constraints.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def prompt(
+    blob: dict[str, Any],
+    run: dict[str, Any] | None = None,
+    *,
+    agent: str = "claude",
+    screens: Any = None,
+) -> str:
+    """The analysis, framed as something to paste into a coding session.
+
+    ``agent`` chooses the framing only. The analysis underneath is identical,
+    because two documents that say the same thing in different words are two
+    documents that will disagree the moment one of them is edited.
+    """
+    scenario = blob.get("scenario") or {}
+    goal = str(scenario.get("goal") or scenario.get("id") or "a run")
+    named = "Claude" if agent.lower() == "claude" else "Codex"
+    house = "CLAUDE.md" if agent.lower() == "claude" else "AGENTS.md"
+
+    header = [
+        f"# What to do with this",
+        "",
+        f"Below is the recorded trace of an automated agent that was given one "
+        f"goal in a web application — *{goal}* — and told nothing about it. It "
+        f"read the screen and clicked, the way somebody using the product for "
+        f"the first time would.",
+        "",
+        "**Please read it and tell me what in the interface got in its way.** "
+        "Where the agent hesitated, looped, or gave up is where a person is "
+        "most likely to struggle too, and that is the part worth your "
+        "attention. Say what you would change, and be specific about which "
+        "screen and which control.",
+        "",
+        "Two things to keep in mind while reading it:",
+        "",
+        "1. **The agent knew nothing about this application.** It had the goal "
+        "and the screen and no source, no route table and no list of controls. "
+        "A difficulty it hit is a difficulty the interface presented, not a "
+        "difficulty of being told too little.",
+        "2. **Every figure describes an agent, never a person.** The findings "
+        "are evidence about the interface, and none of them is a claim about "
+        "accessibility.",
+        "",
+        f"This document is also written to work as `{house}` if you would "
+        f"rather keep it in the repository beside the code it describes.",
+        "",
+        "---",
+        "",
+    ]
+    return "\n".join(header) + analysis(blob, run, screens=screens)
+
+
+def filename(agent: str) -> str:
+    """What to call the file for a given tool's convention."""
+    return "analysis.md" if agent.lower() not in ("claude", "codex") else (
+        "CLAUDE.md" if agent.lower() == "claude" else "AGENTS.md"
+    )

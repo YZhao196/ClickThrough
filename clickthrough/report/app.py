@@ -509,6 +509,35 @@ def _trace_only_notices(scenario: Any) -> list[dict[str, str]]:
     return notices
 
 
+def write_analyses(store: TraceStore, scenario_id: str) -> list[Path]:
+    """Write each agent's run up as Markdown, beside its own trace.
+
+    Written when the run finishes rather than when somebody opens a page. The
+    value of the file is that it sits in the store next to the evidence it
+    describes, ready to be handed to a coding session without this tool
+    running at all.
+
+    One file per agent. A swarm's agents are separate attempts at one goal, and
+    a single document covering the batch would average away the disagreement
+    between them, which is the part worth reading.
+    """
+    from .markdown import analysis as render_analysis
+
+    blob = run_blob(store, scenario_id)
+    written: list[Path] = []
+    for run in blob.get("runs") or []:
+        run_id = str(run.get("id") or "")
+        if not run_id or not (store.root / run_id).is_dir():
+            continue
+        text = render_analysis(
+            blob, run, screens=lambda ref: store.read_artifact(ref, "")
+        )
+        path = store.root / run_id / "analysis.md"
+        path.write_text(text, encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def live_for_scenario(store: TraceStore, scenario_id: str) -> str | None:
     """The agent run of this batch that is being written right now, if any.
 

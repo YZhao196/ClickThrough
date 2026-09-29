@@ -303,6 +303,17 @@ def execute_explore(
                 start_url=target.base_url + "/",
             )
         )
+        # Every agent's run is written up in Markdown beside its own trace, so
+        # the analysis is a thing in the store rather than a page that needs a
+        # server to be running. A failure to write it is not worth losing the
+        # run over: the trace is the evidence and the document is a reading of
+        # it, and the trace is already saved.
+        try:
+            from .report.app import write_analyses
+
+            write_analyses(store, scenario.id)
+        except Exception:  # noqa: BLE001 — the trace outlives the write-up
+            pass
     finally:
         # A run we started is ours to stop; an application the person already
         # had running is not, which is why ``started_here`` exists at all.

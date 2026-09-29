@@ -146,6 +146,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/data.json":
             self._data(self._scenario_arg(query))
             return
+        if path == "/analysis.md":
+            self._analysis(query)
+            return
         if path == "/artifact":
             self._artifact((query.get("ref") or [""])[0])
             return
@@ -184,6 +187,49 @@ class _Handler(BaseHTTPRequestHandler):
         if values and values[0]:
             return values[0]
         return self.server.default_scenario
+
+    def _analysis(self, query: dict[str, list[str]]) -> None:
+        """One run's analysis as Markdown, for a person or for another agent.
+
+        Served, not only written to the store, because the whole point of it is
+        to be pasted into a coding session — and fetching it is how the copy
+        button on a page gets hold of the text.
+
+        ``agent`` chooses the framing, Claude or Codex, and changes nothing
+        underneath it. ``run`` picks one agent of a batch; without it the first
+        is described, which is what a single-agent run has anyway.
+        """
+        from .markdown import prompt as render_prompt
+
+        scenario_id = self._scenario_arg(query) or (query.get("run") or [None])[0]
+        if not scenario_id:
+            self._error_page(
+                HTTPStatus.BAD_REQUEST,
+                "No run given",
+                "Pass ?run=<scenario id> to say which run to write up.",
+            )
+            return
+        try:
+            blob = run_blob(self.server.store, scenario_id)
+        except RunNotFound:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "No such run",
+                f"Nothing in the trace store answers to {scenario_id}.",
+            )
+            return
+        wanted = (query.get("runid") or [""])[0]
+        chosen = next(
+            (r for r in blob.get("runs") or [] if r.get("id") == wanted), None
+        )
+        agent = (query.get("agent") or ["claude"])[0]
+        text = render_prompt(
+            blob,
+            chosen,
+            agent=agent,
+            screens=lambda ref: self.server.store.read_artifact(ref, ""),
+        )
+        self._markdown(HTTPStatus.OK, text)
 
     def _projects(self) -> None:
         """Every application that has been run against, most recently active first."""
@@ -724,6 +770,16 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _markdown(self, status: HTTPStatus, text: str) -> None:
+        body = text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
