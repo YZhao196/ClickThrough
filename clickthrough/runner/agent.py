@@ -237,6 +237,14 @@ class AgentRunner:
             )
             run.steps.append(step)
 
+            if self._dry_run_has_nothing_left(browser, run):
+                run.notes.append(
+                    "dry run: the same action was intended twice with nothing "
+                    "taken in between, so the screen cannot change and there is "
+                    "nothing further to record"
+                )
+                break
+
             if self._is_success(browser.current_url()):
                 achieved = True
                 break
@@ -275,6 +283,38 @@ class AgentRunner:
         self.store.save_run(run)
         self._save_states(run_id, states)
         return run
+
+    def _dry_run_has_nothing_left(self, browser, run) -> bool:
+        """Whether a dry run has stopped being able to tell us anything.
+
+        A dry run clicks nothing, so the screen never changes and the probe sees
+        the same pixels every step. It will go on intending the same action
+        until the budget runs out — found by running it against a live site,
+        where it recorded the same decision forty times at the cost of forty
+        calls with a screenshot each. That is not a finding about the
+        application, and it is the opposite of what somebody reaching for the
+        *safe* mode should get.
+
+        A real run is left alone. A repeated action there is evidence — §2.5's
+        `repeated_action` is built on it — and stopping on one would delete the
+        fact the analyzer exists to compute.
+
+        The test is the action *kind* rather than ``step.refused``: a dry run
+        never takes a click or a keystroke, whichever substrate is underneath,
+        and the two substrates report a refusal differently — which is exactly
+        the kind of coupling that makes a behaviour work on one and not the
+        other. Scroll and back are allowed in a dry run and are left alone, so
+        a repeated scroll is not conclusive: it may simply be scrolling further.
+        """
+        safety = getattr(browser, "safety", None)
+        if not getattr(safety, "dry_run", False):
+            return False
+        if len(run.steps) < 2:
+            return False
+        last, previous = run.steps[-1], run.steps[-2]
+        if last.action.kind not in (ActionKind.CLICK, ActionKind.TYPE):
+            return False
+        return last.action == previous.action
 
     def _finish_partial(self, run, browser, states, run_id: str, exc: Exception) -> None:
         """Save what a run did before it failed, and mark it infrastructure.

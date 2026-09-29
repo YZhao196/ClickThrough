@@ -254,6 +254,41 @@ class TestTheGuardInARun(unittest.TestCase):
         self.assertTrue(all(s.refused for s in acted))
         self.assertNotEqual(run.outcome.value, "goal_reached")
 
+    def test_a_dry_run_stops_when_it_can_only_repeat_itself(self) -> None:
+        """A dry run clicks nothing, so the screen cannot change.
+
+        Found by running it against a live site: it recorded the same intended
+        click forty times, at the cost of forty calls each carrying a
+        screenshot. That is not a finding about the application, and somebody
+        reaching for the *safe* mode should not pay a full budget to be told
+        one thing. A real run is left alone — a repeated action there is
+        evidence, and §2.5's `repeated_action` is built on it.
+        """
+
+        class AlwaysTheSameClick:
+            identity = "always-the-same"
+            version = "test"
+            modality = "text"
+
+            def reset(self, seed: int | None = None) -> None:
+                pass
+
+            def decide(self, observation: object) -> Action:
+                return Action(kind=ActionKind.CLICK, point=(10, 10), believed_label="Go")
+
+        guard = SafetyPolicy.build(dry_run=True)
+        _, run = self._run(safety=guard, policy=AlwaysTheSameClick())
+        self.assertGreaterEqual(len(run.steps), 2)
+        self.assertLess(
+            len(run.steps),
+            RunConfig.max_steps,
+            "the dry run burned its whole budget repeating one decision",
+        )
+        self.assertTrue(
+            any("dry run" in note for note in run.notes),
+            f"the run stopped without saying why: {run.notes}",
+        )
+
     def test_the_guard_is_on_by_default(self) -> None:
         # A caller who has not thought about it gets the protection. The whole
         # risk here is somebody pointing this at production without reading.

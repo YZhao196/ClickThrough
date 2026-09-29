@@ -76,6 +76,16 @@ that is genuinely safe on an application with real consequences is `--dry-run`
 against a seeded copy, and that is the mode to use until the guard has been
 tuned against your own control vocabulary.
 
+**`--dry-run` is now verified against a live one.** Run at
+`https://www.buildnexus.diy`, it recorded the action the probe intended,
+recorded that it was refused, and took nothing — the site was left exactly as it
+was found. It also stopped after two steps rather than forty: a dry run clicks
+nothing, so the screen cannot change, and the probe was otherwise repeating one
+decision at the cost of forty model calls each carrying a screenshot. A run that
+can only repeat itself now says so and stops, at four calls instead of forty-two.
+A real run is unaffected — a repeated action there is evidence, and the
+analyzer's `repeated_action` fact is built on it.
+
 ### 1.3 Cost and latency are unmeasured
 
 **Call count is now measured; dollars and time are not.** The two real runs took
