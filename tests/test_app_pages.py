@@ -31,7 +31,9 @@ from clickthrough.report.html import (
     FORBIDDEN_UI_WORDS,
     _CSS,
     _analytics_html,
+    render_bundle,
     render_calibration,
+    render_project,
     render_projects,
     render_new,
     render_run,
@@ -888,7 +890,8 @@ class TheBreadcrumbSaysWhatTheNavSays(unittest.TestCase):
         ):
             crumb = re.search(r'<p class="crumbs">.*?</p>', document, re.S)
             self.assertIsNotNone(crumb, "a page lost its breadcrumb")
-            self.assertIn(f'href="/">{home}</a>', crumb.group(0))
+            self.assertIn(f'href="/">', crumb.group(0))
+            self.assertIn(f"{home}</a>", crumb.group(0))
             self.assertNotIn("All runs", crumb.group(0))
 
     def test_a_page_owned_crumb_is_placed_by_the_page_head(self):
@@ -1139,6 +1142,12 @@ class EveryControlLooksLikeOne(unittest.TestCase):
     def test_plain_links_underline_on_hover(self) -> None:
         self.assertIn("a:hover{text-decoration:underline}", _CSS)
 
+    def test_the_way_back_is_drawn_as_a_control(self) -> None:
+        """It is the only route from a run to the projects list."""
+        page = render_run(None, {"id": "x", "goal": "do a thing", "folder": ""})
+        self.assertIn('class="crumb-back"', page)
+        self.assertIn(".crumbs a{", _CSS)
+
     def test_a_disclosure_keeps_its_marker(self) -> None:
         self.assertIn("summary::marker{", _CSS)
 
@@ -1157,3 +1166,61 @@ class _FakeProject:
         self.last_when = "2026-01-01T00:00:00+00:00"
         self.newest = {"id": "s"}
 
+
+
+class BundlingRunsOnTheProjectPage(unittest.TestCase):
+    """The one thing here that is stored rather than derived from the runs."""
+
+    def test_every_run_on_the_page_is_tickable(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        project = pages.projects(store)[0]
+        page = render_project(project)
+        self.assertIn('name="run"', page)
+        self.assertIn('name="project_id"', page)
+        self.assertIn('action="/bundle"', page)
+
+    def test_the_folder_path_is_not_carried_in_the_form(self) -> None:
+        r"""A path in an attribute is outside every `data-quoted` element.
+
+        The guard scans what this module authored, and a hidden field holding a
+        home directory is markup this module wrote. The server looks the key up
+        from the project id instead, so there is nothing to carry.
+        """
+        store = _store()
+        _modelled_batch(store)
+        project = pages.projects(store)[0]
+        page = render_project(project)
+        form = page.split('<form class="bundle-form"', 1)[1].split("</form>", 1)[0]
+        self.assertNotIn(project.key, form)
+        self.assertNotIn('name="project" value', form)
+
+    def test_a_bundle_is_listed_once_it_exists(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        project = pages.projects(store)[0]
+        pages.create_bundle(store, name="Before the redesign", project_key=project.key,
+                      run_ids=[str(project.runs[0]["id"])])
+        page = render_project(
+            project, bundles=pages.bundles_for(store, project.key)
+        )
+        self.assertIn("Before the redesign", page)
+        self.assertIn('href="/bundle/', page)
+
+    def test_the_page_says_when_a_bundle_was_saved(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        project = pages.projects(store)[0]
+        page = render_project(project, notice="The bundle was saved.")
+        self.assertIn("The bundle was saved.", page)
+
+    def test_a_run_whose_trace_is_gone_is_named_rather_than_dropped(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        project = pages.projects(store)[0]
+        bundle = pages.create_bundle(
+            store, name="Half gone", project_key=project.key, run_ids=["no-such-run"]
+        )
+        page = render_bundle(pages.bundle_view(store, bundle), project)
+        self.assertIn("no longer in the store", page)
+        self.assertIn("no-such-run", page)

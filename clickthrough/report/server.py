@@ -43,7 +43,10 @@ from ..store import TraceStore
 from .app import (
     RunNotFound,
     build_live,
+    bundle_view,
+    bundles_for,
     calibration_info,
+    create_bundle,
     projects,
     resolve_scenario_id,
     run_blob,
@@ -53,6 +56,7 @@ from .app import (
 )
 from .html import (
     RUN_SCREENS,
+    render_bundle,
     render_calibration,
     SCREEN_SECTIONS,
     esc,
@@ -127,10 +131,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._runs()
             return
         if path.startswith("/project/"):
-            self._project(urllib.parse.unquote(path[len("/project/") :]))
+            self._project(urllib.parse.unquote(path[len("/project/") :]), query)
             return
         if path == "/new":
             self._new()
+            return
+        if path.startswith("/bundle/"):
+            self._bundle(urllib.parse.unquote(path[len("/bundle/") :]))
             return
         if path == "/calibration":
             self._calibration()
@@ -193,6 +200,12 @@ class _Handler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
         if path == "/label":
             self._label()
+            return
+        if path == "/bundle":
+            self._create_bundle()
+            return
+        if path.startswith("/bundle/"):
+            self._change_bundle(urllib.parse.unquote(path[len("/bundle/") :]))
             return
         if path == "/new":
             self._create_run()
@@ -259,7 +272,7 @@ class _Handler(BaseHTTPRequestHandler):
         grouped = projects(self.server.store, self.server.jobs)
         self._html(HTTPStatus.OK, render_projects(grouped, watching=watching))
 
-    def _project(self, project_id: str) -> None:
+    def _project(self, project_id: str, query: dict | None = None) -> None:
         """One application and its runs.
 
         The id is derived from the target, so it is not a name anything can
@@ -281,7 +294,23 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
         watching = watch_payload(self.server.store)["watching"]
-        self._html(HTTPStatus.OK, render_project(found, watching=watching))
+        query = query or {}
+        notice = ""
+        if query.get("bundled"):
+            notice = "The bundle was saved."
+        elif query.get("bundle_error") == "name":
+            notice = "A bundle needs a name."
+        elif query.get("bundle_error") == "none":
+            notice = "Tick at least one run before bundling."
+        self._html(
+            HTTPStatus.OK,
+            render_project(
+                found,
+                watching=watching,
+                bundles=bundles_for(self.server.store, found.key),
+                notice=notice,
+            ),
+        )
 
     def _runs(self) -> None:
         rows = runs_index(self.server.store, self.server.jobs)
@@ -294,6 +323,86 @@ class _Handler(BaseHTTPRequestHandler):
     def _calibration(self) -> None:
         """What the labels say about the model's confidence. §7."""
         self._html(HTTPStatus.OK, render_calibration(calibration_info(self.server.store)))
+
+    # -- bundles ----------------------------------------------------------
+
+    def _bundle(self, bundle_id: str) -> None:
+        store = self.server.store
+        wanted = next((b for b in store.load_bundles() if b.id == bundle_id), None)
+        if wanted is None:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "No such bundle",
+                f"{bundle_id!r} is not a bundle in the store.",
+            )
+            return
+        project = next(
+            (p for p in projects(store, self.server.jobs) if p.key == wanted.project_key),
+            None,
+        )
+        self._html(
+            HTTPStatus.OK,
+            render_bundle(bundle_view(store, wanted), project),
+        )
+
+    def _create_bundle(self) -> None:
+        """Make a bundle from the ticked runs of one application.
+
+        POST rather than GET for the same reason the launcher is: it writes to
+        the store, and a link that does that can be fired by anything that can
+        put an image on a page.
+        """
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        # Read from the body, never the query string: this writes to the store,
+        # and a GET that does that can be fired by an image tag on any page.
+        form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+        name = str((form.get("name") or [""])[0]).strip()
+        project_id = str((form.get("project_id") or [""])[0])
+        run_ids = [str(v) for v in form.get("run") or []]
+
+        # The key is looked up rather than posted: it is a folder path, and a
+        # path in a form field is a path this module would have had to render.
+        project = find(projects(self.server.store, self.server.jobs), project_id)
+        if project is None:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "No such project",
+                "No run has been pointed at that application.",
+            )
+            return
+
+        if not name:
+            self._redirect(f"/project/{project_id}?bundle_error=name")
+            return
+        if not run_ids:
+            self._redirect(f"/project/{project_id}?bundle_error=none")
+            return
+
+        create_bundle(
+            self.server.store,
+            name=name,
+            project_key=project.key,
+            run_ids=run_ids,
+        )
+        self._redirect(f"/project/{project_id}?bundled=1")
+
+    def _change_bundle(self, rest: str) -> None:
+        bundle_id, _, action = rest.partition("/")
+        if action != "delete":
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no such route"})
+            return
+        store = self.server.store
+        wanted = next((b for b in store.load_bundles() if b.id == bundle_id), None)
+        if wanted is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": f"unknown bundle {bundle_id!r}"})
+            return
+        store.delete_bundle(bundle_id)
+        project = next(
+            (p for p in projects(store, self.server.jobs) if p.key == wanted.project_key),
+            None,
+        )
+        self._redirect(f"/project/{project.id}" if project else "/")
 
     def _settings(self, query: dict[str, list[str]] | None = None) -> None:
         query = query or {}

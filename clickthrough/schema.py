@@ -775,6 +775,49 @@ class Finding:
         return f
 
 
+@dataclass
+class Bundle:
+    """A named set of runs, chosen by hand within one application. §2.1.
+
+    A project is derived — it is whatever the runs were pointed at — and that is
+    the right default and the wrong only option. "Before the redesign" and
+    "after" are the same project, the same target and the same goal, and nothing
+    in the trace distinguishes them; the difference is a judgement about which
+    runs belong together, so it has to be stored.
+
+    Scoped to one project on purpose. A bundle that spanned applications would
+    compare runs that were never comparable — different goals, different
+    screens, different denominators — and the comparison is the only reason to
+    make one.
+
+    ``run_ids`` is a list rather than a set because the order a person chose is
+    the order they want to read them back, and a run named here that is no
+    longer in the store is kept rather than pruned: a bundle that silently
+    forgets a run would quietly become a different comparison.
+    """
+
+    id: str
+    name: str
+    project_key: str
+    run_ids: list[str] = field(default_factory=list)
+    created_at: str = ""
+    note: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Bundle":
+        return cls(
+            id=str(d.get("id", "")),
+            name=str(d.get("name", "")),
+            project_key=str(d.get("project_key", "")),
+            run_ids=[str(r) for r in (d.get("run_ids") or [])],
+            created_at=str(d.get("created_at", "")),
+            note=str(d.get("note", "")),
+        )
+
+
 @dataclass(frozen=True)
 class Label:
     """Human ground truth from the review UI. §7, §10.

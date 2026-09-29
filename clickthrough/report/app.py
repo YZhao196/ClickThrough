@@ -15,7 +15,9 @@ missing half, the run page says which half it has.
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,7 @@ from ..pipeline import (
     load_probe_records,
     load_states,
 )
-from ..runapp import ACTIVE_STATES
+from ..runapp import ACTIVE_STATES, slug
 from ..store import TraceStore
 from .data import OUTCOME_LABELS, report_data
 from .html import esc
@@ -563,6 +565,64 @@ def build_live(store: TraceStore, scenario_id: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 # Setup
 # --------------------------------------------------------------------------
+
+
+def bundles_for(store: TraceStore, project_key: str) -> list[Any]:
+    """This project's bundles, most recently made first."""
+    return sorted(
+        (b for b in store.load_bundles() if b.project_key == project_key),
+        key=lambda b: (b.created_at, b.id),
+        reverse=True,
+    )
+
+
+def bundle_view(store: TraceStore, bundle: Any, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """A bundle resolved against the store.
+
+    ``missing`` is reported rather than dropped. A bundle is a comparison
+    somebody chose, and one that silently loses a run because its trace was
+    pruned becomes a different comparison without saying so.
+    """
+    index = {
+        str(r.get("id")): r
+        for r in (rows if rows is not None else runs_index(store))
+    }
+    found: list[dict[str, Any]] = []
+    missing: list[str] = []
+    for run_id in bundle.run_ids:
+        row = index.get(str(run_id))
+        if row is None:
+            missing.append(str(run_id))
+        else:
+            found.append(row)
+    return {"bundle": bundle, "runs": found, "missing": missing}
+
+
+def bundle_id_for(project_key: str, name: str) -> str:
+    """Stable, so re-submitting a name updates that bundle rather than adding one.
+
+    Two bundles with the same name on the same application is not a thing anybody
+    means; the second submission is an edit. Renaming is therefore a new bundle,
+    which is the honest reading of "save this as something else".
+    """
+    digest = hashlib.sha256(f"{project_key}\n{name}".encode("utf-8")).hexdigest()[:10]
+    return f"{slug(name) if name else 'bundle'}-{digest}"
+
+
+def create_bundle(
+    store: TraceStore, *, name: str, project_key: str, run_ids: list[str]
+) -> Any:
+    from ..schema import Bundle
+
+    bundle = Bundle(
+        id=bundle_id_for(project_key, name),
+        name=name,
+        project_key=project_key,
+        run_ids=[str(r) for r in run_ids],
+        created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    store.save_bundle(bundle)
+    return bundle
 
 
 def calibration_info(store: TraceStore) -> dict[str, Any]:

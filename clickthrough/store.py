@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .schema import (
+    Bundle,
     Episode,
     Finding,
     Label,
@@ -192,6 +193,52 @@ class TraceStore:
                 continue
             out.append(lab)
         return out
+
+    # -- bundles ----------------------------------------------------------
+
+    def bundles_path(self) -> Path:
+        return self.root / "bundles.json"
+
+    def load_bundles(self) -> list[Bundle]:
+        """Every bundle, oldest first.
+
+        Read whole rather than indexed: there are as many bundles as somebody
+        has made by hand, which is tens rather than thousands, and an index here
+        would be a second thing to keep in step with the file for no gain.
+        """
+        path = self.bundles_path()
+        if not path.exists():
+            return []
+        try:
+            raw = read_json(path)
+        except (ValueError, OSError):
+            # A hand-edited or truncated file is not a reason to fail to open
+            # the tool. The bundles are a convenience; the traces are the work.
+            return []
+        rows = raw if isinstance(raw, list) else raw.get("bundles", [])
+        return [Bundle.from_dict(b) for b in rows if isinstance(b, dict)]
+
+    def save_bundle(self, bundle: Bundle) -> Path:
+        """Write one bundle, replacing any bundle with the same id.
+
+        Under the run-index lock, which is the store's only lock: a bundle is
+        written because a page was submitted, and the same page may be writing a
+        run's index entry at the same moment.
+        """
+        with self._index_lock:
+            bundles = [b for b in self.load_bundles() if b.id != bundle.id]
+            bundles.append(bundle)
+            write_json(self.bundles_path(), [b.to_dict() for b in bundles])
+        return self.bundles_path()
+
+    def delete_bundle(self, bundle_id: str) -> bool:
+        with self._index_lock:
+            bundles = self.load_bundles()
+            kept = [b for b in bundles if b.id != bundle_id]
+            if len(kept) == len(bundles):
+                return False
+            write_json(self.bundles_path(), [b.to_dict() for b in kept])
+        return True
 
     # -- history ----------------------------------------------------------
 

@@ -1149,12 +1149,22 @@ def _nav_html(active: str | None) -> str:
 
 
 def _crumb_html(crumbs: list[tuple[str, str]]) -> str:
+    """The way back up, drawn as a control rather than as small grey text.
+
+    It was 12px in the muted colour with no underline, which on a page whose
+    body text is 13px reads as a label rather than as something to press. The
+    first crumb carries a back arrow, because that is what it does — every
+    screen in this product is one step below the projects list.
+    """
     if not crumbs:
         return ""
-    links = " · ".join(
-        f'<a href="{esc(href)}">{esc(text)}</a>' for text, href in crumbs
-    )
-    return f'<p class="crumbs">{links}</p>'
+    parts = []
+    for index, (text, href) in enumerate(crumbs):
+        glyph = (
+            '<span class="crumb-back" aria-hidden="true">←</span> ' if index == 0 else ""
+        )
+        parts.append(f'<a href="{esc(href)}">{glyph}{esc(text)}</a>')
+    return f'<p class="crumbs">{" ".join(parts)}</p>'
 
 
 def _page_head(
@@ -1338,20 +1348,63 @@ def render_projects(projects: list[Any], watching: int = 0) -> str:
     )
 
 
-def render_project(project: Any, watching: int = 0) -> str:
+def render_project(
+    project: Any,
+    watching: int = 0,
+    bundles: list[Any] | None = None,
+    notice: str = "",
+) -> str:
     """One application, and every run pointed at it.
 
     The project's folder is shown but is not what a project *is*: a run against
     an address has no folder at all, and the page says so rather than leaving a
     blank where a path would be. A project with a folder offers the source
     review; one without says why it cannot.
+
+    The runs are tickable, and a bundle is a name for the ones ticked. It lives
+    here rather than on a page of its own because a bundle is scoped to one
+    application, and this is the page where that application's runs are.
     """
+    bundles = list(bundles or [])
     if project.runs:
+        rows = "".join(_run_row(r, selectable=True) for r in project.runs)
         listing = (
-            '<ul class="run-list">' + "".join(_run_row(r) for r in project.runs) + "</ul>"
+            # Only the id travels. The project's key holds the folder path, and
+            # a path inside an attribute is outside every `data-quoted` element
+            # — so it would be scanned as this module's own copy, and every
+            # Windows home directory contains a word this interface may not say.
+            # The server recomputes the key from the id, which is where the runs
+            # are anyway.
+            f'<form class="bundle-form" method="post" action="/bundle">'
+            f'<input type="hidden" name="project_id" value="{esc(project.id)}">'
+            f'<ul class="run-list is-selectable">{rows}</ul>'
+            '<div class="form-actions">'
+            '<label class="field field-narrow"><span class="field-k">Name the '
+            'bundle</span><input name="name" type="text" '
+            'placeholder="After the redesign" autocomplete="off"></label>'
+            '<button class="btn" type="submit">Bundle the ticked runs</button>'
+            '<span class="hint">tick the runs that belong together, then name '
+            "them — one bundle compares runs of this application</span>"
+            "</div></form>"
         )
     else:
         listing = '<div class="blankslate"><p class="empty">No runs here yet.</p></div>'
+
+    if bundles:
+        items = "".join(
+            '<li class="bundle-row">'
+            f'<a class="bundle-name" href="/bundle/{esc(b.id)}">'
+            f'<span data-quoted>{esc(b.name)}</span></a>'
+            f'<span class="bundle-facts">{esc(_fmt_num(len(b.run_ids)))} run'
+            f'{"s" if len(b.run_ids) != 1 else ""} · {esc(_when(b.created_at))}</span>'
+            "</li>"
+            for b in bundles
+        )
+        listing += (
+            '<section id="bundles"><h2>Bundles '
+            '<span class="hint">runs of this application, grouped by hand</span></h2>'
+            f'<ul class="bundle-list">{items}</ul></section>'
+        )
 
     seeds: list[str] = []
     if project.folder:
@@ -1373,10 +1426,68 @@ def render_project(project: Any, watching: int = 0) -> str:
         crumbs=[("Projects", "/")],
         quoted=True,
     )
-    body = "<main>" + toolbar + listing + "</main>"
+    banner = (
+        _notice_html({"kind": "info", "title": "Saved.", "body": notice}) if notice else ""
+    )
+    body = "<main>" + toolbar + banner + listing + "</main>"
     return _finish(
         _shell(
             f"{project.name} — ClickThrough",
+            head,
+            body + _preview_overlay_html(),
+            active="/",
+            script=_preview_scripts(),
+            body_attrs=' data-previews="1"',
+        )
+    )
+
+
+def render_bundle(view: dict[str, Any], project: Any = None) -> str:
+    """One bundle: the runs somebody grouped, in the order they chose.
+
+    A run named here whose trace is gone is listed as gone rather than dropped,
+    because a bundle is a comparison and one that quietly loses a run is a
+    different comparison wearing the same name.
+    """
+    bundle = view.get("bundle")
+    runs = list(view.get("runs") or [])
+    missing = list(view.get("missing") or [])
+    name = str(getattr(bundle, "name", "") or "Bundle")
+
+    if runs:
+        listing = f'<ul class="run-list">{"".join(_run_row(r) for r in runs)}</ul>'
+    else:
+        listing = (
+            '<div class="blankslate"><p class="empty">No runs in this bundle yet. '
+            "Tick runs on the application's page and name them.</p></div>"
+        )
+
+    if missing:
+        # Not an error: a run whose trace was pruned leaves a hole, and the page
+        # says which hole rather than showing a shorter list than was chosen.
+        listing += (
+            '<section class="gone"><h2>Named but no longer in the store</h2>'
+            '<p class="where-blurb">This bundle was made with more runs than it '
+            "has now. A run removed from the store cannot be compared, so this "
+            "bundle is not the one that was built.</p>"
+            '<ul class="where-list">'
+            + "".join(f'<li><code data-quoted>{esc(m)}</code></li>' for m in missing)
+            + "</ul></section>"
+        )
+
+    crumbs = [("Projects", "/")]
+    if project is not None:
+        crumbs.append((str(getattr(project, "name", "")), f"/project/{project.id}"))
+    head = _page_head(
+        name,
+        f'{_fmt_num(len(runs))} run{"" if len(runs) == 1 else "s"}, grouped by hand',
+        crumbs=crumbs,
+        quoted=True,
+    )
+    body = "<main>" + listing + "</main>"
+    return _finish(
+        _shell(
+            f"{name} — ClickThrough",
             head,
             body + _preview_overlay_html(),
             active="/",
@@ -1507,7 +1618,7 @@ def _preview_overlay_html() -> str:
     )
 
 
-def _run_row(row: dict[str, Any]) -> str:
+def _run_row(row: dict[str, Any], *, selectable: bool = False) -> str:
     state = str(row.get("state", "recorded"))
     agents = row.get("agents") or 0
     finished = row.get("finished") or 0
@@ -1523,11 +1634,21 @@ def _run_row(row: dict[str, Any]) -> str:
         seeds.append(f"{_fmt_num(row.get('findings') or 0)} finding(s)")
     else:
         seeds.append("not yet reviewed against source")
+    run_id = str(row.get("id") or "")
+    goal = str(row.get("goal") or row.get("id") or "")
+    pick = (
+        '<label class="run-pick">'
+        f'<input type="checkbox" name="run" value="{esc(run_id)}" '
+        f'aria-label="Include {esc(goal)} in a bundle"></label>'
+        if selectable
+        else ""
+    )
     return (
         f'<li class="run-row" data-state="{esc(state)}">'
-        f"{_preview_html(ref=str(row.get('preview_ref') or ''), live_run_id=str(row.get('live_run_id') or ''), goal=str(row.get('goal') or ''), scenario=str(row.get('id') or ''))}"
+        f"{pick}"
+        f"{_preview_html(ref=str(row.get('preview_ref') or ''), live_run_id=str(row.get('live_run_id') or ''), goal=goal, scenario=run_id)}"
         f'<a class="run-goal" href="{esc(row.get("url", ""))}">'
-        f'<span data-quoted>{esc(row.get("goal") or row.get("id") or "")}</span></a>'
+        f'<span data-quoted>{esc(goal)}</span></a>'
         f'<span class="run-state state-{esc(state)}">'
         f'{esc(STATE_LABELS.get(state, state))}</span>'
         f'<span class="run-folder" title="application folder">'
@@ -3363,8 +3484,17 @@ summary::marker{color:var(--accent-ink)}
    sits at the window edge while everything below it is inset — which is what the
    run page did. */
 .ct-enter>.crumbs{max-width:1060px;margin:0 auto;padding:28px 24px 0}
-.crumbs a{color:var(--muted);text-decoration:none}
-.crumbs a:hover{color:var(--accent-ink);text-decoration:underline}
+/* Drawn as a control: it is the only way back to the projects list from a run,
+   and "small grey text" is not a thing most people try pressing. */
+.crumbs a{
+  color:var(--accent-ink);text-decoration:none;display:inline-block;
+  padding:3px 10px;border:1px solid var(--border-subtle-00);
+  border-radius:var(--border-radius-small);background:var(--layer-01);
+  transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
+}
+.crumbs a:hover{background:var(--background-hover);border-color:var(--border-strong-01);text-decoration:none}
+.crumbs a:active{background:var(--background-active)}
+.crumb-back{color:var(--muted)}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}
 .btn-primary{
   background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
@@ -3502,6 +3632,25 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .run-row .run-goal,.run-row .run-folder{grid-column:2}
 .run-row .run-state,.run-row .run-when{grid-column:3}
 .run-row .run-facts{grid-column:2 / -1}
+/* Ticking a run to bundle it adds a leading cell. The whole row is re-placed
+   rather than nudged, because every child already declares its own column and
+   an offset would move some of them twice. */
+.run-list.is-selectable .run-row{grid-template-columns:auto 112px 1fr auto}
+.run-list.is-selectable .run-row .run-pick{grid-column:1;grid-row:1 / span 3;align-self:start;padding-top:6px}
+.run-list.is-selectable .run-row .preview{grid-column:2}
+.run-list.is-selectable .run-row .run-goal,
+.run-list.is-selectable .run-row .run-folder{grid-column:3}
+.run-list.is-selectable .run-row .run-state,
+.run-list.is-selectable .run-row .run-when{grid-column:4}
+.run-list.is-selectable .run-row .run-facts{grid-column:3 / -1}
+.run-pick{display:block;cursor:pointer}
+.run-pick input{width:16px;height:16px;cursor:pointer;accent-color:var(--accent)}
+.bundle-form{margin:0}
+.bundle-form .form-actions{margin-top:var(--spacing-05)}
+.bundle-list{list-style:none;margin:0;padding:0}
+.bundle-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.bundle-name{font-weight:600;color:var(--accent-ink);text-decoration:none;font-size:14px}
+.bundle-facts{font-size:12px;color:var(--muted)}
 /* The enlarged view. <dialog> so it leaves the row's containing block. */
 .overlay{width:auto;border:1px solid var(--line);border-radius:var(--border-radius-medium);background:var(--background);color:var(--text-primary);padding:0;max-width:min(1240px,94vw);max-height:92vh}
 .overlay::backdrop{background:rgba(22,22,22,0.62)}
