@@ -4,12 +4,13 @@ Written 2026-09-29, after the folder-and-goal path was built. `for-human.md` is
 the full account of what is done and what is open; this is only the part that
 blocks a release, in the order I would work through it.
 
-The short version: **the machinery is finished, and the product has now done the
-thing it exists to do — twice, on two applications written here.** It has never
-been pointed at an interface nobody involved had seen, so nothing is known yet
-about anyone else's product. Nothing below is a code defect; almost all of it is
-something that has to be done against a real application, and most of it is your
-call rather than mine.
+The short version: **the machinery is finished, and the product has done the
+thing it exists to do — on two fixtures and on a live production site nobody
+here wrote.** Every path has been a clean one, and the site's owner knew the
+answer the model had to find, so nothing is known yet about a hard goal on an
+interface nobody involved has seen. Nothing below is a code defect; almost all
+of it is something that has to be done against a real application, and most of
+it is your call rather than mine.
 
 ---
 
@@ -17,20 +18,28 @@ call rather than mine.
 
 ### 1.1 Run it once, for real
 
-**Half done — the half that is not the point.** On 2026-09-29 a vision-capable
-model reached the goal on both apps here: `demo_app` in 7 steps, `spa_app` in 8,
-every action a coordinate click decided from the screenshot, with the prompt
-naming no control. `Get started`, `Select Pro` and `Confirm upgrade` were all
-found in the pixels. So there is now evidence the product does the thing it
-exists to do — on two applications built by the same hand as the tool.
+**Done, with one caveat worth keeping.** On 2026-09-29 a vision-capable model
+reached the goal on `fixtures/demo_app` (7 steps), on `fixtures/spa_app` (8),
+and on **`https://www.buildnexus.diy` in 3 steps** — a live production
+application, not written by the same hand as the tool, and one whose source the
+tool was never given. Every action was a coordinate click decided from the
+screenshot; the prompt names no control, and `Get started`, `Select Pro`,
+`Confirm upgrade` and `Community` were each found in the pixels rather than
+supplied.
 
-The condition was an application **you did not write**, on a path you know
-exists, and that has not happened. Two self-authored fixtures cannot show what
-happens on an interface nobody involved has seen, which is the only question
-that matters to a customer. Expect the first real one to be worse; expect to
-rewrite the prompt before its numbers mean anything.
+So the product demonstrably does the thing it exists to do, on an application
+nobody here wrote.
 
-One thing that came out of the two runs is worth knowing before you try:
+**The caveat:** the owner of that site knew where the community page was, even
+though the model did not. "An interface nobody involved has seen" is therefore
+still untested, and it is the case a customer actually presents. Expect a
+harder goal to go worse, and expect to rewrite the prompt before its numbers
+mean anything. Two further limits: every path run so far is a clean one, and
+the `--folder` given for the live run was the design system rather than that
+site's source, so `review` cannot be trusted for it — on a real engagement,
+pass the application's own folder.
+
+One thing that came out of these runs is worth knowing before you try:
 **the endpoint must be vision-capable**, and a gateway can accept an image
 block and drop it. That failure is invisible in the reply — the model answers
 as confidently as one that can see — and it cost a completed run that recorded
