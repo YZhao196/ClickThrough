@@ -139,18 +139,33 @@ that fails if any module under `clickthrough/report/` so much as mentions the ra
 field. The environment still wins, so an export for one command behaves as it
 always did.
 
-**At rest it is encrypted on Windows**, through DPAPI (`CryptProtectData`) via
-`ctypes` — the OS encryption tied to your own account, no dependency, and a test
-that reads the file back and asserts the key is not in it. macOS and Linux get
-plain text, and the module says so in those words rather than implying a
-protection it has not implemented: those need Keychain or libsecret, and a path
-that has never been run is a claim rather than a feature. The settings page and
-`clickthrough model` both print that sentence from the module itself, so the
-description cannot drift from the file.
+**At rest it is protected wherever the platform offers a store this package can
+reach without a dependency**, and the module names which one is in force rather
+than implying one:
 
-The remaining gap is therefore platform-shaped rather than conceptual: a macOS or
-Linux build is the work, and until one exists those two platforms store the key
-as plain text in an owner-only file.
+| Platform | Store | Reachable through |
+|---|---|---|
+| Windows | DPAPI encryption, tied to your account | `CryptProtectData` via `ctypes` |
+| macOS | Login keychain | the `security` command |
+| Linux | Keyring | `secret-tool`, from libsecret |
+| Anywhere the tool is missing | plain text, and the file says `none` | — |
+
+On Windows the DPAPI blob is written into the file; on macOS and Linux the file
+holds a *reference* — the account name — and the value never leaves the keychain.
+Either way a test reads the file back and asserts the key is not in it. The
+settings page and `clickthrough model` both print the description from the
+module itself, so it cannot drift from what the file actually holds. `clear()`
+removes the keychain entry too, since unlinking the file alone would leave a key
+somebody asked to be gone.
+
+**The honest half:** the macOS and Linux paths are exercised against a stub
+executable, because this machine has neither `security` nor `secret-tool`. That
+proves this module's half — the argv shape, the output parsing, not-found versus
+failure, the plain-text fallback, the quoting — and it cannot prove the platform
+tools behave as stubbed. So the gap is now the platform's contract rather than
+missing code: **neither path has ever run against a real keychain.** That is one
+integration test on one Mac and one Linux box, and it is the first thing to do
+with the next build for either.
 
 ---
 

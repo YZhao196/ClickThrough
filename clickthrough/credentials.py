@@ -117,12 +117,72 @@ class StoredCredentials:
 # --------------------------------------------------------------------------
 
 PROTECTION_WINDOWS = "dpapi"
+PROTECTION_KEYCHAIN = "keychain"
+PROTECTION_LIBSECRET = "libsecret"
 PROTECTION_NONE = "none"
+
+# Where the one key is filed in a keychain. Constant because this is one
+# person's tool holding one person's key; the account is also written into the
+# file, which is how a later load knows which entry it refers to.
+KEY_SERVICE = "clickthrough"
+KEY_ACCOUNT = "anthropic-api-key"
+KEY_LABEL = "ClickThrough"
+
+
+@dataclass(frozen=True)
+class _Keychain:
+    """A platform keychain, and the command that reaches it.
+
+    ``command`` is an argv prefix, never a line of shell. A test points it at a
+    stub executable, which is how the macOS and Linux paths are exercised on a
+    machine that has neither `security` nor `secret-tool`.
+    """
+
+    kind: str
+    command: tuple[str, ...]
+
+
+# Two seams, both read when they are used rather than frozen at import, so a
+# test can run the platform it is not on. `_PLATFORM` stands in for
+# sys.platform; `_command_for` stands in for the tool lookup, so pointing the
+# module at a stub executable is the only thing left that a test cannot supply.
+_PLATFORM: str | None = None
+
+
+def _platform() -> str:
+    return _PLATFORM if _PLATFORM is not None else sys.platform
+
+
+def _is_windows() -> bool:
+    return _platform().startswith("win")
+
+
+def _command_for(name: str) -> tuple[str, ...] | None:
+    """The argv prefix for a platform tool, or None where it is not installed."""
+    found = shutil.which(name)
+    return (found,) if found else None
+
+
+def _detect() -> _Keychain | None:
+    """This platform's keychain, or None where it has none to offer."""
+    platform = _platform()
+    if platform == "darwin":
+        # `security` ships with macOS, so an absent one is unusual; the bare
+        # name is kept so a machine without it falls into the plain-text path
+        # rather than reporting a protection it cannot deliver.
+        return _Keychain(PROTECTION_KEYCHAIN, _command_for("security") or ("security",))
+    if platform.startswith("linux"):
+        command = _command_for("secret-tool")
+        return _Keychain(PROTECTION_LIBSECRET, command) if command else None
+    return None
 
 
 def protection() -> str:
     """Which at-rest protection this platform can actually provide."""
-    if os.name == "nt":
+    keychain = _detect()
+    if keychain is not None:
+        return keychain.kind
+    if _is_windows():
         return PROTECTION_WINDOWS
     return PROTECTION_NONE
 
@@ -135,11 +195,85 @@ def describe_protection() -> str:
             "The key is encrypted at rest with Windows DPAPI, tied to your "
             "account, in a file only you can read."
         )
+    if kind == PROTECTION_KEYCHAIN:
+        return (
+            "The key is stored in your login keychain through the `security` "
+            "command, tied to your account, in a file only you can read."
+        )
+    if kind == PROTECTION_LIBSECRET:
+        return (
+            "The key is stored in your keyring through `secret-tool` "
+            "(libsecret), tied to your login, in a file only you can read."
+        )
     return (
-        f"The key is written as plain text ({os.name}). Windows gets DPAPI "
-        "encryption; a macOS or Linux build would need Keychain or libsecret, "
-        "and that is not implemented rather than assumed."
+        f"The key is written as plain text ({_platform()}): this install has no "
+        "keychain to reach — macOS needs `security`, Linux needs `secret-tool` "
+        "from libsecret — so at-rest encryption is not implemented here rather "
+        "than assumed."
     )
+
+
+def _run(keychain: _Keychain, args: list[str], *, stdin: str | None = None):
+    """Run the keychain tool. A list argv, never a shell.
+
+    An API key is user input and may hold spaces, quotes or a newline; a list
+    argv passes every one of them through untouched, where a shell string would
+    need quoting that is the same bug each time it is got wrong.
+    """
+    return subprocess.run(
+        [*keychain.command, *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _store(keychain: _Keychain, account: str, secret: str) -> None:
+    """Put the key in the keychain, raising if it does not land."""
+    if keychain.kind == PROTECTION_KEYCHAIN:
+        result = _run(
+            keychain,
+            ["add-generic-password", "-a", account, "-s", KEY_SERVICE, "-w", secret, "-U"],
+        )
+    else:
+        result = _run(
+            keychain,
+            ["store", "--label", KEY_LABEL, "service", KEY_SERVICE, "account", account],
+            stdin=secret + "\n",
+        )
+    if result.returncode != 0:
+        raise OSError(
+            result.returncode, (result.stderr or "keychain store failed").strip()
+        )
+
+
+def _fetch(keychain: _Keychain, account: str) -> str:
+    """The stored key, or "" when the entry is absent. Absence is not an error."""
+    if keychain.kind == PROTECTION_KEYCHAIN:
+        result = _run(
+            keychain, ["find-generic-password", "-a", account, "-s", KEY_SERVICE, "-w"]
+        )
+    else:
+        result = _run(keychain, ["lookup", "service", KEY_SERVICE, "account", account])
+    if result.returncode != 0:
+        return ""
+    value = result.stdout
+    # Both tools print the secret and then a newline of their own; that newline
+    # is not part of it, and removing more would corrupt a value that ended in
+    # one.
+    return value[:-1] if value.endswith("\n") else value
+
+
+def _forget(keychain: _Keychain, account: str) -> None:
+    """Remove the entry, if there is one. A missing entry is not a failure."""
+    try:
+        if keychain.kind == PROTECTION_KEYCHAIN:
+            _run(keychain, ["delete-generic-password", "-a", account, "-s", KEY_SERVICE])
+        else:
+            _run(keychain, ["clear", "service", KEY_SERVICE, "account", account])
+    except OSError:
+        pass
 
 
 def _dpapi(data: bytes, *, unprotect: bool) -> bytes:
@@ -193,7 +327,20 @@ def _dpapi(data: bytes, *, unprotect: bool) -> bytes:
 
 def _protect(text: str) -> tuple[str, str]:
     """The API key as it should be written, and the protection used."""
-    if protection() == PROTECTION_WINDOWS:
+    keychain = _detect()
+    if keychain is not None:
+        try:
+            _store(keychain, KEY_ACCOUNT, text)
+            # The file records the account, not the key: the value stays in the
+            # keychain and never reaches the disk.
+            return KEY_ACCOUNT, keychain.kind
+        except (OSError, subprocess.SubprocessError):
+            # A keychain that cannot be written must not stop the key being
+            # saved — losing it silently would be worse — but the file then
+            # says plain text rather than the protection that was missed. The
+            # same rule as the DPAPI failure below.
+            return text, PROTECTION_NONE
+    if _is_windows():
         try:
             import base64
 
@@ -201,25 +348,34 @@ def _protect(text: str) -> tuple[str, str]:
                 "ascii"
             ), PROTECTION_WINDOWS
         except OSError:
-            # Encryption that fails must not stop the key being saved — losing
-            # it silently would be worse — but the file says which it got, so
-            # nothing here implies a protection it does not have.
             pass
     return text, PROTECTION_NONE
 
 
 def _unprotect(value: str, kind: str) -> str:
-    if kind != PROTECTION_WINDOWS:
-        return value
-    try:
-        import base64
+    if kind == PROTECTION_WINDOWS:
+        try:
+            import base64
 
-        return _dpapi(base64.b64decode(value), unprotect=True).decode("utf-8")
-    except (OSError, ValueError):
-        # A file written on another machine, or under another account, cannot be
-        # decrypted here. Reading it as empty is the honest result: the key is
-        # not usable, and the settings page will say so rather than pretending.
-        return ""
+            return _dpapi(base64.b64decode(value), unprotect=True).decode("utf-8")
+        except (OSError, ValueError, AttributeError):
+            # A file written on another machine, or under another account,
+            # cannot be decrypted here. Reading it as empty is the honest
+            # result: the key is not usable, and the settings page will say so
+            # rather than pretending. AttributeError is the non-Windows case,
+            # where the DPAPI symbols do not exist at all.
+            return ""
+    if kind in (PROTECTION_KEYCHAIN, PROTECTION_LIBSECRET):
+        keychain = _detect()
+        if keychain is None or keychain.kind != kind:
+            # The entry lives in a store this machine cannot reach, so the key
+            # is not usable here either.
+            return ""
+        try:
+            return _fetch(keychain, value or KEY_ACCOUNT)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return value
 
 
 def home() -> Path:
@@ -252,7 +408,8 @@ def load() -> StoredCredentials:
 
     kind = str(data.get("protection") or PROTECTION_NONE)
     if data.get("api_key_protected"):
-        # A file this module wrote with encryption. A file from an earlier
+        # A file this module wrote with protection: a ciphertext under DPAPI, or
+        # the account a keychain entry is filed under. A file from an earlier
         # version has a plain `api_key` and no marker, and is read as it always
         # was — an upgrade must not silently forget somebody's key.
         key = _unprotect(str(data["api_key_protected"]), kind)
@@ -267,7 +424,7 @@ def load() -> StoredCredentials:
 
 
 def save(creds: StoredCredentials) -> Path:
-    """Write the credentials, owner-only and encrypted where the OS can.
+    """Write the credentials, owner-only and protected where the OS can.
 
     The whole file is rewritten on every save, not merged: a key that was
     cleared must actually leave the disk, and a merge would leave the previous
@@ -281,12 +438,11 @@ def save(creds: StoredCredentials) -> Path:
     payload: dict[str, str] = {}
     if creds.api_key:
         value, kind = _protect(creds.api_key)
-        if kind == PROTECTION_WINDOWS:
-            payload["api_key_protected"] = value
-            payload["protection"] = kind
-        else:
+        if kind == PROTECTION_NONE:
             payload["api_key"] = value
-            payload["protection"] = kind
+        else:
+            payload["api_key_protected"] = value
+        payload["protection"] = kind
     payload["base_url"] = creds.base_url
     payload["model"] = creds.model
     payload["effort"] = creds.effort
@@ -298,6 +454,11 @@ def save(creds: StoredCredentials) -> Path:
 
 def clear() -> None:
     """Remove the stored credentials. The environment is untouched."""
+    keychain = _detect()
+    if keychain is not None:
+        # The key may live in the keychain rather than the file, so unlinking
+        # the file is not enough to make it actually gone.
+        _forget(keychain, KEY_ACCOUNT)
     path = credentials_path()
     try:
         path.unlink()
@@ -309,9 +470,8 @@ def _restrict(path: Path, mode: int) -> None:
     """Best-effort owner-only.
 
     POSIX honours this. Windows has no equivalent without ACL plumbing, so the
-    file keeps whatever the user profile gives it — which is why the module
-    docstring says the file is plain text rather than offering a guarantee the
-    platform will not keep.
+    file keeps whatever the user profile gives it, and this module does not
+    claim to tighten it.
     """
     if os.name != "posix":
         return

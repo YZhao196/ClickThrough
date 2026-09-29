@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -44,6 +45,130 @@ def sandbox():
             yield pathlib.Path(temporary)
         finally:
             for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+# A program that behaves like `security` or `secret-tool` for the verbs this
+# module uses. Neither binary exists on the machine these tests run on, so the
+# module is pointed at this instead, and the real argv construction, the real
+# subprocess, the real stdout parsing and the failure handling all run for real
+# — everything but the platform's own tool.
+_KEYCHAIN_STUB = r'''
+import json
+import os
+import sys
+
+store_path = os.environ["STUB_KEYCHAIN_STORE"]
+mode = os.environ.get("STUB_KEYCHAIN_MODE", "ok")
+if mode == "absent":
+    sys.stderr.write("no keychain is available\n")
+    sys.exit(51)
+
+
+def load():
+    try:
+        with open(store_path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {}
+
+
+def save(data):
+    with open(store_path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+
+
+tool = "secret-tool" if "secret" in os.path.basename(sys.argv[0]) else "security"
+verb = sys.argv[1]
+
+if tool == "security":
+    def option(flag):
+        return sys.argv[sys.argv.index(flag) + 1]
+
+    entry = option("-s") + "/" + option("-a")
+    data = load()
+    if verb == "add-generic-password":
+        if mode == "store-fails":
+            sys.stderr.write("keychain refused the write\n")
+            sys.exit(51)
+        data[entry] = option("-w")
+        save(data)
+    elif verb == "find-generic-password":
+        if mode == "notfound" or entry not in data:
+            sys.stderr.write("could not be found\n")
+            sys.exit(44)
+        sys.stdout.write(data[entry] + "\n")
+    elif verb == "delete-generic-password":
+        data.pop(entry, None)
+        save(data)
+    else:
+        sys.exit(2)
+else:
+    def attribute(name):
+        return sys.argv[sys.argv.index(name) + 1]
+
+    entry = attribute("service") + "/" + attribute("account")
+    data = load()
+    if verb == "store":
+        if mode == "store-fails":
+            sys.stderr.write("keyring refused the write\n")
+            sys.exit(1)
+        secret = sys.stdin.read()
+        if secret.endswith("\n"):
+            secret = secret[:-1]
+        data[entry] = secret
+        save(data)
+    elif verb == "lookup":
+        if mode == "notfound" or entry not in data:
+            sys.exit(1)
+        sys.stdout.write(data[entry] + "\n")
+    elif verb == "clear":
+        data.pop(entry, None)
+        save(data)
+    else:
+        sys.exit(2)
+'''
+
+
+@contextmanager
+def stubbed_keychain(platform, *, mode="ok"):
+    """The macOS or Linux keychain, driven through the stub executable.
+
+    ``mode`` is the failure the stub should act out: ``absent`` for a keychain
+    that is not there, ``store-fails`` for a write the tool refuses, and
+    ``notfound`` for a lookup of an entry that is gone.
+    """
+    with tempfile.TemporaryDirectory() as temporary:
+        root = pathlib.Path(temporary)
+        name = "stub_secret_tool.py" if platform == "linux" else "stub_security.py"
+        stub = root / name
+        stub.write_text(_KEYCHAIN_STUB, encoding="utf-8")
+        store = root / "keychain.json"
+        tool = "secret-tool" if platform == "linux" else "security"
+        previous = {
+            "platform": credentials._PLATFORM,
+            "command_for": credentials._command_for,
+            "store": os.environ.get("STUB_KEYCHAIN_STORE"),
+            "mode": os.environ.get("STUB_KEYCHAIN_MODE"),
+        }
+        credentials._PLATFORM = platform
+        credentials._command_for = (
+            lambda requested: (sys.executable, str(stub)) if requested == tool else None
+        )
+        os.environ["STUB_KEYCHAIN_STORE"] = str(store)
+        os.environ["STUB_KEYCHAIN_MODE"] = mode
+        try:
+            yield store
+        finally:
+            credentials._PLATFORM = previous["platform"]
+            credentials._command_for = previous["command_for"]
+            for key, value in (
+                ("STUB_KEYCHAIN_STORE", previous["store"]),
+                ("STUB_KEYCHAIN_MODE", previous["mode"]),
+            ):
                 if value is None:
                     os.environ.pop(key, None)
                 else:
@@ -92,9 +217,9 @@ class TestStoring(unittest.TestCase):
             credentials.save(StoredCredentials(api_key=SECRET, model="m", effort="low"))
             stored = json.loads(credentials.credentials_path().read_text(encoding="utf-8"))
             key_field = (
-                "api_key_protected"
-                if credentials.protection() == credentials.PROTECTION_WINDOWS
-                else "api_key"
+                "api_key"
+                if credentials.protection() == credentials.PROTECTION_NONE
+                else "api_key_protected"
             )
             self.assertEqual(
                 sorted(stored),
@@ -164,6 +289,111 @@ class TestAtRestProtection(unittest.TestCase):
             loaded = credentials.load()
             self.assertEqual(loaded.api_key, SECRET)
             self.assertEqual(loaded.model, "m")
+
+
+class TestKeychainAtRest(unittest.TestCase):
+    """The macOS and Linux paths, against a stub for the platform's own tool.
+
+    None of this runs on Windows without the stub, and none of it would be
+    provable with one either: what the stub proves is the module's half — the
+    argv it builds, the output it parses, the exit it treats as failure, and the
+    fallback when the tool says no. What it cannot prove is that `security` and
+    `secret-tool` actually behave as the stub says; that is the platform's
+    contract, and it is the one thing left to a real machine.
+    """
+
+    def test_macos_round_trips_and_keeps_the_key_out_of_the_file(self) -> None:
+        with sandbox(), stubbed_keychain("darwin") as store:
+            self.assertEqual(credentials.protection(), credentials.PROTECTION_KEYCHAIN)
+            credentials.save(StoredCredentials(api_key=SECRET, model="m"))
+            raw = credentials.credentials_path().read_text(encoding="utf-8")
+            self.assertNotIn(SECRET, raw)
+            self.assertIn("api_key_protected", raw)
+            # The value is in the keychain, which is the point of storing it.
+            self.assertIn(SECRET, store.read_text(encoding="utf-8"))
+            self.assertEqual(credentials.load().api_key, SECRET)
+
+    def test_linux_round_trips_through_secret_tool(self) -> None:
+        with sandbox(), stubbed_keychain("linux") as store:
+            self.assertEqual(credentials.protection(), credentials.PROTECTION_LIBSECRET)
+            credentials.save(StoredCredentials(api_key=SECRET))
+            raw = credentials.credentials_path().read_text(encoding="utf-8")
+            self.assertNotIn(SECRET, raw)
+            self.assertIn(SECRET, store.read_text(encoding="utf-8"))
+            self.assertEqual(credentials.load().api_key, SECRET)
+
+    def test_a_value_that_needs_quoting_survives(self) -> None:
+        tricky = "sk-ant \"quo'te\" $dollar\\slash and spaces"
+        for platform in ("darwin", "linux"):
+            with sandbox(), stubbed_keychain(platform):
+                credentials.save(StoredCredentials(api_key=tricky))
+                self.assertEqual(credentials.load().api_key, tricky)
+
+    def test_a_newline_in_the_value_survives_macos_argv(self) -> None:
+        # macOS passes the secret as an argv element, so a newline is just
+        # another byte; a shell string would have lost it to line splitting.
+        with sandbox(), stubbed_keychain("darwin"):
+            credentials.save(StoredCredentials(api_key="line one\nline two"))
+            self.assertEqual(credentials.load().api_key, "line one\nline two")
+
+    def test_a_keychain_that_is_absent_falls_back_to_plain_text(self) -> None:
+        with sandbox(), stubbed_keychain("darwin", mode="absent"):
+            credentials.save(StoredCredentials(api_key=SECRET))
+            stored = json.loads(credentials.credentials_path().read_text(encoding="utf-8"))
+            # It degraded rather than claimed: the file records which it got.
+            self.assertEqual(stored["protection"], credentials.PROTECTION_NONE)
+            self.assertEqual(stored["api_key"], SECRET)
+            self.assertEqual(credentials.load().api_key, SECRET)
+
+    def test_a_write_the_tool_refuses_falls_back_to_plain_text(self) -> None:
+        with sandbox(), stubbed_keychain("linux", mode="store-fails"):
+            credentials.save(StoredCredentials(api_key=SECRET))
+            stored = json.loads(credentials.credentials_path().read_text(encoding="utf-8"))
+            self.assertEqual(stored["protection"], credentials.PROTECTION_NONE)
+            self.assertEqual(stored["api_key"], SECRET)
+
+    def test_an_entry_that_is_not_found_reads_as_not_configured(self) -> None:
+        with sandbox(), stubbed_keychain("darwin") as store:
+            credentials.save(StoredCredentials(api_key=SECRET))
+            store.unlink()  # the entry is gone; the file still points to it
+            loaded = credentials.load()
+            self.assertEqual(loaded.api_key, "")
+            self.assertFalse(loaded.configured)
+
+    def test_clearing_removes_the_keychain_entry_too(self) -> None:
+        # The file is the reference; the key is in the keychain. Removing only
+        # the file would leave a key the user asked to be gone.
+        with sandbox(), stubbed_keychain("linux") as store:
+            credentials.save(StoredCredentials(api_key=SECRET))
+            credentials.clear()
+            self.assertEqual(json.loads(store.read_text(encoding="utf-8")), {})
+
+    def test_linux_without_secret_tool_is_plain_text_and_says_so(self) -> None:
+        with sandbox():
+            previous = credentials._command_for
+            credentials._PLATFORM = "linux"
+            credentials._command_for = lambda name: None
+            try:
+                self.assertEqual(credentials.protection(), credentials.PROTECTION_NONE)
+                sentence = credentials.describe_protection()
+                self.assertIn("plain text", sentence)
+                self.assertIn("not implemented", sentence)
+                self.assertIn("secret-tool", sentence)
+                credentials.save(StoredCredentials(api_key=SECRET))
+                stored = json.loads(
+                    credentials.credentials_path().read_text(encoding="utf-8")
+                )
+                self.assertEqual(stored["protection"], credentials.PROTECTION_NONE)
+                self.assertEqual(credentials.load().api_key, SECRET)
+            finally:
+                credentials._PLATFORM = None
+                credentials._command_for = previous
+
+    def test_each_platform_describes_the_protection_it_has(self) -> None:
+        with sandbox(), stubbed_keychain("darwin"):
+            self.assertIn("keychain", credentials.describe_protection().lower())
+        with sandbox(), stubbed_keychain("linux"):
+            self.assertIn("secret-tool", credentials.describe_protection())
 
 
 class TestNeverShowingIt(unittest.TestCase):
