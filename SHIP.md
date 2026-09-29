@@ -275,14 +275,21 @@ product make a claim about people rather than about agents.
 
 ## 3. Before a pilot, not before shipping
 
-- **Packaging.** Largely answered by §2.7: the installer now carries its own
-  interpreter and pinned extras, so an end user installs nothing. What is still
-  missing is the engine *as a package* — there is no `pyproject.toml`, so it is
-  run from a checkout rather than installed, and the two extras are the
-  `pip install` lines in the README rather than extras a manifest declares. The
-  versions are pinned where they are built (`desktop/scripts/bundle-python.mjs`:
-  Python 3.14.6, playwright 1.63.0, anthropic 1.9.0) but nowhere the engine
-  itself reads.
+- **Packaging.** Answered, twice over. §2.7 covers the installer, which carries
+  its own interpreter and pinned extras, so an end user installs nothing. The
+  engine is now *a package* as well: `pyproject.toml` declares no required
+  dependencies, the two extras as `browser` and `model`, a `clickthrough`
+  console script, and the version read from `clickthrough.__version__`. The
+  extras pin the same playwright and anthropic as
+  `desktop/scripts/bundle-python.mjs`, and `tests/test_packaging.py` fails if the
+  two lists drift — they were two lists that had to match and were never
+  compared. Verified in a throwaway virtualenv with neither extra installed:
+  `pip install --no-deps .` resolves as `clickthrough-0.1.0`, `clickthrough demo`
+  runs the whole deterministic suite (12/14 checks, 9/9 defects), and the two
+  absent extras are *skipped* by name rather than failed. That is the README's
+  "stdlib only" claim, tested rather than asserted.
+  **What is still declared rather than tested:** `requires-python = ">=3.11"` is
+  what the code and its tests are written to, and only 3.14.6 has ever been run.
 - **The report's design system.** Being applied now.
 - **Retention and privacy.** The trace store keeps screenshots and video of
   someone's application. Where do they live, for how long, and who can read them.

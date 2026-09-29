@@ -44,16 +44,27 @@ capabilities beyond it are optional extras, and nothing requires either:
 
 | Extra | What it turns on | Not installed |
 |---|---|---|
-| `playwright` | The runner drives a real Chromium instead of the simulated page model | The browser check reports `SKIP`; everything else is unchanged |
-| `anthropic` | The three model seams — vision probe, reviewer, judge — run against Claude | Those seams keep their stand-ins |
+| `browser` (playwright) | The runner drives a real Chromium instead of the simulated page model | The browser check reports `SKIP`; everything else is unchanged |
+| `model` (anthropic) | The three model seams — vision probe, reviewer, judge — run against Claude | Those seams keep their stand-ins |
+
+From a checkout — the package is not published, so this is the install today.
+Both extras, which is what `explore` needs:
 
 ```bash
-pip install playwright && playwright install chromium
+pip install ".[browser,model]" && playwright install chromium
 ```
 
+The core alone, which runs everything except the two extras:
+
 ```bash
-pip install anthropic
+pip install .
 ```
+
+That the core genuinely needs nothing is checked rather than asserted: every
+import of `playwright` and `anthropic` in the package is inside a function, and
+`tests/test_packaging.py` fails if one moves to module scope. Its other job is to
+keep the extras' pinned versions equal to the ones `npm run dist` bundles, which
+were two lists that had to agree and were never compared.
 
 Then bring your own key. Either export it for the session:
 

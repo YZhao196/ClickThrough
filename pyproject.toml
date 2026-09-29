@@ -1,0 +1,48 @@
+# The engine as a package, so it can be installed rather than run from a checkout.
+#
+# Before this file existed the pins lived only in `desktop/scripts/bundle-python.mjs`,
+# which is where they are *built* — the engine itself read their versions nowhere,
+# so `pip install playwright` in the README was prose rather than a requirement a
+# tool could resolve. The two must agree; `tests/test_packaging.py` fails if they
+# drift.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clickthrough"
+dynamic = ["version"]
+description = "Point an agent at an application folder and a goal. It navigates by clicking, and the trace says where the interface failed to communicate."
+readme = "README.md"
+# Declared rather than tested: only 3.14.6 has been run against this code, and
+# the floor is what the code and its tests are written to, not a verified
+# oldest-supported-version. 3.11 is the first release with `tomllib`, which the
+# packaging test uses.
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+# Both extras are genuinely optional and the core resolves neither: every import
+# of `anthropic` and `playwright` in this package is inside a function, and the
+# code that needs one says which command installs it when it is absent. The
+# README's claim that the package is stdlib-only is therefore a property of the
+# package rather than a description of how it happens to be run here.
+[project.optional-dependencies]
+browser = ["playwright==1.63.0"]
+model = ["anthropic==1.9.0"]
+
+[project.scripts]
+clickthrough = "clickthrough.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "clickthrough.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["clickthrough*"]
+
+[tool.setuptools.package-data]
+clickthrough = ["**/*.json", "**/*.md"]
