@@ -171,12 +171,19 @@ class ComputerUsePolicy:
                 "the computer-use probe needs a screenshot and the substrate "
                 "produced none. Point the run at a real browser."
             )
+        # The cap is deliberately not set here. It used to be a hard-coded 2048,
+        # which undercut the configured ceiling of 16000 — and with adaptive
+        # thinking a step that thinks for a while spends the budget before it
+        # writes a word, so the reply comes back empty and the step fails. That
+        # is what ended a 34-step run against a live site: early steps were
+        # short and fine, later ones on a harder goal were not. The configured
+        # cap is the operator's decision and the probe has no business being
+        # stricter than it.
         reply = self.client.complete(
             system=SYSTEM,
             content=self._prompt(observation),
             images=[observation.screenshot_png],
             schema=ACTION_SCHEMA,
-            max_tokens=2048,
         )
         self.spend_usd += reply.cost_usd or 0.0
         return self._to_action(observation, reply.data or {}, reply)
@@ -332,8 +339,19 @@ def _unusable_reply(reply: Any, verb: str) -> str:
     seen = str(getattr(reply, "text", "") or "").strip()
     if len(seen) > 240:
         seen = seen[:240] + "…"
+    stop = str(getattr(reply, "stop_reason", "") or "")
+    if not seen and stop == "max_tokens":
+        # The actionable one, and worth its own sentence: an empty reply that
+        # stopped on the token ceiling is a budget problem, not a silent model.
+        # Raising the cap fixes it; retrying does not.
+        return (
+            "the model hit its token ceiling before writing an answer, so the "
+            "reply was empty. With adaptive thinking the budget can be spent "
+            "before any output — raise CLICKTHROUGH_MAX_TOKENS."
+        )
     return (
         f"the model replied with no usable action (action={verb!r}, "
-        f"model={getattr(reply, 'model_version', '') or 'unknown'}). "
-        f"The reply was: {seen or '(empty)'}"
+        f"model={getattr(reply, 'model_version', '') or 'unknown'}"
+        + (f", stop_reason={stop!r}" if stop else "")
+        + f"). The reply was: {seen or '(empty)'}"
     )

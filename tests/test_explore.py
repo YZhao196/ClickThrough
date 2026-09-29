@@ -343,7 +343,7 @@ class AnAnswerThatIsNotAnAction(unittest.TestCase):
             screenshot_png=png,
         )
 
-    def _policy(self, *, data, text=""):
+    def _policy(self, *, data, text="", stop_reason=""):
         from clickthrough.model.client import ModelReply
         from clickthrough.vlm.computer_use import ComputerUsePolicy
 
@@ -355,10 +355,32 @@ class AnAnswerThatIsNotAnAction(unittest.TestCase):
 
             def complete(self, **_kwargs):
                 return ModelReply(
-                    text=text, data=data, model_version="stub-model", cost_usd=0.0
+                    text=text,
+                    data=data,
+                    model_version="stub-model",
+                    stop_reason=stop_reason,
+                    cost_usd=0.0,
                 )
 
         return ComputerUsePolicy(_Client())
+
+    def test_an_empty_reply_cut_off_by_the_token_ceiling_says_so(self) -> None:
+        """The actionable failure: raise the cap, do not retry.
+
+        Found by a 34-step run against a live site that died here. The probe
+        used to pass max_tokens=2048 while the configured ceiling was 16000, so
+        a step whose thinking ran long spent the budget before writing anything.
+        The message named the symptom — "The reply was: (empty)" — and not the
+        cause, which is the difference between a five-second fix and a hunt.
+        """
+        from clickthrough.vlm.computer_use import ProbeUnusable
+
+        policy = self._policy(data=None, text="", stop_reason="max_tokens")
+        with self.assertRaises(ProbeUnusable) as caught:
+            policy.decide(self._observation())
+        message = str(caught.exception)
+        self.assertIn("token ceiling", message)
+        self.assertIn("CLICKTHROUGH_MAX_TOKENS", message)
 
     def test_a_reply_with_no_action_raises_rather_than_clicking(self) -> None:
         from clickthrough.vlm.computer_use import ProbeUnusable
