@@ -109,6 +109,7 @@ class PlaywrightBrowser:
         record_video: bool = True,
         video_dir: str | Path | None = None,
         action_timeout_ms: int = 5000,
+        navigation_timeout_ms: int = 30_000,
         viewport_width: int = 1000,
         viewport_height: int = 800,
         safety: SafetyPolicy | None = None,
@@ -128,6 +129,14 @@ class PlaywrightBrowser:
         self.record_video = record_video
         self.video_dir = Path(video_dir) if video_dir else None
         self.action_timeout_ms = action_timeout_ms
+        # Loading a page and clicking a control are not the same operation and
+        # do not deserve the same budget. Five seconds is generous for a click
+        # and far too short for a real application: aiming a run at notion.so
+        # ended it at the first `goto` with a TimeoutError, classified as
+        # infrastructure — honest, and useless. Every site this had been pointed
+        # at before was small enough to load inside the click budget, which is
+        # why nothing surfaced it until one was not.
+        self.navigation_timeout_ms = navigation_timeout_ms
 
         self._pw = None
         self._browser = None
@@ -165,7 +174,9 @@ class PlaywrightBrowser:
             # Already running: re-home the existing session rather than opening
             # a second engine. A full load also discards page state — revealed
             # controls, a dismissed overlay — so a re-home is a clean start.
-            self._page.goto(destination, wait_until="load")
+            self._page.goto(
+                destination, wait_until="load", timeout=self.navigation_timeout_ms
+            )
             return
 
         from playwright.sync_api import sync_playwright
@@ -198,7 +209,9 @@ class PlaywrightBrowser:
         self._page.on("requestfailed", self._on_request_failed)
         self._page.on("response", self._on_response)
         self._started_at = time.monotonic()
-        self._page.goto(destination, wait_until="load")
+        self._page.goto(
+            destination, wait_until="load", timeout=self.navigation_timeout_ms
+        )
 
     def _default_entry(self) -> str:
         """Where to start when the caller names no URL."""
@@ -255,7 +268,7 @@ class PlaywrightBrowser:
         if self.app is None:
             return self._observe_unmodelled()
 
-        raw = self._page.evaluate(OBSERVE_JS)
+        raw = self._evaluate(OBSERVE_JS)
         screen = self._screen()
         self._screen_id = screen.id
         rows = {r["ref"]: r for r in raw["rows"]}
@@ -421,7 +434,7 @@ class PlaywrightBrowser:
         return self._last_hit
 
     def _hit_test(self, x: int, y: int) -> dict[str, Any]:
-        return self._page.evaluate(HIT_TEST_JS, {"x": x, "y": y})
+        return self._evaluate(HIT_TEST_JS, {"x": x, "y": y})
 
     def type_text(self, node_ref: str, text: str) -> ActionResult:
         before = self._snapshot()
@@ -457,7 +470,7 @@ class PlaywrightBrowser:
     def scroll(self, delta: int) -> ActionResult:
         before = self._snapshot()
         self._drain_events()
-        self._page.evaluate(f"window.scrollBy(0, {int(delta)})")
+        self._evaluate(f"window.scrollBy(0, {int(delta)})")
         self._settle()
         return self._result(before, changed=0)
 
@@ -555,7 +568,7 @@ class PlaywrightBrowser:
         rendering of the same page is being handed a cleaner view than any agent
         gets (§3).
         """
-        raw = self._page.evaluate(PAGE_JS)
+        raw = self._evaluate(PAGE_JS)
         path = self.current_url() or "/"
         self._screen_id = path
         return RenderedScreen(
@@ -590,17 +603,62 @@ class PlaywrightBrowser:
         return self.app.screen(self._screen_id or self.app.start_screen)
 
     def _row(self, ref: str) -> dict:
-        for row in self._page.evaluate(OBSERVE_JS)["rows"]:
+        for row in self._evaluate(OBSERVE_JS)["rows"]:
             if row["ref"] == ref:
                 return row
         raise KeyError(ref)
 
     def _snapshot(self) -> dict:
-        return self._page.evaluate(OBSERVE_JS)
+        return self._evaluate(OBSERVE_JS)
+
+    def _evaluate(self, script: str, arg: Any = None) -> Any:
+        """Read the page, surviving a navigation that lands mid-read.
+
+        A heavy application navigates while a read is in flight, and Playwright
+        raises `Execution context was destroyed` rather than returning half a
+        page. That is neither an application fault nor a harness one — it is a
+        read that arrived at the wrong moment — and the right answer is to let
+        the page finish and read the result. Aiming a run at notion.so ended it
+        here, on the click that goes to the login page; every application this
+        had been pointed at before either navigated fast enough or, being a
+        single page, not at all.
+
+        Retried once, not in a loop. If the page is navigating again by the time
+        the retry runs, the honest outcome is a failed run rather than a spin.
+        """
+        try:
+            return (
+                self._page.evaluate(script)
+                if arg is None
+                else self._page.evaluate(script, arg)
+            )
+        except Exception as exc:  # noqa: BLE001 — narrowed on the next line
+            if "Execution context was destroyed" not in str(exc):
+                raise
+        self._settle()
+        return (
+            self._page.evaluate(script)
+            if arg is None
+            else self._page.evaluate(script, arg)
+        )
 
     def _settle(self) -> None:
+        """Let a click that navigates finish before anything reads the page.
+
+        The budget here is the *navigation* one, not the click one, because
+        that is what is being waited for. Waiting on the click budget and then
+        giving up meant the snapshot ran while the page was still tearing its
+        execution context down, and Playwright raises rather than returning a
+        half-read page: aiming at notion.so, clicking "Log in" ended the run
+        with `Execution context was destroyed, most likely because of a
+        navigation`.
+
+        It still swallows a timeout — a page that never finishes loading is a
+        slow page, not a broken harness — but it now gives a navigation the
+        same patience it would get as a `goto`, which is the operation it is.
+        """
         try:
-            self._page.wait_for_load_state("load", timeout=self.action_timeout_ms)
+            self._page.wait_for_load_state("load", timeout=self.navigation_timeout_ms)
         except Exception:  # noqa: BLE001 — a slow load is not a harness failure
             pass
         self._page.wait_for_timeout(15)
