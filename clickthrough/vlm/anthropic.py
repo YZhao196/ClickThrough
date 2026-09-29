@@ -57,6 +57,11 @@ If the screen presents nothing that could plausibly advance the goal, say so
 with the "abstain" action rather than guessing: an honest abstention is useful,
 and a guess wastes a step.
 
+Write the reasoning field as a technical note, not as prose. Name the evidence
+on the screen, the control you chose, and the effect you expect. Short,
+specific, and free of preamble: these notes are read as a trace, side by side,
+by somebody looking for the step where the interface stopped making sense.
+
 Answer with the index of the control you mean. Index 1 is the first control in
 the list you were given."""
 
@@ -88,7 +93,15 @@ ACTION_SCHEMA: dict[str, Any] = {
         },
         "reasoning": {
             "type": "string",
-            "description": "One or two sentences on why this is the next action.",
+            "description": (
+                "Why this is the next action, as a technical note to the "
+                "engineer who will read the trace: what the screen showed, "
+                "which control you chose, and what you expect the action to "
+                "change. One or two sentences. No preamble, no restating the "
+                "goal, no hedging — the observation and the inference, stated "
+                "plainly. A reader skimming a hundred of these should get the "
+                "same information from each."
+            ),
         },
         "confidence": {
             "type": "number",

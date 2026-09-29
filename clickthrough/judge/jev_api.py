@@ -57,7 +57,11 @@ application usually does.
 determine the answer. Guessing is worse than abstaining: an abstention is \
 recorded as information, a wrong confident answer is recorded as a finding.
   - Report your own confidence honestly. It is calibrated downstream, so an \
-inflated confidence is corrected at your expense."""
+inflated confidence is corrected at your expense.
+  - Write the reasoning field as a technical note to the engineer reading the \
+finding: the evidence in the state that determines the answer, stated plainly. \
+One or two sentences, no preamble, no restating the question, no hedging in \
+prose — the confidence field carries the uncertainty."""
 
 ANSWER_SCHEMA_HEAD = {
     "type": "object",
