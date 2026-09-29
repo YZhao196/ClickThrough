@@ -28,6 +28,7 @@ from clickthrough.report import app as pages
 from clickthrough.report.html import (
     NAV,
     RUN_SCREENS,
+    SETTINGS_SCREENS,
     FORBIDDEN_UI_WORDS,
     _CSS,
     _analytics_html,
@@ -39,6 +40,7 @@ from clickthrough.report.html import (
     render_run,
     render_runs,
     render_setup,
+    settings_path,
 )
 from clickthrough.report.server import make_server
 from clickthrough.runapp import RunJob, RunJobs, scenario_for, slug
@@ -1137,7 +1139,7 @@ class EveryControlLooksLikeOne(unittest.TestCase):
         """
         self.assertIn("a.btn{", _CSS)
         page = render_setup(pages.setup_info())
-        self.assertIn('class="btn" href="/calibration"', page)
+        self.assertIn('class="btn"', page, "the save and forget controls are not buttons")
 
     def test_plain_links_underline_on_hover(self) -> None:
         self.assertIn("a:hover{text-decoration:underline}", _CSS)
@@ -1224,3 +1226,58 @@ class BundlingRunsOnTheProjectPage(unittest.TestCase):
         page = render_bundle(pages.bundle_view(store, bundle), project)
         self.assertIn("no longer in the store", page)
         self.assertIn("no-such-run", page)
+
+
+class TheSettingsAreScreensToo(unittest.TestCase):
+    """One page of five sections asked a person to scroll past everything the
+    tool can be told in order to change the one thing they came for."""
+
+    def test_every_settings_screen_renders(self) -> None:
+        for key, label, _, _ in SETTINGS_SCREENS:
+            if key == "calibration":
+                continue  # its own route, checked by the server test below
+            page = render_setup(pages.setup_info(), screen=key)
+            self.assertIn(f"{label}</a>", page, f"{key} does not mark its tab")
+            self.assertIn('class="run-tab is-current"', page)
+
+    def test_each_screen_shows_only_its_own_section(self) -> None:
+        key = render_setup(pages.setup_info(), screen="key")
+        browser = render_setup(pages.setup_info(), screen="browser")
+        self.assertIn("Your key", key)
+        self.assertNotIn("<h2>Browser</h2>", key)
+        self.assertIn("<h2>Browser</h2>", browser)
+        self.assertNotIn("<h2>Your key</h2>", browser)
+
+    def test_an_unknown_screen_falls_back_rather_than_failing(self) -> None:
+        page = render_setup(pages.setup_info(), screen="nope")
+        self.assertIn("<h2>Your key</h2>", page)
+
+    def test_each_tab_links_straight_to_its_screen(self) -> None:
+        """A bookmark to /settings must open the thing people bookmark it for.
+
+        Calibration is a screen of the settings and a route of its own. Its tab
+        links to it directly rather than to a settings address that only
+        redirects, or the tab could not recognise itself as current once open.
+        """
+        self.assertEqual(settings_path("key"), "/settings")
+        self.assertEqual(settings_path("browser"), "/settings/browser")
+        self.assertEqual(settings_path("calibration"), "/calibration")
+        for key, _, href, _ in SETTINGS_SCREENS:
+            self.assertEqual(settings_path(key), href)
+
+    def test_the_calibration_page_carries_the_same_tabs(self) -> None:
+        """One screen of the set, even though it is a route of its own.
+
+        Without this it opens with no way back to the settings it belongs to,
+        and the tab that led there cannot show itself as current.
+        """
+        page = render_calibration(pages.calibration_info(_store()))
+        self.assertIn('aria-label="Screens of the settings"', page)
+        self.assertIn('class="run-tab is-current"', page)
+        self.assertIn(">Calibration</a>", page)
+
+    def test_the_calibration_text_is_a_sentence(self) -> None:
+        """Every screen's blurb is prose, not a telegraphic label."""
+        for _, _, _, blurb in SETTINGS_SCREENS:
+            self.assertTrue(blurb[:1].isupper(), blurb)
+            self.assertTrue(blurb.endswith("."), blurb)

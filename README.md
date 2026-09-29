@@ -316,12 +316,19 @@ a page, because its destination is another application.
 | Swimlane | `/run/<id>/swimlane` | Is this the interface, or one model on one afternoon |
 | Routes | `/run/<id>/routes` | Where the necessary path and the attempted path part |
 | Live | `/watch` | What is it doing right now |
+| Settings — Key | `/settings` | The key a run uses, and where it is kept |
+| Settings — Model | `/settings/model` | What a run will use, and what is stored |
+| Settings — Browser | `/settings/browser` | The substrate a run drives |
+| Settings — Commands | `/settings/commands` | The same configuration, for a terminal |
 | Calibration | `/calibration` | Can I trust the number |
-| Settings | `/settings` | What will a run use, and where is the key kept |
 
-The five run screens share one tab strip. They were sections of a single document
-about seventeen thousand pixels long until they were split, which is the
-difference between a reader scrolling past the swimlane and going to it.
+Two tab strips. The five run screens share one, and the settings pages share
+another — Calibration is a tab there as well as a route of its own, because from
+those pages it is one of the settings rather than somewhere else to go. Both
+sets used to be single documents: the run page was about seventeen thousand
+pixels of six sections, and the settings page asked a person to scroll past
+everything the tool can be told in order to change the one thing they came for.
+A section a reader scrolls past is not a place they went.
 
 ---
 

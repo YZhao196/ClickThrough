@@ -155,8 +155,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/calibration":
             self._calibration()
             return
-        if path == "/settings":
-            self._settings(query)
+        if path == "/settings" or path.startswith("/settings/"):
+            parts = path.split("/")
+            self._settings(query, parts[2] if len(parts) > 2 and parts[2] else "key")
             return
         if path == "/setup":
             # Kept working: the page was called Setup until the header was
@@ -444,8 +445,16 @@ class _Handler(BaseHTTPRequestHandler):
         )
         self._redirect(f"/project/{project.id}" if project else "/")
 
-    def _settings(self, query: dict[str, list[str]] | None = None) -> None:
+    def _settings(
+        self, query: dict[str, list[str]] | None = None, screen: str = "key"
+    ) -> None:
         query = query or {}
+        # Calibration is a tab here and a page elsewhere. A direct address for
+        # it under /settings would be a second URL for one screen, so it goes
+        # to the one that exists.
+        if screen == "calibration":
+            self._redirect("/calibration")
+            return
         notice = ""
         if query.get("saved"):
             notice = "Your settings are stored and took effect immediately."
@@ -454,7 +463,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "The stored key has been removed. An exported environment "
                 "variable, if there is one, is untouched and still in use."
             )
-        self._html(HTTPStatus.OK, render_setup(setup_info(), notice=notice))
+        self._html(
+            HTTPStatus.OK, render_setup(setup_info(), notice=notice, screen=screen)
+        )
 
     def _run(self, run_id: str, screen: str = "overview") -> None:
         """One screen of one run batch, and its state right now."""

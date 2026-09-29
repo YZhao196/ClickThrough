@@ -1916,7 +1916,8 @@ def render_calibration(info: dict[str, Any]) -> str:
                     "Calibration",
                     "what the labels say about the model's confidence",
                     crumbs=[("Projects", "/")],
-                ),
+                )
+                + _settings_tabs("calibration"),
                 "<main>" + body + "</main>",
                 active="/settings",
             )
@@ -2013,7 +2014,8 @@ def render_calibration(info: dict[str, Any]) -> str:
                 "Calibration",
                 "what the labels say about the model's confidence",
                 crumbs=[("Projects", "/")],
-            ),
+            )
+            + _settings_tabs("calibration"),
             "<main>"
             + f'<p class="where-blurb">{esc(_fmt_num(total))} labels over '
             f'{esc(_fmt_num(len(tenants)))} tenant(s), against a floor of '
@@ -2029,8 +2031,81 @@ def render_calibration(info: dict[str, Any]) -> str:
     )
 
 
+# Five screens rather than one page of five sections. The page asked a person
+# to scroll through everything the tool can be told in order to change the one
+# thing they came for, and the sections were already independent of each other.
+# The calibration screen is a tab here as well as its own route, because from
+# this page it is one of the settings rather than a place you go.
+SETTINGS_SCREENS = (
+    (
+        "key",
+        "Key",
+        "/settings",
+        "This is the key a run uses, and where it is kept.",
+    ),
+    (
+        "model",
+        "Model",
+        "/settings/model",
+        "This is what a run will use, and what is stored on this machine.",
+    ),
+    (
+        "browser",
+        "Browser",
+        "/settings/browser",
+        "This is the substrate a run drives, and how to install it.",
+    ),
+    (
+        "commands",
+        "Commands",
+        "/settings/commands",
+        "Here is the same configuration, for a terminal.",
+    ),
+    (
+        "calibration",
+        "Calibration",
+        "/calibration",
+        "This is what the labels say about the model's confidence.",
+    ),
+)
+
+
+def settings_path(screen: str) -> str:
+    """Where a settings screen lives. The key screen keeps the bare address."""
+    return next((h for k, _, h, _ in SETTINGS_SCREENS if k == screen), "/settings")
+
+
+def _settings_tabs(current: str) -> str:
+    """The strip, which is one place even though Calibration is another route.
+
+    Each entry carries its whole path rather than one derived by prefixing, so
+    the Calibration tab links straight to its own page instead of to a settings
+    address that only redirects there — which would leave the tab unable to
+    recognise itself as current on the page it opens.
+    """
+    links = []
+    for key, label, href, blurb in SETTINGS_SCREENS:
+        here = (
+            ' class="run-tab is-current" aria-current="page"'
+            if key == current
+            else ' class="run-tab"'
+        )
+        links.append(
+            f'<a href="{esc(href)}"{here} title="{esc(blurb)}">{esc(label)}</a>'
+        )
+    return (
+        '<nav class="run-tabs" aria-label="Screens of the settings">'
+        + "".join(links)
+        + "</nav>"
+    )
+
+
 def render_setup(
-    info: dict[str, Any], *, error: str = "", notice: str = ""
+    info: dict[str, Any],
+    *,
+    error: str = "",
+    notice: str = "",
+    screen: str = "key",
 ) -> str:
     """Bring your own key: what is in effect, and where the key is kept. §2.7.
 
@@ -2176,24 +2251,39 @@ def render_setup(
         "above and is left alone when you save a key here.</p>"
     )
 
-    head = _page_head(
-        "Settings",
-        "Bring your own key, and see what a run will use",
+    if screen not in {"key", "model", "browser", "commands"}:
+        # `calibration` is a tab whose screen is `/calibration`; anything else is
+        # a name this page does not have.
+        screen = "key"
+
+    # The banners belong to whichever screen ran the action that produced them,
+    # so they are repeated on every screen rather than only on the first: a
+    # failed save that redirects to the key screen must say so there.
+    sections = {
+        "key": ('<section><h2>Your key</h2>' + form + storage + "</section>"),
+        "model": (
+            '<section><h2>In effect now</h2>'
+            f'<dl class="kv setup-kv">{"".join(effective)}</dl>'
+            f'<h3>Stored settings</h3><dl class="kv setup-kv">{"".join(stored)}</dl>'
+            "</section>"
+        ),
+        "browser": (
+            '<section><h2>Browser</h2>' + browser_body + interpreter + "</section>"
+        ),
+        "commands": ('<section><h2>Commands</h2>' + commands + "</section>"),
+    }
+
+    label = next((l for k, l, _, _ in SETTINGS_SCREENS if k == screen), "Key")
+    blurb = next((d for k, _, _, d in SETTINGS_SCREENS if k == screen), "")
+    head = (
+        _page_head("Settings", blurb)
+        if screen == "key"
+        else _page_head(label, blurb, crumbs=[("Settings", "/settings")])
+    ) + _settings_tabs(screen)
+    body = "<main>" + banners + sections[screen] + "</main>"
+    return _finish(
+        _shell(f"Settings — {label} — ClickThrough", head, body, active="/settings")
     )
-    body = (
-        "<main>"
-        + banners
-        + '<section><h2>Your key</h2>' + form + storage + "</section>"
-        + '<section><h2>In effect now</h2>'
-        + f'<dl class="kv setup-kv">{"".join(effective)}</dl>'
-        + f'<h3>Stored settings</h3><dl class="kv setup-kv">{"".join(stored)}</dl>'
-        + "</section>"
-        + '<section><h2>Browser</h2>' + browser_body + interpreter + "</section>"
-        + calibration
-        + '<section><h2>Commands</h2>' + commands + "</section>"
-        + "</main>"
-    )
-    return _finish(_shell("Settings — ClickThrough", head, body, active="/settings"))
 
 
 # --------------------------------------------------------------------------
