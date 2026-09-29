@@ -111,6 +111,23 @@ screens they traverse. What is added:
    informative when it does.
 4. Per-scenario direction, reported separately even when pooled.
 
+**This is implemented, and it was implemented before any data exists** — which
+is the whole of what pre-registration buys. The code is `clickthrough/study.py`,
+run with:
+
+```bash
+python -m clickthrough study --results <your collected screens>
+```
+
+`fixtures/study_example.json` shows the file shape; **its numbers are invented**
+and are there only to be copied from. The implementation deliberately applies no
+significance threshold (see the paragraph above), reports the falsification
+comparison in the same block as the headline so the two cannot be read apart,
+and refuses to produce a figure at all below three screens — where a correlation
+is undefined rather than weak. A clean baseline, where nothing failed for either
+side, is reported as the falsification test *passing* rather than as a
+correlation it could not compute.
+
 ## 7. What the result would and would not buy
 
 **A strong positive result buys:** the ability to say "agents struggled here,

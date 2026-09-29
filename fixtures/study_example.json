@@ -1,0 +1,102 @@
+[
+  {
+    "_note": "ILLUSTRATIVE SHAPE ONLY. These are invented numbers, written to show the file format for `clickthrough study --results`. They are not results, no study has been run, and reading anything into them is a mistake the whole of STUDY.md exists to prevent.",
+    "scenario": "checkout",
+    "screen": "/",
+    "agent_visits": 24,
+    "agent_failures": 1,
+    "participant_visits": 25,
+    "participant_failures": 1
+  },
+  {
+    "scenario": "checkout",
+    "screen": "/pricing",
+    "agent_visits": 24,
+    "agent_failures": 3,
+    "participant_visits": 25,
+    "participant_failures": 4
+  },
+  {
+    "scenario": "checkout",
+    "screen": "/plans",
+    "agent_visits": 23,
+    "agent_failures": 7,
+    "participant_visits": 25,
+    "participant_failures": 8
+  },
+  {
+    "scenario": "checkout",
+    "screen": "/cart",
+    "agent_visits": 21,
+    "agent_failures": 11,
+    "participant_visits": 24,
+    "participant_failures": 12
+  },
+  {
+    "scenario": "checkout",
+    "screen": "/checkout/address",
+    "agent_visits": 18,
+    "agent_failures": 14,
+    "participant_visits": 22,
+    "participant_failures": 13
+  },
+  {
+    "scenario": "checkout",
+    "screen": "/checkout/payment",
+    "agent_visits": 15,
+    "agent_failures": 19,
+    "participant_visits": 20,
+    "participant_failures": 21
+  },
+  {
+    "scenario": "invite",
+    "screen": "/team",
+    "agent_visits": 24,
+    "agent_failures": 2,
+    "participant_visits": 25,
+    "participant_failures": 2
+  },
+  {
+    "scenario": "invite",
+    "screen": "/team/invite",
+    "agent_visits": 22,
+    "agent_failures": 6,
+    "participant_visits": 25,
+    "participant_failures": 5
+  },
+  {
+    "scenario": "invite",
+    "screen": "/settings/roles",
+    "agent_visits": 17,
+    "agent_failures": 13,
+    "participant_visits": 23,
+    "participant_failures": 15
+  },
+  {
+    "scenario": "clean",
+    "screen": "/",
+    "agent_visits": 24,
+    "agent_failures": 0,
+    "participant_visits": 25,
+    "participant_failures": 0,
+    "baseline": true
+  },
+  {
+    "scenario": "clean",
+    "screen": "/about",
+    "agent_visits": 24,
+    "agent_failures": 0,
+    "participant_visits": 25,
+    "participant_failures": 0,
+    "baseline": true
+  },
+  {
+    "scenario": "clean",
+    "screen": "/contact",
+    "agent_visits": 23,
+    "agent_failures": 0,
+    "participant_visits": 25,
+    "participant_failures": 0,
+    "baseline": true
+  }
+]

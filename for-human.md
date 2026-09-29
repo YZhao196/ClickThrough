@@ -329,7 +329,7 @@ tenant who would rather have an answer from a substituted model than none.
 
 | # | Loose end | Design ref |
 |---|---|---|
-| 17 | **§14 slice 6 — correlation against real participants — has not been run, and cannot be run from here.** Its **design is written**: `STUDY.md`, answering §15 q6. | §1.2, §11, §14 |
+| 17 | **§14 slice 6 — correlation against real participants — has not been run, and cannot be run from here.** The **design is written** (`STUDY.md`, answering §15 q6) and the **analysis is implemented** (`clickthrough/study.py`; `python -m clickthrough study --results <file>`). Both were written before any data exists, which is the difference between a pre-registration and a description of one: the statistic, the direction and the falsification test are now fixed in a file with a commit date on it, and cannot be chosen to suit the numbers afterwards. | §1.2, §11, §14 |
 
 This is the gate on the product's actual claim, and it is the reason §1.2 is
 still enforced rather than relaxed. The code enforces it structurally: the

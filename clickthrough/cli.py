@@ -739,6 +739,40 @@ def _check_endpoint() -> int:
     return 1
 
 
+def cmd_study(args) -> int:
+    """Run the pre-registered analysis over a collected results file. §14, §15 q6.
+
+    The analysis is fixed in ``study.py`` before any data exists, which is what
+    makes this pre-registration rather than a statistic chosen to suit the
+    numbers. This command reads a file and prints the result; it decides
+    nothing, and in particular it applies no significance threshold.
+    """
+    import json
+    from pathlib import Path
+
+    from .study import ScreenObservation, analyse, render
+
+    path = Path(args.results)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SystemExit(f"could not read {path}: {exc}")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"{path} is not valid JSON: {exc}")
+    if not isinstance(raw, list):
+        raise SystemExit(
+            f"{path} should hold a JSON array of screens — one object per screen, "
+            "with scenario, screen, agent_visits, agent_failures, participant_visits "
+            "and participant_failures."
+        )
+    try:
+        result = analyse([ScreenObservation.from_dict(row) for row in raw])
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    print(render(result))
+    return 0
+
+
 def cmd_model(args) -> int:
     """Show your model setup, or change it. BYOK.
 
@@ -1147,6 +1181,19 @@ def build_parser() -> argparse.ArgumentParser:
         "probe: a structured answer, and an image the model can see",
     )
     p.set_defaults(func=cmd_model)
+
+    p = sub.add_parser(
+        "study",
+        help="run the validation study's pre-registered analysis (STUDY.md §6)",
+    )
+    p.add_argument(
+        "--results",
+        required=True,
+        help="a JSON array of per-screen rates: scenario, screen, agent_visits, "
+        "agent_failures, participant_visits, participant_failures, and "
+        "baseline for the screens the falsification test runs on",
+    )
+    p.set_defaults(func=cmd_study)
 
     p = sub.add_parser("verify", help="run the §11 verification checks")
     p.add_argument("--runs", dest="runs", default="runs")
