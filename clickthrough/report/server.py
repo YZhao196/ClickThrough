@@ -333,6 +333,7 @@ class _Handler(BaseHTTPRequestHandler):
         start = field("start") or None
         label = field("label", "local")
         watch = bool(form.get("watch"))
+        dry_run = bool(form.get("dry_run"))
         try:
             agents = int(field("agents", "3"))
         except ValueError:
@@ -345,6 +346,7 @@ class _Handler(BaseHTTPRequestHandler):
             "label": label,
             "agents": agents,
             "watch": watch,
+            "dry_run": dry_run,
         }
 
         error = self._validate(folder, goal, start)
@@ -376,6 +378,7 @@ class _Handler(BaseHTTPRequestHandler):
                 agents=agents,
                 watch=watch,
                 ready_timeout=self.server.ready_timeout,
+                dry_run=dry_run,
             )
         # 303 so a reload of the run page does not submit the form again; the run
         # page follows it as it is written.

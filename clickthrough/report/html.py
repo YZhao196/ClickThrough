@@ -1147,6 +1147,13 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         '<span class="field-h">Opens the browser window on your screen so you can '
         "follow along. A watched run is not a different measurement — the trace is "
         "the same either way.</span></label>"
+        '<label class="field field-check"><input name="dry_run" type="checkbox" '
+        f'value="1"{checked("dry_run")}>'
+        '<span class="field-k">Dry run — click nothing</span>'
+        '<span class="field-h">Every action is recorded and none is taken, so the '
+        "page shows what the agents would have done. The only mode that is safe on "
+        "an application with real consequences; on a seeded copy it usually matters "
+        "less, and on anything else it matters most.</span></label>"
         '<label class="field field-narrow"><span class="field-k">Label</span>'
         f'<input name="label" type="text" autocomplete="off" data-quoted '
         f'value="{val("label", "local")}">'

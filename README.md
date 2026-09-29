@@ -265,7 +265,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 395 tests, ~2min
+python -m unittest discover -s tests -t .   # 438 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -288,6 +288,32 @@ model's judgement, and nothing in this repository claims otherwise.
 
 `python -m clickthrough verify` prints each §11 check with its evidence and a
 verdict per planted defect.
+
+---
+
+## Before pointing it at something real
+
+An agent with a goal will click things, and some of them are irreversible. The
+guard refuses a click whose control reads as consequential, judged from the label
+**actually under the point** — read from the live page before the click, not from
+the model's account of what it believes it is clicking.
+
+```bash
+python -m clickthrough explore --folder ./myapp --goal "log in" --dry-run
+```
+
+`--dry-run` clicks nothing and records what the probe would have done. It is the
+only mode that is safe on an application with real consequences, and the one to
+use first. `--deny LABEL` adds a label to the built-in list; `--allow LABEL`
+permits one your goal genuinely needs, because a guard you cannot get past is one
+that gets switched off.
+
+**It is a deny-list, not a proof.** It cannot know that a control labelled
+"Continue" deletes an account, and it does not claim to. The default list
+deliberately holds only words that destroy something on their own — bare
+"cancel", "reset" and "disable" were removed after the guard refused
+`dead_end_form`'s own route forward, because a guard that blocks the goal's path
+silently changes what the run measured.
 
 ---
 

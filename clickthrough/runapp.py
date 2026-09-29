@@ -186,6 +186,7 @@ def execute_explore(
     from .model.client import ModelClient
     from .model.config import explain_unavailable
     from .orchestrator import Orchestrator, RunPlan
+    from .safety import SafetyPolicy
     from .target import LaunchSpec, launch
     from .vlm.computer_use import ComputerUsePolicy
 
@@ -331,6 +332,7 @@ class RunJobs:
         watch: bool = False,
         no_video: bool = False,
         ready_timeout: float = 90.0,
+        dry_run: bool = False,
     ) -> RunJob:
         """Register a job and start it on a thread. Returns without blocking."""
         job = RunJob(
@@ -344,7 +346,7 @@ class RunJobs:
         thread = threading.Thread(
             target=self._run,
             args=(job, store, scenario, folder, start, url, agents, watch, no_video,
-                  ready_timeout),
+                  ready_timeout, dry_run),
             name=f"clickthrough-run-{scenario.id}",
             daemon=True,
         )
@@ -369,6 +371,7 @@ class RunJobs:
         agents: int,
         watch: bool,
         no_video: bool,
+        dry_run: bool,
         ready_timeout: float,
     ) -> None:
         def on_target(target) -> None:
@@ -389,6 +392,7 @@ class RunJobs:
                 watch=watch,
                 no_video=no_video,
                 ready_timeout=ready_timeout,
+                safety=SafetyPolicy.build(dry_run=dry_run),
                 on_target=on_target,
             )
         except Exception as exc:  # noqa: BLE001 — the reason is the page's content

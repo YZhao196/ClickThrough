@@ -150,16 +150,24 @@ as plain text in an owner-only file.
 
 ### 2.7 Packaging
 
-`npm install --prefix desktop && npm start --prefix desktop` is how it runs
-today. There is no packaged build, no code-signing, no bundled Python, and no
-auto-update — so "install this" currently means "clone this, install Node, then
-run npm, then make sure a Python with the extras is on the machine".
+**Done.** `npm run dist` builds an NSIS installer on Windows (dmg/zip on macOS,
+AppImage/deb on Linux) through `electron-builder`. Verified by running it: an
+82 MB installer built, and the unpacked build started its own backend, loaded a
+page and captured it. The engine's source travels inside the bundle; runs go to
+the OS user-data directory rather than the install directory, so an upgrade
+cannot wipe somebody's traces.
 
-That is fine while the only person running it wrote it. It is the first thing
-that breaks for anybody else, and it is a distribution decision with
-per-platform consequences (an Intel/ARM split on macOS, signing on Windows, and
-a decision about whether Python travels inside the bundle or is expected
-alongside it). Recorded here so it is a decision rather than a surprise.
+Three things are **not** done and are decisions rather than oversights:
+
+- **Python is required on the machine**, with the `playwright` and `anthropic`
+  extras. Bundling an interpreter plus a browser is a second, platform-specific
+  download and roughly doubles the installer for an engine that is itself
+  stdlib-only. `CLICKTHROUGH_PYTHON` and a `resources/python/` hook exist for
+  when that changes; neither is populated.
+- **Nothing is code-signed**, so Windows and macOS will warn on install. That is
+  a certificate and an identity, not code.
+- **The installer itself has not been run.** The unpacked build has; the NSIS
+  package was produced but not installed. One manual install is the last step.
 
 ---
 

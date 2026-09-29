@@ -558,3 +558,25 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheLauncherOffersTheSafeMode(BringYourOwnKey):
+    """A guard nobody can reach from the interface is a guard in a comment."""
+
+    def test_the_form_offers_a_dry_run(self):
+        status, page = self._get("/new")
+        self.assertEqual(status, 200)
+        self.assertIn('name="dry_run"', page)
+        self.assertIn("click nothing", page)
+        # And says what it is for, because "dry run" alone does not tell
+        # somebody that this is the mode to use on anything real.
+        self.assertIn("real consequences", page)
+
+    def test_a_rejected_submission_keeps_the_choice(self):
+        # If the form forgot it on the way back, somebody would fix their folder
+        # path, resubmit, and quietly get a run that clicks.
+        status, _, page = self._post(
+            "/new", {"folder": "", "goal": "log in", "dry_run": "1"}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn('name="dry_run" type="checkbox" value="1" checked', page)

@@ -55,9 +55,22 @@ in the window. The backend itself has no authentication and binds `127.0.0.1` �
 correct for a tool you run yourself, and wrong the moment it is put anywhere
 shared (`SHIP.md` §2.4).
 
-## Not done
+## Building an installer
 
-No packaging. `npm run dist` does not exist, so there is no installer, no
-code-signing and no bundled Python — running it today means a checkout, `npm
-install`, and the Python extras. Packaging is a distribution decision with
-per-platform consequences, so it is left as one rather than guessed at.
+```bash
+npm run dist
+```
+
+`electron-builder` produces NSIS on Windows, dmg/zip on macOS, AppImage/deb on
+Linux. The engine's source is bundled into `resources/`; **Python is not**, so
+the machine still needs an interpreter with the `playwright` and `anthropic`
+extras. Resolution order is `CLICKTHROUGH_PYTHON`, then a `resources/python/`
+drop-in (unused today), then a checkout's `.venv`, then PATH.
+
+Runs go to the OS user-data directory — `%APPDATA%/ClickThrough/runs` on
+Windows — and never into the install directory, so upgrading cannot wipe
+somebody's traces. `CLICKTHROUGH_RUNS` overrides it.
+
+Not done: code-signing, auto-update, icons, and a bundled interpreter. The
+unpacked build has been run and smoke-tested; the installer has not been
+installed.

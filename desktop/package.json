@@ -4,13 +4,68 @@
   "version": "0.1.0",
   "private": true,
   "description": "Point it at your program folder with a goal, and a model that knows nothing about those files tries to get there.",
+  "author": "ClickThrough",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "smoke": "electron . --smoke",
-    "postinstall": "node -e \"console.log('Run `npm start` to launch. `npm run smoke` starts the app, captures the window and exits.')\""
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "postinstall": "node -e \"console.log('Run `npm start` to launch. `npm run smoke` starts the app, captures the window and exits. `npm run dist` builds an installer.')\""
   },
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.clickthrough.desktop",
+    "productName": "ClickThrough",
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../clickthrough",
+        "to": "clickthrough",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/*.pyo"
+        ]
+      },
+      {
+        "from": "../fixtures",
+        "to": "fixtures",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development"
+    }
   }
 }

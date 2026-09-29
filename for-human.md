@@ -5,7 +5,7 @@ would work through it. This file is the full account of what is done and what is
 open; that one is only the part that stands in the way of a release.
 
 The program runs. `python -m clickthrough demo` reports **14/14 checks passed,
-9/9 planted defects found**, and `python -m clickthrough test` passes 395 tests.
+9/9 planted defects found**, and `python -m clickthrough test` passes 438 tests.
 (The fifteenth check — the real-browser one — is reported as `SKIP` with the
 browser extra absent, and `15/15` with it installed.) Everything below is what is
 *not* finished, what I decided on your behalf, and what I would want you to check
@@ -108,7 +108,7 @@ model seams keep their stand-ins, and every other claim still holds.
 ### Check the claims rather than taking them
 
 Nothing here is asserted without a way to falsify it. The quoted numbers
-(395 tests, 14/14 checks, 9/9 defects, ECE 0.275 → 0.062) are all reproducible
+(438 tests, 14/14 checks, 9/9 defects, ECE 0.275 → 0.062) are all reproducible
 from a clean checkout with no arguments:
 
 ```bash

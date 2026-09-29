@@ -22,15 +22,56 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const PROJECT_ROOT = process.env.CLICKTHROUGH_ROOT
-  ? path.resolve(process.env.CLICKTHROUGH_ROOT)
-  : path.resolve(__dirname, '..');
+// The application's own name decides where Electron puts per-user data, so it
+// is set before anything asks for that path. A packaged build must never write
+// into its install directory: an upgrade replaces it wholesale.
+app.setName('ClickThrough');
+
+// Where the engine's source lives. From a checkout that is the repository root
+// beside this file; installed, it is Electron's resources directory, where
+// `electron-builder` copied `clickthrough/` and `fixtures/` (see the
+// `extraResources` block in package.json). This is the PYTHONPATH, and keeping
+// the two package directories at the top level of it is what makes every
+// `Path(__file__).parent.parent / ...` in the engine resolve inside the bundle.
+function engineRoot() {
+  if (app.isPackaged) return process.resourcesPath;
+  return process.env.CLICKTHROUGH_ROOT
+    ? path.resolve(process.env.CLICKTHROUGH_ROOT)
+    : path.resolve(__dirname, '..');
+}
+
+// The trace store: runs, screenshots, video. It must outlive an install, so it
+// never lives under the install directory. Packaged, it is the per-user
+// application-data directory; from a checkout it stays beside the source,
+// exactly as it always has, so `npm start` is unchanged. Either way
+// `CLICKTHROUGH_RUNS` overrides it, and the credentials file is not our
+// business here — the engine keeps it at `~/.clickthrough/credentials.json`,
+// already outside any install.
+function runsRoot() {
+  const override = process.env.CLICKTHROUGH_RUNS;
+  if (override) return path.resolve(override);
+  if (app.isPackaged) return path.join(app.getPath('userData'), 'runs');
+  return path.join(engineRoot(), 'runs');
+}
+
+// Where a working directory for the backend can be written. Packaged, the
+// resources directory may be read-only, so the per-user directory is used;
+// from a checkout the backend keeps running where it always did.
+function backendCwd() {
+  return app.isPackaged ? app.getPath('userData') : engineRoot();
+}
+
+// A smoke artifact must be writable even when the app itself is not: installed,
+// this file is inside an asar archive. The override still wins.
+function smokeDir() {
+  return app.isPackaged ? app.getPath('userData') : __dirname;
+}
 
 const READY_PREFIX = 'READY ';
 const START_TIMEOUT_MS = 90_000;
 const SMOKE = process.argv.includes('--smoke');
-const SMOKE_OUT = argValue('--out') || path.join(__dirname, 'smoke.png');
-const SMOKE_OUT_REPORT = path.join(__dirname, 'smoke.json');
+const SMOKE_OUT = argValue('--out') || path.join(smokeDir(), 'smoke.png');
+const SMOKE_OUT_REPORT = path.join(smokeDir(), 'smoke.json');
 
 // A smoke run that hangs is worse than one that fails: it is indistinguishable
 // from a window that opened and is waiting for a person. The deadline makes the
@@ -47,15 +88,37 @@ function argValue(flag) {
   return index >= 0 ? process.argv[index + 1] : null;
 }
 
-// The interpreter that has the optional extras. A project-local virtualenv is
-// the one most likely to have them — the extras install per interpreter, so the
-// `python` on PATH may well not — and getting this wrong is the difference
-// between an app that works and one that says nothing useful.
+// The interpreter that runs the bundled engine. This build ships the engine's
+// *source* (in resources/) but not an interpreter: Python must be present on
+// the machine, with the `playwright` and `anthropic` extras. That is the
+// trade-off taken knowingly — a bundled interpreter plus those extras and a
+// Playwright browser is a second, platform-specific download measured in
+// hundreds of megabytes, and the engine itself is stdlib-only, so requiring an
+// interpreter keeps the installer small and honest. Resolution is, in order: an
+// explicit `CLICKTHROUGH_PYTHON`, a runtime bundled at `resources/python/` if a
+// future build ships one, the project's `.venv` from a checkout, then whatever
+// `python` the PATH offers. The extras install per interpreter, so which one
+// this lands on is the difference between an app that works and one that says
+// nothing useful.
 function pythonExecutable() {
-  const candidates =
-    process.platform === 'win32'
-      ? [path.join(PROJECT_ROOT, '.venv', 'Scripts', 'python.exe'), 'python.exe', 'python']
-      : [path.join(PROJECT_ROOT, '.venv', 'bin', 'python'), 'python3', 'python'];
+  const override = process.env.CLICKTHROUGH_PYTHON;
+  if (override) return path.resolve(override);
+
+  const candidates = [];
+  if (app.isPackaged) {
+    candidates.push(
+      path.join(process.resourcesPath, 'python', process.platform === 'win32' ? 'python.exe' : 'python3')
+    );
+  } else {
+    candidates.push(
+      path.join(
+        engineRoot(),
+        '.venv',
+        process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+      )
+    );
+  }
+  candidates.push(process.platform === 'win32' ? 'python.exe' : 'python3', 'python');
   for (const candidate of candidates) {
     if (candidate.includes(path.sep) && !fs.existsSync(candidate)) continue;
     return candidate;
@@ -64,10 +127,14 @@ function pythonExecutable() {
 }
 
 function startBackend() {
-  const args = ['-m', 'clickthrough', 'serve', '--port', '0', '--runs', path.join(PROJECT_ROOT, 'runs')];
+  const root = engineRoot();
+  // A working directory that may not exist yet (the per-user directory on a
+  // first launch) is not a reason to fail; create it.
+  fs.mkdirSync(backendCwd(), { recursive: true });
+  const args = ['-m', 'clickthrough', 'serve', '--port', '0', '--runs', runsRoot()];
   const child = spawn(pythonExecutable(), args, {
-    cwd: PROJECT_ROOT,
-    env: { ...process.env, PYTHONPATH: PROJECT_ROOT, PYTHONUNBUFFERED: '1' },
+    cwd: backendCwd(),
+    env: { ...process.env, PYTHONPATH: root, PYTHONUNBUFFERED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -235,6 +302,7 @@ function createWindow() {
 function report(result) {
   const text = JSON.stringify(result, null, 2);
   try {
+    fs.mkdirSync(path.dirname(SMOKE_OUT_REPORT), { recursive: true });
     fs.writeFileSync(SMOKE_OUT_REPORT, text);
   } catch (error) {
     /* the screenshot is the more important artifact; stdout may still work */
@@ -248,6 +316,7 @@ async function smoke(win) {
   // something. It is the only way to test a desktop shell without a person
   // looking at it, and it is what `npm run smoke` does.
   const image = await win.webContents.capturePage();
+  fs.mkdirSync(path.dirname(SMOKE_OUT), { recursive: true });
   fs.writeFileSync(SMOKE_OUT, image.toPNG());
   const title = await win.webContents.executeJavaScript('document.title');
   const nav = await win.webContents.executeJavaScript(
