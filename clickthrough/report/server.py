@@ -347,7 +347,11 @@ class _Handler(BaseHTTPRequestHandler):
         """
         if onboarding.is_done():
             return False
-        return not runs_index(self.server.store, self.server.jobs)
+        # The index, not `runs_index`: the question is only whether anything is
+        # here, and `runs_index` resolves a thumbnail per row by walking each
+        # run's steps. Asking it here would do that work twice on every landing
+        # page, since the projects route asks it again a line later.
+        return not self.server.store.history()
 
     def _welcome(self) -> None:
         """The way in, for somebody who has not been shown it. §2.10."""
@@ -357,7 +361,19 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _leave_welcome(self) -> None:
-        """Stop offering the flow. Its one job is to not appear again."""
+        """Record the flow as seen, or ask for it again.
+
+        Two actions, one endpoint: both are about whether the introduction has
+        been seen, and a second route for the second one would be a second place
+        for the same fact to be written.
+        """
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
+        if (form.get("action") or [""])[0] == "reset":
+            onboarding.reset()
+            self._redirect("/welcome")
+            return
         onboarding.mark_done(utc_now())
         self._redirect("/")
 

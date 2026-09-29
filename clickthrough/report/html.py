@@ -1305,10 +1305,13 @@ def _project_card(project: Any) -> str:
 def render_projects(projects: list[Any], watching: int = 0) -> str:
     """Every application that has been run against, newest activity first.
 
-    The page the tool opens on. A project appears the first time a run is
-    pointed at an application and disappears with the last of its runs, because
-    it is derived from the runs rather than stored beside them — there is
-    nothing here to create, name, or rename.
+    The page the tool opens on, except on a machine with nothing in front of it
+    yet — that opens the introduction once. A project appears the first time a
+    run is pointed at an application and disappears with the last of its runs,
+    because it is derived from the runs rather than stored beside them: there is
+    nothing here to create, rename or delete. The one thing that *is* stored is
+    a bundle, which is a name for runs somebody chose, and that lives on the
+    application's own page.
     """
     if projects:
         listing = (
@@ -1330,6 +1333,10 @@ def render_projects(projects: list[Any], watching: int = 0) -> str:
     toolbar = (
         '<div class="toolbar">'
         '<a class="btn btn-primary" href="/new">Start a new run</a>'
+        # The projects list answers "how has this application fared". It cannot
+        # answer "what did I run last week", because that question is about time
+        # rather than about an application, so the flat list is linked here.
+        '<a class="btn" href="/runs">Every run, newest first</a>'
         '<span class="hint">One goal, one application, several independent agents.</span>'
         "</div>"
     )
@@ -1500,11 +1507,14 @@ def render_bundle(view: dict[str, Any], project: Any = None) -> str:
 
 
 def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
-    """Every run batch, newest first — the page the tool opens on.
+    """Every run batch, newest first, across every application.
 
-    A batch is one goal against one folder, dispatched to several agents; the
-    row says what came back without making a reader open it. A run being written
-    right now is a row too, so a run you started is never invisible.
+    Reached from the projects list rather than opened on, because the landing
+    page answers a question about an application and this one answers a question
+    about time. A batch is one goal against one folder, dispatched to several
+    agents; the row says what came back without making a reader open it. A run
+    being written right now is a row too, so a run you started is never
+    invisible.
     """
     listed = "".join(_run_row(row) for row in rows)
     if listed:
@@ -1762,7 +1772,8 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         '<span class="field-opt">optional</span></span>'
         '<textarea name="sanctioned" rows="2" autocomplete="off" data-quoted '
         f'placeholder="/verify: confirming the email is intentional">{val("sanctioned")}</textarea>'
-        '<span class="field-h">One per line, as <code>/path: why it is there</code>. '
+        '<span class="field-h">Write one per line, as '
+        '<code>/path: why it is there</code>. '
         "A confirmation dialog before something destructive is a safeguard, not a "
         "defect — without saying so, the review reports it as an unnecessary "
         "screen.</span></label>"
@@ -2205,16 +2216,6 @@ def render_setup(
     # the model's confidence, and this is the page that says how far that has
     # got. Linked rather than made a fourth nav entry, because it is a thing you
     # check once there is something to check.
-    calibration = (
-        '<section class="cal-link"><h2>Calibration</h2>'
-        '<p class="field-h">Verdicts left on findings are the ground truth the '
-        "model's confidence is fitted against (§7). The calibration page says "
-        "how many have been collected, how close each question family is to "
-        "being fitted, and which deterministic findings have been disputed."
-        '</p><p><a class="btn" href="/calibration">Open calibration</a></p>'
-        "</section>"
-    )
-
     browser_body = (
         '<p class="ok-line">The browser substrate is available.</p>'
         if info.get("browser_present")
@@ -2270,7 +2271,19 @@ def render_setup(
         "browser": (
             '<section><h2>Browser</h2>' + browser_body + interpreter + "</section>"
         ),
-        "commands": ('<section><h2>Commands</h2>' + commands + "</section>"),
+        "commands": (
+            '<section><h2>Commands</h2>' + commands + "</section>"
+            # The introduction is shown once and then has no address anybody
+            # knows. Without this, the only way back to it is deleting a file in
+            # the home directory, which is not a thing to ask of somebody who
+            # wants to show a colleague what the tool does.
+            '<section><h2>The introduction</h2>'
+            '<p class="field-h">The welcome screen is shown once, on a machine '
+            "with no runs in front of it. This brings it back.</p>"
+            '<form method="post" action="/welcome" class="welcome-form">'
+            '<button class="btn" type="submit" name="action" value="reset">'
+            "Show the introduction again</button></form></section>"
+        ),
     }
 
     label = next((l for k, l, _, _ in SETTINGS_SCREENS if k == screen), "Key")

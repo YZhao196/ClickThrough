@@ -1281,3 +1281,50 @@ class TheSettingsAreScreensToo(unittest.TestCase):
         for _, _, _, blurb in SETTINGS_SCREENS:
             self.assertTrue(blurb[:1].isupper(), blurb)
             self.assertTrue(blurb.endswith("."), blurb)
+
+
+class NothingIsOutOfReach(unittest.TestCase):
+    """A page that exists and nothing links to is a page nobody has.
+
+    The flat run list was served, documented as reachable from the projects
+    page, and linked from nowhere. A crawl of every route from `/` found
+    eighteen pages and not that one.
+    """
+
+    def test_the_projects_page_links_to_the_flat_list(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        page = render_projects(pages.projects(store))
+        self.assertIn('href="/runs"', page)
+
+    def test_the_flat_list_says_it_is_the_same_runs_by_time(self) -> None:
+        """The two lists answer different questions, and the copy says which."""
+        page = render_runs(pages.runs_index(_store()))
+        self.assertIn("Every run you have made", page)
+
+    def test_the_introduction_can_be_asked_for_again(self) -> None:
+        """It is shown once and has no address anybody knows.
+
+        Without this the only way back is deleting a file in the home
+        directory, which is not a thing to ask of somebody who wants to show a
+        colleague what the tool does.
+        """
+        page = render_setup(pages.setup_info(), screen="commands")
+        self.assertIn('value="reset"', page)
+        self.assertIn("Show the introduction again", page)
+
+
+class TheWelcomeCanBeReset(unittest.TestCase):
+    def test_resetting_clears_the_record(self) -> None:
+        from clickthrough import onboarding
+
+        home = pathlib.Path(tempfile.mkdtemp())
+        original = onboarding.home
+        onboarding.home = lambda: home  # type: ignore[assignment]
+        try:
+            onboarding.mark_done("2026-09-30T10:00:00+00:00")
+            self.assertTrue(onboarding.is_done())
+            onboarding.reset()
+            self.assertFalse(onboarding.is_done())
+        finally:
+            onboarding.home = original  # type: ignore[assignment]

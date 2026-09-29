@@ -603,3 +603,62 @@ For the avoidance of doubt, these are real, tested, and not stubs:
   the screenshot as well: a PNG can carry text in its metadata, so the bytes are
   scanned for the same leaks the typed fields are, and a rigged capture is
   rejected.
+
+---
+
+## 8. The interface, as it stands
+
+Added after the sections above, because the engine was finished before the
+screens were and the document said so in the wrong order. This is the state of
+the part a person actually touches.
+
+**Eleven screens, in two sets.** `SCREENS.md` is the reasoning; this is what
+exists. The projects list, one application, the launcher, and then a *run* as
+five screens behind a tab strip — Overview, Findings, Playback, Swimlane,
+Routes — because they were six sections of one document about seventeen thousand
+pixels long, and a section a reader scrolls past is not a place they went. The
+settings are five screens behind a second strip for the same reason: one page of
+five sections asked a person to scroll past everything the tool can be told in
+order to change the one thing they came for. Calibration is a tab in that strip
+and a route of its own.
+
+**Every screen that computes something says where it came from.** The analytics
+are ranked worst screen first with every rate beside the count it was taken
+over, and a screen with fewer than three steps is reported and marked unranked
+rather than given a position — a rate over one step is not a rate, and ranking
+it teaches a reader to ignore the ranking. The calibration screen withholds the
+error below the floor for the same reason, which is how it was caught printing
+"18%" over a single label.
+
+**What is stored, and what is derived.** A project is derived from the runs and
+cannot be created, renamed or deleted. A bundle is the one thing stored: a name
+for runs somebody ticked, scoped to one application, with a stable id so
+re-submitting a name edits rather than duplicates, and with a run that has left
+the store listed as gone rather than silently dropped.
+
+**The first-run flow.** Offered once, and only to somebody who has nothing to
+look at, because a person with forty runs should not have their work hidden
+behind a welcome screen. Reachable again from Settings → Commands, since
+otherwise the only way back is deleting a file in the home directory.
+
+**The bugs the interface work found, all fixed.** Two class names were doing
+double duty and the bare selectors crossed them: `.np` is the 2px lane marker
+*and* the legend's key for it, so the lane rule's `position:absolute` floated the
+legend out of the legend and left a stray black bar near the top of the page;
+`.structural` is a finding tag and a modifier on `.swim-ep` and `.swatch`, so the
+tag's dashed border dressed episode bars and widened the legend's key. The
+breadcrumb still said "All runs" where the nav said "Projects", and a
+page-emitted crumb sat outside the reading column. The base button had no hover
+or active state, so it read as a chip. The flat run list was served, described as
+reachable from the projects page, and linked from nowhere.
+
+**What this is not.** None of it is a claim about people. Every figure on every
+screen describes an agent, and the banner saying so travels with every screen
+rather than sitting on one of them.
+
+**What is unverified here.** The in-app browser preview is not enabled on this
+install, so the welcome flow, the video overlay and the layout of the new
+screens were checked structurally — over HTTP, and by reading the DOM and the
+computed styles — rather than by looking at them. The recording is served as
+`video/webm` with the right content type and every step's offset is in the page;
+nobody has watched it play.
