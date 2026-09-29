@@ -229,9 +229,16 @@ product make a claim about people rather than about agents.
 - **The report's design system.** Being applied now.
 - **Retention and privacy.** The trace store keeps screenshots and video of
   someone's application. Where do they live, for how long, and who can read them.
-- **A second app.** Every claim about the pipeline has been made against one
-  fixture suite and one sample app. A second, structurally different application
-  is the cheapest way to find out which parts were fitted to the first.
+- **A second app.** Built: `fixtures/spa_app`, the opposite shape to
+  `fixtures/demo_app` — one URL, every view rendered in the browser, so the
+  served document is a shell with an empty container. It settled the thing the
+  first app could not: a screen for an unmodelled application is named by its
+  URL path, which here never moves, so the whole traversal is one screen. State
+  is *not* keyed on that name — the fingerprint comes from the rendered text —
+  and without this fixture nobody would have known whether that was true, since
+  a misfire would look exactly like an agent that could not navigate anything.
+  See `tests/test_second_app.py`. **Still outstanding:** the half that needs a
+  model. No navigation has been measured against either app.
 - **The interface word guard.** The report refuses to emit the word "user".
   Confirm that survives contact with real content: your application's own text
   may contain it, and the guard is on the *authored* parts of the report, not on

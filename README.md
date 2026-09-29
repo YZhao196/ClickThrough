@@ -95,9 +95,12 @@ python -m clickthrough explore --folder fixtures/demo_app --goal "create a works
 ```
 
 `fixtures/demo_app` is a small application to try it against without pointing it
-at your own. `explore` needs both extras — a browser to look at the screen, and a
-model to decide what to do about it — and without them the regression harness
-still runs and still proves the pipeline.
+at your own. `fixtures/spa_app` is a second one, built the opposite way — one
+URL, every view rendered in the browser — and it exists to keep the pipeline
+honest about applications that are not a set of linked pages. `explore` needs
+both extras — a browser to look at the screen, and a model to decide what to do
+about it — and without them the regression harness still runs and still proves
+the pipeline.
 
 ```bash
 python -m clickthrough model      # what is configured, and what needs it
@@ -279,7 +282,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 466 tests, ~2min
+python -m unittest discover -s tests -t .   # 470 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -295,7 +298,7 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 466 passed and nothing skipped**,
+**With both extras installed the suite reports 470 passed and nothing skipped**,
 and `verify` reports `15/15 checks passed, 9/9 defects found` with the ninth
 defect traversed through real Chromium — 242 screenshots and 32 video segments.
 That is the run this repository was last verified against; the figures above are

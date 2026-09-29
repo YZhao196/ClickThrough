@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Northwind — subscriptions</title>
+  <style>
+    body { margin:0; font:16px/1.6 system-ui, sans-serif; color:#0f172a; background:#fff; }
+    header { padding:24px 40px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; }
+    .brand { font-weight:700; font-size:19px; }
+    main { padding:56px 40px; max-width:640px; }
+    h1 { font-size:32px; margin:0 0 12px; }
+    h2 { font-size:20px; margin:0 0 8px; }
+    p { color:#475569; }
+    button { font:inherit; padding:12px 22px; border-radius:8px; border:1px solid #0f172a;
+             background:#0f172a; color:#fff; font-weight:600; cursor:pointer; }
+    button.secondary { background:#fff; color:#0f172a; }
+    .plan { border:1px solid #e2e8f0; border-radius:10px; padding:20px; margin:14px 0; }
+    .price { font-size:26px; font-weight:700; }
+    .muted { color:#94a3b8; font-size:13px; }
+    .row { display:flex; gap:12px; align-items:center; margin-top:18px; }
+  </style>
+</head>
+<body>
+  <!--
+    A fixture that is deliberately the opposite shape to `demo_app`.
+
+    `demo_app` is several server-rendered pages reached by real links, so every
+    step changes the URL. This one has a single URL and renders every view in
+    the browser, which is what an application built on a client-side framework
+    does. Two things follow, and both are the point:
+
+      1. There is nothing in the served HTML but an empty container, so a tool
+         that reads the response body rather than the rendered page sees
+         nothing at all.
+      2. The URL never changes, so a screen named by its URL is the *same*
+         screen for the whole traversal. The state fingerprint is taken from the
+         rendered text instead, and this is the application that keeps that
+         decision honest.
+
+    It carries no injected hooks, no refs and no test affordances — it is an
+    application, and the product is expected to be able to be pointed at one it
+    has never seen.
+  -->
+  <header>
+    <span class="brand">Northwind</span>
+    <span class="muted" id="account">signed in</span>
+  </header>
+  <main id="app">Loading&hellip;</main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    // A state machine, not a router: `view` changes and the URL does not.
+    var state = { view: "home", plan: "Pro" };
+
+    var VIEWS = {
+      home: function () {
+        return '<h1>Subscription</h1>' +
+               '<p>Your workspace is on the Starter plan.</p>' +
+               '<div class="row"><button data-go="plans">Manage subscription</button></div>';
+      },
+      plans: function () {
+        return '<h1>Choose a plan</h1>' +
+               '<div class="plan"><h2>Starter</h2><p class="price">$0</p>' +
+               '<p>One workspace, two teammates.</p></div>' +
+               '<div class="plan"><h2>Pro</h2><p class="price">$20</p>' +
+               '<p>Unlimited workspaces and audit history.</p>' +
+               '<div class="row"><button data-plan="Pro" data-go="checkout">Select Pro</button></div></div>' +
+               '<div class="row"><button class="secondary" data-go="home">Back</button></div>';
+      },
+      checkout: function () {
+        return '<h1>Confirm your upgrade</h1>' +
+               '<p>You are moving to the ' + state.plan + ' plan, billed monthly.</p>' +
+               '<div class="row"><button data-go="receipt">Confirm upgrade</button>' +
+               '<button class="secondary" data-go="plans">Choose a different plan</button></div>';
+      },
+      receipt: function () {
+        return '<h1>You are on ' + state.plan + '</h1>' +
+               '<p>Your workspace now has unlimited projects and audit history.</p>' +
+               '<div class="row"><button class="secondary" data-go="home">Done</button></div>';
+      }
+    };
+
+    var app = document.getElementById("app");
+
+    function render() {
+      // Rendered after load, and every view replaces the last. Nothing here is
+      // on the wire until this runs.
+      app.innerHTML = (VIEWS[state.view] || VIEWS.home)();
+    }
+
+    // Delegated, because the views are replaced wholesale on every change.
+    app.addEventListener("click", function (event) {
+      var button = event.target.closest("button");
+      if (!button) { return; }
+      var go = button.getAttribute("data-go");
+      var plan = button.getAttribute("data-plan");
+      if (plan) { state.plan = plan; }
+      if (go) { state.view = go; render(); }
+    });
+
+    render();
+  })();
+  </script>
+</body>
+</html>
