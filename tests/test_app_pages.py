@@ -410,6 +410,64 @@ class ServedWorkspace(unittest.TestCase):
         self.assertIn("did not start", body)
 
 
+class TheDesignSystemsTypefacesAreServed(ServedWorkspace):
+    """The tokens name IBM Plex. Without the files it silently falls back.
+
+    A design system that falls back to whatever the machine has is one nobody
+    notices has stopped being applied, which is exactly how this was found: the
+    smoke run for the desktop shell reported 404s for every font the pages
+    asked for.
+    """
+
+    def test_a_vendored_typeface_is_served(self):
+        status, body = self._font("IBMPlexSans-Regular.woff2")
+        self.assertEqual(status, 200)
+        # A woff2 begins with the ASCII signature `wOF2`.
+        self.assertTrue(body.startswith(b"wOF2"))
+
+    def test_every_typeface_the_tokens_name_is_present(self):
+        import re as _re
+
+        from clickthrough.report.html import _tokens
+
+        page = self._get("/")[1]
+        # The page's own stylesheet, plus the token file's @font-face rules.
+        wanted = set(_re.findall(r"url\(\"?fonts/([\w.-]+\.woff2)", self._tokens_source()))
+        self.assertTrue(wanted, "the tokens name no typefaces; has the file moved?")
+        for name in sorted(wanted):
+            with self.subTest(font=name):
+                self.assertEqual(self._font(name)[0], 200)
+        self.assertTrue(page, "the page did not render")
+
+    def test_a_name_that_is_not_a_vendored_font_is_refused(self):
+        for escape in ("../html.py", "..%2Fhtml.py", "credentials.json", "/etc/passwd"):
+            with self.subTest(name=escape):
+                status, _ = self._font(escape)
+                self.assertEqual(status, 404)
+
+    def _font(self, name):
+        url = f"http://127.0.0.1:{self.port}/fonts/{name}"
+        try:
+            with urllib.request.urlopen(url) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.read()
+
+    @staticmethod
+    def _tokens_source() -> str:
+        # The *file*, not `_TOKENS`: the report strips @font-face on the way in.
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parent.parent
+            / "clickthrough"
+            / "report"
+            / "design"
+            / "tokens.css"
+        ).read_text(encoding="utf-8")
+
+
 class BringYourOwnKey(ServedWorkspace):
     """The setup page stores a key, and never renders it back. §2.7."""
 

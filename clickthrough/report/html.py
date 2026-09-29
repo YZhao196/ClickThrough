@@ -31,6 +31,7 @@ code sets ``textContent`` and never ``innerHTML`` for data-derived text.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -1949,11 +1950,18 @@ def _tokens() -> str:
     """
     path = Path(__file__).resolve().parent / "design" / "tokens.css"
     try:
-        return path.read_text(encoding="utf-8")
+        css = path.read_text(encoding="utf-8")
     except OSError:
         # A report with no design system is worse-looking and still correct.
         # Failing to render because a stylesheet is missing would be worse.
         return ""
+    # The typeface files are dropped on the way in. The report has to be one
+    # file with no external assets — a rule fetched from `/fonts/` is an asset,
+    # and a report opened from disk would request a path that is not there and
+    # silently fall back. The served application keeps them (`report/server.py`
+    # serves `/fonts/`), so the two differ in typeface by exactly this line,
+    # and `--font-sans` already lists the system stack to fall back on.
+    return re.sub(r"@font-face\s*\{[^}]*\}", "", css)
 
 
 _TOKENS = _tokens()

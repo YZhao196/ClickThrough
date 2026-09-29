@@ -137,6 +137,21 @@ installed by somebody who has not read the docs.
 
 ---
 
+### 2.7 It ships as a desktop app with no installer
+
+`npm install --prefix desktop && npm start --prefix desktop` is how it runs
+today. There is no packaged build, no code-signing, no bundled Python, and no
+auto-update — so "install this" currently means "clone this, install Node, then
+run npm, then make sure a Python with the extras is on the machine".
+
+That is fine while the only person running it wrote it. It is the first thing
+that breaks for anybody else, and it is a distribution decision with
+per-platform consequences (an Intel/ARM split on macOS, signing on Windows, and
+a decision about whether Python travels inside the bundle or is expected
+alongside it). Recorded here so it is a decision rather than a surprise.
+
+---
+
 ## 3. Before a pilot, not before shipping
 
 - **Packaging.** Stdlib plus two optional extras, installed by hand today. A

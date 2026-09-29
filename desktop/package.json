@@ -1,0 +1,16 @@
+{
+  "name": "clickthrough",
+  "productName": "ClickThrough",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Point it at your program folder with a goal, and a model that knows nothing about those files tries to get there.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "postinstall": "node -e \"console.log('Run `npm start` to launch. `npm run smoke` starts the app, captures the window and exits.')\""
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}

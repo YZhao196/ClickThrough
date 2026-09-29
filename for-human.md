@@ -5,7 +5,7 @@ would work through it. This file is the full account of what is done and what is
 open; that one is only the part that stands in the way of a release.
 
 The program runs. `python -m clickthrough demo` reports **14/14 checks passed,
-9/9 planted defects found**, and `python -m clickthrough test` passes 312 tests.
+9/9 planted defects found**, and `python -m clickthrough test` passes 395 tests.
 (The fifteenth check — the real-browser one — is reported as `SKIP` with the
 browser extra absent, and `15/15` with it installed.) Everything below is what is
 *not* finished, what I decided on your behalf, and what I would want you to check
@@ -108,7 +108,7 @@ model seams keep their stand-ins, and every other claim still holds.
 ### Check the claims rather than taking them
 
 Nothing here is asserted without a way to falsify it. The quoted numbers
-(312 tests, 14/14 checks, 9/9 defects, ECE 0.275 → 0.062) are all reproducible
+(395 tests, 14/14 checks, 9/9 defects, ECE 0.275 → 0.062) are all reproducible
 from a clean checkout with no arguments:
 
 ```bash
@@ -214,6 +214,7 @@ layers, is all of them.
 | — | **You could not watch a run.** | `explore --watch` runs it headed on your screen; headless otherwise, and unchanged either way — a watched run must not become a different measurement. Every step's frame is written as it is taken, so `/watch` in the review server follows a run in progress from any browser tab on the machine. | `python -m clickthrough serve`, then `/watch`. |
 | — | **The folder started the app but did not judge it.** The other half of what the folder is for (§4.1). | `reviewer/folder.py` reads your source, retrieves the files the recorded URL paths name — bounded, and never the whole repo — and judges the traversal against it: the necessary route, the divergence point, the unnecessary steps, and an attributability call per finding. A citation it cannot resolve against your folder is discarded and counted rather than published (§4.5). | `python -m clickthrough review --folder <your app> --scenario explore-<goal>`. |
 | — | **A key had to be exported for every shell.** | BYOK: one key, entered once in the Setup page or with `python -m clickthrough model --set-key`, stored in `~/.clickthrough/credentials.json` — outside this project, owner-only where the platform supports it, and never rendered back. The Setup page shows `sk-ant-…4f2a` and whether the key in use came from the environment or the file, never the key itself, and a test fails if any module under `clickthrough/report/` so much as names the raw field. An `ANTHROPIC_API_KEY` in the environment still wins. **Not done deliberately:** the file is plain text, not an OS keychain — that is a platform-specific dependency this package does not take, and §2.6 of `SHIP.md` says when to revisit it. | `python -m clickthrough model` shows what is in effect; the Setup page in `serve`. |
+| — | **It was a website.** You had to remember a port and open a browser tab. | `desktop/` is an Electron shell: it starts the Python backend itself, waits for the address it prints, and puts the window on it — with a menu, one window, and the backend's lifetime tied to its own. `npm start --prefix desktop`. **What it is not** is a different interface: the pages are the HTML the server renders, which is what every Electron application is. Rewriting them in a renderer would have thrown away a hundred tested pages to buy nothing visible. | `npm run smoke --prefix desktop` starts it, captures the window, and exits non-zero if anything failed — that is how it was verified here, and it is how to check a change to the shell without a person watching. |
 | — | **The interface looked like a document.** | It follows the **BuildNexus design system**. The tokens are vendored into `clickthrough/report/design/tokens.css` and inlined, so the report is still one self-contained file with no external assets, and the components are followed by semantics — Banner with a `warning` variant, Blankslate for empty states, Label for provenance — rendered by hand on those tokens. Text selection is off for the app chrome and deliberately **on** for anything whose purpose is to be taken elsewhere: code references, run ids, screen text, fields. | `serve`, then look at any report; or read the palette in `report/html.py`'s `:root`, where every name points at a token. |
 
 Four things about the retrieval layer that you should not have to discover

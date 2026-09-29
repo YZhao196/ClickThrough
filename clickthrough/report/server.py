@@ -128,6 +128,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/artifact":
             self._artifact((query.get("ref") or [""])[0])
             return
+        if path.startswith("/fonts/"):
+            self._font(path[len("/fonts/") :])
+            return
         if path == "/watch":
             self._watch((query.get("run") or [""])[0])
             return
@@ -532,6 +535,36 @@ class _Handler(BaseHTTPRequestHandler):
             {"ok": True, "finding_id": finding_id, "verdict": verdict, "tenant_id": tenant},
         )
 
+    def _font(self, name: str) -> None:
+        """Serve a vendored typeface for the design system.
+
+        The tokens name IBM Plex, and without these files the interface silently
+        falls back to whatever the machine has — which is how a design system
+        stops being one without anybody noticing. Served rather than inlined:
+        they are the application's, and the *exported* report drops the
+        `@font-face` rules so it stays a single self-contained file.
+
+        Only the basename is honoured and only from the one directory, so a
+        crafted name cannot walk out of it. Same reason as ``_artifact``: a ref
+        served straight from disk without that check is a file-read primitive.
+        """
+        safe = Path(name).name
+        target = Path(__file__).resolve().parent / "design" / "fonts" / safe
+        if target.suffix != ".woff2" or not target.is_file():
+            self._error_page(
+                HTTPStatus.NOT_FOUND, "No such font", f"{name!r} is not a vendored font."
+            )
+            return
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "font/woff2")
+        self.send_header("Content-Length", str(len(data)))
+        # Immutable: the file is vendored and versioned with the code, so a
+        # cached copy can never be stale.
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _artifact(self, ref: str) -> None:
         target = self._safe_artifact_path(ref)
         if target is None:
@@ -673,6 +706,11 @@ def serve(
     Blocking by design: the CLI calls it in the foreground. Bound to 127.0.0.1
     only — this review tool has no authentication and must never be exposed on a
     public interface.
+
+    ``port=0`` lets the operating system choose a free one, and the ready line
+    below is what tells a launcher where it landed. The desktop shell relies on
+    that rather than on picking a port itself and hoping it is still free: a race
+    there produces a window that never loads and says nothing about why.
     """
     httpd = make_server(store, scenario_id, port)
     host, bound_port = httpd.server_address[0], httpd.server_address[1]
@@ -680,6 +718,10 @@ def serve(
     print(f"ClickThrough workspace: {url}")
     print("Local tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
     print("Routes: / runs · /new start one · /run/<id> one run · /watch live · /setup config")
+    # Machine-readable, and last of the banner so a launcher can stop reading
+    # once it sees it. Flushed because a piped stdout buffers by default, and a
+    # launcher waiting on a line that is sitting in a buffer waits forever.
+    print(f"READY {url}", flush=True)
     if scenario_id:
         print(f"Opening on: {scenario_id}")
     if open_browser:
@@ -693,3 +735,6 @@ def serve(
         print("\nStopped.")
     finally:
         httpd.server_close()
+        # A launcher watches for this: the process has released the port, so a
+        # restart can bind it immediately rather than racing the teardown.
+        print("STOPPED", flush=True)

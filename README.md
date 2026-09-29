@@ -33,8 +33,13 @@ doing the navigating (§2.3). That gap is the measurement:
 The agents are **comprehension probes**, not scripted testers and not synthetic
 users.
 
-**The package is stdlib only** — no dependencies, no network, no build step, and
-the whole deterministic spine is verifiable from a clean checkout. Two
+**It is a desktop application.** `desktop/` is an Electron shell that starts the
+Python backend and puts the window on it — see `desktop/README.md` for why the
+split is where it is. Node is therefore part of running the app, though not of
+the engine: the Python package below is what does the work.
+
+**The Python package is stdlib only** — no dependencies, no network, no build
+step, and the whole deterministic spine is verifiable from a clean checkout. Two
 capabilities beyond it are optional extras, and nothing requires either:
 
 | Extra | What it turns on | Not installed |
@@ -260,7 +265,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 312 tests, ~2min
+python -m unittest discover -s tests -t .   # 395 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -339,7 +344,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probe, the fixture probe,
                        and the coordinate probe `explore` uses
-tests/                 312 unit and end-to-end tests
+tests/                 395 unit and end-to-end tests
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

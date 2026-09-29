@@ -374,3 +374,28 @@ class TheRunsPageOffersTheLiveViewOnlyWhenThereIsOne(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheReportStaysOneFile(unittest.TestCase):
+    """§8: one self-contained artifact, with nothing fetched.
+
+    The served application uses the design system's typefaces; the exported
+    report drops them and falls back to the system stack, because a report
+    somebody opens from disk must not reach for a path that is not there.
+    """
+
+    def test_it_references_no_typeface_and_no_remote_asset(self):
+        store, analysis = _analyse()
+        html = render_report(report_data(store, analysis))
+        self.assertNotIn("@font-face", html)
+        self.assertNotIn(".woff2", html)
+        self.assertNotIn("/fonts/", html)
+        self.assertNotIn("http://", html.split("<body", 1)[0].replace("http://www.w3.org", ""))
+        self.assertNotIn("https://", html.split("<body", 1)[0])
+
+    def test_it_still_carries_the_design_tokens(self):
+        # Dropping the typefaces must not mean dropping the design system.
+        store, analysis = _analyse()
+        html = render_report(report_data(store, analysis))
+        self.assertIn("--background-brand", html)
+        self.assertIn("var(--text-primary)", html)
