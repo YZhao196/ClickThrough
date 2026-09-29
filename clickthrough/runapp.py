@@ -65,11 +65,13 @@ def parse_sanctioned(specs: list[str] | None) -> list:
 
 def scenario_for(
     *,
-    folder: str | Path,
+    folder: str | Path | None = None,
     goal: str,
     success: str | None = None,
     label: str = "local",
     sanctioned: list[str] | None = None,
+    url: str = "",
+    start: str = "",
 ) -> Scenario:
     """The scenario a folder-and-goal run is recorded under. §2.1.
 
@@ -78,6 +80,13 @@ def scenario_for(
     (§2.3). ``label`` is the store's tenant field: one person's workspace, so it
     defaults to a single label and exists for the labelling loop, not for
     anybody's account.
+
+    A **target** is recorded as it was given, not inferred. ``folder`` may be
+    absent: a run against a site that is already serving needs no folder to
+    reach it, and the folder's only other job is the correctness key a source
+    review reads — which is a thing that cannot happen for a site whose source
+    nobody has. Recording the address as well is what lets a run be filed under
+    what it was actually pointed at.
     """
     goal = goal.strip()
     return Scenario(
@@ -85,7 +94,9 @@ def scenario_for(
         tenant_id=label or "local",
         goal_text=goal,
         success_condition=success or f"The goal is accomplished: {goal}",
-        repo_ref=str(Path(folder).expanduser().resolve()),
+        repo_ref=str(Path(folder).expanduser().resolve()) if folder else None,
+        target_url=url.strip(),
+        target_start=start.strip(),
         # §4.3: the minimal path through source is not automatically the humane
         # one. A confirmation dialog on a destructive action presents as an
         # unnecessary screen, and without a way to say so the report tells a
@@ -193,7 +204,7 @@ def execute_explore(
     store,
     scenario: Scenario,
     *,
-    folder: str | Path,
+    folder: str | Path | None = None,
     start: str | None = None,
     url: str | None = None,
     agents: int = 3,

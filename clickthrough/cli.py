@@ -573,12 +573,20 @@ def cmd_explore(args) -> int:
     # as well as a missing key.
 
     store = _store(args)
+    if not args.folder and not args.url:
+        raise SystemExit(
+            "point it at something: --folder for an application to start, or "
+            "--url for one that is already running."
+        )
+
     scenario = scenario_for(
         folder=args.folder,
         goal=args.goal,
         success=args.success,
         label=args.tenant,
         sanctioned=args.sanctioned,
+        url=args.url or "",
+        start=args.start or "",
     )
 
     def announce(target) -> None:
@@ -1156,7 +1164,9 @@ def build_parser() -> argparse.ArgumentParser:
             "what was necessary — it is never shown to the agent."
         ),
     )
-    p.add_argument("--folder", required=True, help="your application's folder")
+    p.add_argument("--folder", default=None,
+                   help="your application's folder. Not needed when --url names "
+                        "something already running")
     p.add_argument("--goal", required=True,
                    help='what to accomplish, e.g. "create a workspace"')
     p.add_argument("--start", default=None,

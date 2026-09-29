@@ -34,6 +34,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 # One accent colour plus neutrals. Design §8.1: no decorative chrome.
 # Inline SVG cannot use a CSS custom property in an attribute without a
@@ -865,7 +866,13 @@ def render_report(blob: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------
 
 PRODUCT_NAME = "ClickThrough"
-NAV = (("/", "Runs"), ("/new", "New run"), ("/watch", "Watch"), ("/setup", "Setup"))
+NAV = (
+    ("/", "Projects"),
+    ("/runs", "Runs"),
+    ("/new", "New run"),
+    ("/watch", "Watch"),
+    ("/setup", "Setup"),
+)
 
 STATE_LABELS = {
     "starting": "starting",
@@ -917,13 +924,28 @@ def _crumb_html(crumbs: list[tuple[str, str]]) -> str:
     return f'<p class="crumbs">{links}</p>'
 
 
-def _page_head(title: str, subtitle: str = "", *, crumbs=(), note: str = "") -> str:
+def _page_head(
+    title: str, subtitle: str = "", *, crumbs=(), note: str = "", quoted: bool = False
+) -> str:
+    """A page's own header.
+
+    ``quoted`` marks a title that came from the store rather than from us — a
+    project is named after a folder or a host, and neither is copy this module
+    authored. It is what §8.1's word guard exempts, so an application whose
+    name contains one of the four words does not make the page refuse to render.
+    """
     out = ['<header class="page-head">']
     if crumbs:
         out.append(_crumb_html(list(crumbs)))
-    out.append(f"<h1>{esc(title)}</h1>")
+    mark = " data-quoted" if quoted else ""
+    out.append(f"<h1{mark}>{esc(title)}</h1>")
     if subtitle:
-        out.append(f'<p class="subtitle">{esc(subtitle)}</p>')
+        # The subtitle is marked too, and that is not a formality: for a project
+        # it is the folder path, and every path on this machine begins
+        # `C:\Users\…`, which holds a word this interface may not say in its own
+        # voice. Marking only the title let the guard fire on the page the
+        # folder was the whole point of.
+        out.append(f'<p class="subtitle"{mark}>{esc(subtitle)}</p>')
     if note:
         out.append(f'<div class="caveat" role="note">{note}</div>')
     out.append("</header>")
@@ -993,6 +1015,144 @@ def _when(stamp: str) -> str:
 # --------------------------------------------------------------------------
 
 
+def _preview_scripts() -> str:
+    """The two scripts a page with previews needs, in the order they need them.
+
+    `_LIVE_JS_FALLBACK` defines `ctRestart`, which the poller uses to replay the
+    fade on an image whose source changed — the same helper the single-run live
+    view already relies on. It is emitted first because a definition after its
+    use is no use at all, a mistake this file has already made once.
+    """
+    return f"<script>{_LIVE_JS_FALLBACK}</script><script>{_PREVIEW_JS}</script><script>{_OVERLAY_JS}</script>"
+
+
+def _watch_banner(watching: int) -> str:
+    if not watching:
+        return ""
+    noun = "run" if watching == 1 else "runs"
+    return (
+        '<div class="watch-banner" role="note"><strong>Happening now.</strong> '
+        f"{esc(str(watching))} {noun} being written to the trace store. "
+        '<a href="/watch">Watch the live view</a>.</div>'
+    )
+
+
+def _project_card(project: Any) -> str:
+    """One application, with its newest screen as a thumbnail. §2.1."""
+    runs = project.run_count
+    bits = [f"{_fmt_num(runs)} run" + ("" if runs == 1 else "s")]
+    if project.in_progress:
+        bits.append(f"{_fmt_num(project.in_progress)} happening now")
+    state = "running" if project.in_progress else "recorded"
+    return (
+        f'<li class="project-card" data-state="{esc(state)}">'
+        f"{_preview_html(ref=project.preview_ref, live_run_id=project.live_run_id, goal=project.name, scenario=str((project.newest or {}).get('id') or ''))}"
+        '<div class="project-body">'
+        f'<h2 class="project-name"><a href="/project/{esc(project.id)}">'
+        f'<span data-quoted>{esc(project.name)}</span></a></h2>'
+        f'<p class="project-where"><span data-quoted>{esc(project.where)}</span></p>'
+        f'<p class="project-facts">{esc(" · ".join(bits))}</p>'
+        f'<p class="project-when">{esc(_when(project.last_when))}</p>'
+        "</div></li>"
+    )
+
+
+def render_projects(projects: list[Any], watching: int = 0) -> str:
+    """Every application that has been run against, newest activity first.
+
+    The page the tool opens on. A project appears the first time a run is
+    pointed at an application and disappears with the last of its runs, because
+    it is derived from the runs rather than stored beside them — there is
+    nothing here to create, name, or rename.
+    """
+    if projects:
+        listing = (
+            '<ul class="project-grid">'
+            + "".join(_project_card(p) for p in projects)
+            + "</ul>"
+        )
+    else:
+        # Blankslate (BuildNexus §Feedback): an empty state that says what to do.
+        listing = (
+            '<div class="blankslate">'
+            "<h2>No projects yet</h2>"
+            '<p class="empty">A project appears the first time you point a run at '
+            "an application — a folder on this machine, or an address it is already "
+            "being served on. There is nothing to set up.</p>"
+            '<p><a class="btn btn-primary" href="/new">Start your first run</a></p>'
+            "</div>"
+        )
+    toolbar = (
+        '<div class="toolbar">'
+        '<a class="btn btn-primary" href="/new">Start a new run</a>'
+        '<span class="hint">one goal, one application, several independent agents</span>'
+        "</div>"
+    )
+    head = _page_head(
+        "Projects",
+        "Every application you have run against, most recently active first",
+    )
+    body = "<main>" + toolbar + _watch_banner(watching) + listing + "</main>"
+    return _finish(
+        _shell(
+            "Projects — ClickThrough",
+            head,
+            body + _preview_overlay_html(),
+            active="/",
+            script=_preview_scripts(),
+            body_attrs=' data-previews="1"',
+        )
+    )
+
+
+def render_project(project: Any, watching: int = 0) -> str:
+    """One application, and every run pointed at it.
+
+    The project's folder is shown but is not what a project *is*: a run against
+    an address has no folder at all, and the page says so rather than leaving a
+    blank where a path would be. A project with a folder offers the source
+    review; one without says why it cannot.
+    """
+    if project.runs:
+        listing = (
+            '<ul class="run-list">' + "".join(_run_row(r) for r in project.runs) + "</ul>"
+        )
+    else:
+        listing = '<div class="blankslate"><p class="empty">No runs here yet.</p></div>'
+
+    seeds: list[str] = []
+    if project.folder:
+        seeds.append("source review available")
+    if project.url:
+        seeds.append("reached at " + project.url)
+    if not project.folder:
+        seeds.append("no folder, so no source review — the path cannot be checked")
+    toolbar = (
+        '<div class="toolbar">'
+        f'<a class="btn btn-primary" href="/new?folder={quote(project.folder, safe="")}'
+        f'&amp;url={quote(project.url, safe="")}">Run this application again</a>'
+        f'<span class="hint">{esc(" · ".join(seeds))}</span>'
+        "</div>"
+    )
+    head = _page_head(
+        project.name,
+        project.where or "no folder and no address recorded",
+        crumbs=[("Projects", "/")],
+        quoted=True,
+    )
+    body = "<main>" + toolbar + listing + "</main>"
+    return _finish(
+        _shell(
+            f"{project.name} — ClickThrough",
+            head,
+            body + _preview_overlay_html(),
+            active="/",
+            script=_preview_scripts(),
+            body_attrs=' data-previews="1"',
+        )
+    )
+
+
 def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
     """Every run batch, newest first — the page the tool opens on.
 
@@ -1044,6 +1204,67 @@ def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
     return _finish(_shell("Runs — ClickThrough", head, body, active="/"))
 
 
+def _preview_html(*, ref: str, live_run_id: str, goal: str, scenario: str = "") -> str:
+    """A run's newest screen, as a thumbnail that opens larger.
+
+    The same ``/artifact`` URL serves the thumbnail and the enlarged view — the
+    thumbnail is a CSS downscale, not a smaller file — so enlarging costs no
+    request and needed no server change.
+
+    A run with nothing to show gets an empty frame and **no button**: a control
+    that opens nothing is worse than an absence, and an `<img>` with no source
+    renders as a broken-image glyph that looks like a fault in the application.
+    """
+    if not ref:
+        return '<span class="preview preview-empty" aria-hidden="true"></span>'
+    label = f"Enlarge the newest screen of {goal}" if goal else "Enlarge the newest screen"
+    live = (
+        f' data-preview-run="{esc(live_run_id)}" data-finished="0"'
+        if live_run_id
+        else ""
+    )
+    src = "/artifact?ref=" + quote(ref, safe="")
+    return (
+        f'<button type="button" class="preview preview-open"'
+        f' data-preview-ref="{esc(ref)}" data-preview-scenario="{esc(scenario)}"'
+        f' aria-label="{esc(label)}"{live}>'
+        f'<img class="preview-shot" src="{esc(src)}" alt="" loading="lazy" decoding="async">'
+        "</button>"
+    )
+
+
+def _preview_overlay_html() -> str:
+    """One enlarged-screen surface per page, shared by every thumbnail.
+
+    A ``<dialog>`` rather than a positioned div, and not only because it is
+    tidier. A `.run-row` lifts on hover with a `transform`, and a transform
+    establishes a containing block — so a fixed-position overlay living inside
+    a row would be positioned and clipped against that row, and keeping it
+    clear would mean stacking order maintained by hand. The top layer is
+    immune to it. Escape to dismiss, focus moving in and back out, and the
+    backdrop all come with `<dialog>` and would each be a thing to get wrong.
+    """
+    return (
+        '<dialog class="overlay" id="preview-overlay">'
+        '<div class="overlay-bar">'
+        '<span class="overlay-title" id="preview-overlay-title"></span>'
+        '<button type="button" class="btn" id="preview-overlay-close">Close</button>'
+        "</div>"
+        '<div class="overlay-body">'
+        '<div class="overlay-screen">'
+        '<img class="overlay-shot" id="preview-overlay-shot" alt="">'
+        '<dl class="kv overlay-stats" id="preview-overlay-stats"></dl>'
+        "</div>"
+        '<div class="overlay-account">'
+        '<p class="overlay-desc" id="preview-overlay-desc"></p>'
+        '<h3 class="overlay-h">What the agent did, and why</h3>'
+        '<ol class="overlay-chat" id="preview-overlay-chat"></ol>'
+        "</div>"
+        "</div>"
+        "</dialog>"
+    )
+
+
 def _run_row(row: dict[str, Any]) -> str:
     state = str(row.get("state", "recorded"))
     agents = row.get("agents") or 0
@@ -1062,6 +1283,7 @@ def _run_row(row: dict[str, Any]) -> str:
         seeds.append("not yet reviewed against source")
     return (
         f'<li class="run-row" data-state="{esc(state)}">'
+        f"{_preview_html(ref=str(row.get('preview_ref') or ''), live_run_id=str(row.get('live_run_id') or ''), goal=str(row.get('goal') or ''), scenario=str(row.get('id') or ''))}"
         f'<a class="run-goal" href="{esc(row.get("url", ""))}">'
         f'<span data-quoted>{esc(row.get("goal") or row.get("id") or "")}</span></a>'
         f'<span class="run-state state-{esc(state)}">'
@@ -1916,6 +2138,254 @@ _LIVE_JS_POLL = """
 """
 
 
+# Previews on a list page. One timer and one request per tick for the whole
+# page, not one of each per preview: several independent timers drift, stampede
+# a local server, and make "everything has finished, stop" a condition per
+# preview instead of a single question.
+_PREVIEW_JS = """
+(function () {
+  "use strict";
+
+  var thumbs = document.querySelectorAll("[data-preview-run]");
+  if (!thumbs.length) { return; }
+
+  var failures = 0;
+  var busy = false;
+  var timer = null;
+
+  function pending() {
+    var out = [];
+    for (var i = 0; i < thumbs.length; i++) {
+      if (thumbs[i].getAttribute("data-finished") !== "1") { out.push(thumbs[i]); }
+    }
+    return out;
+  }
+
+  function setShot(el, ref) {
+    if (!ref) { return; }
+    var img = el.querySelector("img.preview-shot");
+    var src = "/artifact?ref=" + encodeURIComponent(ref);
+    if (!img || img.getAttribute("src") === src) { return; }
+    img.setAttribute("src", src);
+    ctRestart(img);
+    // If the enlarged view is showing this same run, move it too — otherwise
+    // the overlay freezes while the row behind it advances.
+    var dlg = document.getElementById("preview-overlay");
+    if (dlg && dlg.open && dlg.getAttribute("data-run") === el.getAttribute("data-preview-run")) {
+      var big = document.getElementById("preview-overlay-shot");
+      if (big) { big.setAttribute("src", src); }
+    }
+  }
+
+  // A run that has left the in-progress list may have written a last frame on
+  // its way out, and the bulk payload carries screenshots only for runs still
+  // being written. One request per run, once, lands its true final screen
+  // rather than leaving the thumbnail a frame behind forever.
+  function finish(el, id) {
+    el.setAttribute("data-finished", "1");
+    fetch("/watch.json?run=" + encodeURIComponent(id), { cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (payload) {
+        var step = payload && payload.step;
+        if (step && step.screenshot_ref) { setShot(el, step.screenshot_ref); }
+      })
+      .catch(function () { /* the last frame we had is the last frame we have */ });
+  }
+
+  function tick() {
+    // A slow server must not let requests pile up behind each other.
+    if (busy) { return; }
+    if (!pending().length) { clearInterval(timer); return; }
+    busy = true;
+    fetch("/watch.json", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (payload) {
+        busy = false;
+        failures = 0;
+        var now = {};
+        var list = payload.in_progress || [];
+        for (var i = 0; i < list.length; i++) { now[list[i].run_id] = list[i]; }
+        var waiting = pending();
+        for (var j = 0; j < waiting.length; j++) {
+          var id = waiting[j].getAttribute("data-preview-run");
+          if (now[id]) { setShot(waiting[j], now[id].screenshot_ref); }
+          else { finish(waiting[j], id); }
+        }
+      })
+      .catch(function () {
+        busy = false;
+        failures += 1;
+        // A server that has gone away should stop being asked. The single-run
+        // live view polls until the run ends; that is wrong for a page that may
+        // be left open, so this one gives up.
+        if (failures >= 5) { clearInterval(timer); }
+      });
+  }
+
+  timer = setInterval(tick, 1500);
+  tick();
+})();
+"""
+
+
+# The enlarged view. `<dialog>` rather than a positioned div because a
+# `.run-row` lifts on hover with a `transform`, and a transform establishes a
+# containing block — a fixed overlay inside a row would be positioned and
+# clipped against that row. The top layer is immune, and Escape, focus and the
+# backdrop come with it rather than being rebuilt by hand.
+_OVERLAY_JS = """
+(function () {
+  "use strict";
+
+  var dlg = document.getElementById("preview-overlay");
+  if (!dlg || typeof dlg.showModal !== "function") { return; }
+
+  var shot = document.getElementById("preview-overlay-shot");
+  var title = document.getElementById("preview-overlay-title");
+  var desc = document.getElementById("preview-overlay-desc");
+  var stats = document.getElementById("preview-overlay-stats");
+  var chat = document.getElementById("preview-overlay-chat");
+  var closer = document.getElementById("preview-overlay-close");
+  var loaded = {};
+
+  function clear(node) { while (node && node.firstChild) { node.removeChild(node.firstChild); } }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function stat(name, value) {
+    stats.appendChild(el("dt", null, name));
+    stats.appendChild(el("dd", null, value || "not recorded"));
+  }
+
+  // "0 seconds", not "0s". An abbreviation with no space between the number and
+  // the unit is a code, and this is a page read by a person.
+  function duration(value) {
+    if (value !== 0 && !value) { return ""; }
+    return value + (value === 1 ? " second" : " seconds");
+  }
+
+  // What the agent did, said as a sentence rather than as an enum. A reader
+  // should not have to be told that `click` means somebody clicked.
+  var ACTION_WORDS = {
+    click: "Clicked",
+    type: "Typed into the field labelled",
+    scroll: "Scrolled the page",
+    back: "Went back",
+    done: "Declared the goal accomplished",
+    abandon: "Gave up"
+  };
+
+  function actionPhrase(step) {
+    if (step.action === "scroll" || step.action === "back" || step.action === "done" || step.action === "abandon") {
+      return ACTION_WORDS[step.action];
+    }
+    var verb = ACTION_WORDS[step.action] || "Acted";
+    if (step.believed_label) { return verb + " “" + step.believed_label + "”"; }
+    return verb + " at the recorded coordinates.";
+  }
+
+  // One step of the agent's own account: what it saw, what it did, and the
+  // sentence it gave for why. The reasoning is the part §3 is actually about —
+  // it was recorded per step from the first real run and shown nowhere.
+  function chatStep(step) {
+    var li = el("li", "chat-step");
+    var head = el("p", "chat-head");
+    head.appendChild(el("span", "chat-n", "Step " + step.index));
+    head.appendChild(el("span", "chat-act", actionPhrase(step)));
+    if (step.screen_title) {
+      head.appendChild(el("span", "chat-screen", "on “" + step.screen_title + "”"));
+    }
+    li.appendChild(head);
+    li.appendChild(
+      el(
+        "p",
+        step.reasoning ? "chat-said" : "chat-said chat-none",
+        step.reasoning || "No account: this probe did not report one."
+      )
+    );
+    if (step.screenshot_png) {
+      li.addEventListener("click", function () {
+        shot.setAttribute("src", "/artifact?ref=" + encodeURIComponent(step.screenshot_png));
+      });
+    }
+    return li;
+  }
+
+  function render(blob) {
+    var scenario = blob.scenario || {};
+    var run = (blob.runs || [])[0] || {};
+    if (title) { title.textContent = scenario.goal || scenario.id || ""; }
+    if (desc) { desc.textContent = scenario.success_condition || ""; }
+    if (stats) {
+      clear(stats);
+      stat("Outcome", run.outcome_label || run.outcome);
+      stat("Steps taken", run.steps === 0 || run.steps ? String(run.steps) : "");
+      stat("Time taken", duration(run.wall_clock));
+      // The probe's identity is a fixed string; the model is the thing that
+      // actually reasoned, and §7 makes the difference load-bearing.
+      stat("Probe", run.agent_model || scenario.agent_model);
+      stat("Model", scenario.agent_version);
+      stat("Substrate", scenario.substrate);
+    }
+    if (chat) {
+      clear(chat);
+      var trace = run.trace || [];
+      for (var i = 0; i < trace.length; i++) {
+        chat.appendChild(chatStep(trace[i]));
+      }
+      if (!trace.length) {
+        chat.appendChild(el("li", "chat-step chat-none", "No steps were recorded for this run."));
+      }
+    }
+  }
+
+  function load(scenarioId) {
+    if (!scenarioId) { return; }
+    if (loaded[scenarioId]) { render(loaded[scenarioId]); return; }
+    fetch("/data.json?scenario=" + encodeURIComponent(scenarioId), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (blob) { loaded[scenarioId] = blob; render(blob); })
+      .catch(function () {
+        if (desc) { desc.textContent = "Could not load this run's detail."; }
+        if (chat) { clear(chat); }
+      });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest ? event.target.closest(".preview-open") : null;
+    if (!button) { return; }
+    event.preventDefault();
+    var thumb = button.querySelector("img.preview-shot");
+    // The thumbnail and the enlarged view are the same URL at two sizes, so
+    // this costs no request.
+    if (shot && thumb) { shot.setAttribute("src", thumb.getAttribute("src")); }
+    if (title) { title.textContent = button.getAttribute("aria-label") || ""; }
+    if (chat) { clear(chat); }
+    dlg.setAttribute("data-run", button.getAttribute("data-preview-run") || "");
+    load(button.getAttribute("data-preview-scenario") || "");
+    dlg.showModal();
+  });
+
+  if (closer) { closer.addEventListener("click", function () { dlg.close(); }); }
+  // The dialog itself only receives the click when the press landed outside
+  // its content, which is what makes this the backdrop and not the frame.
+  dlg.addEventListener("click", function (event) { if (event.target === dlg) { dlg.close(); } });
+  dlg.addEventListener("close", function () { dlg.removeAttribute("data-run"); });
+})();
+"""
+
+
 def _json_script(blob: dict[str, Any]) -> str:
     """Embed the blob as JSON, with `<`, `>` and `&` escaped so no payload can
     close the script element or inject markup."""
@@ -2423,6 +2893,52 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 /* The live screen arrives rather than snapping in; the poll restarts this on
    each new step. */
 #live-shot,#live-screen-text{animation:ct-fade var(--motion-transition-enter) both}
+/* H. projects and previews.
+   A project is an application; a preview is the newest screen it was shown.
+   The thumbnail and the enlarged view are the same /artifact URL at two sizes,
+   so enlarging costs no request. */
+.project-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--space-5)}
+.project-card{display:grid;grid-template-columns:132px 1fr;gap:var(--space-5);align-items:start;border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--space-5);background:var(--layer-01)}
+.project-card[data-state="running"]{border-left:4px solid var(--support-success)}
+.project-name{margin:0 0 4px;border:0;padding:0;font-size:16px}
+.project-name a{color:var(--accent-ink);text-decoration:none}
+.project-name a:hover{text-decoration:underline}
+.project-where{margin:0 0 6px;font-size:12px;color:var(--muted);word-break:break-all}
+.project-facts,.project-when{margin:0;font-size:12px;color:var(--muted)}
+.preview{display:block;width:132px;height:88px;padding:0;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--layer-accent-01);overflow:hidden}
+.preview-open{cursor:zoom-in}
+.preview-shot{display:block;width:100%;height:100%;object-fit:cover;object-position:top left;animation:ct-fade var(--motion-transition-enter) both}
+/* The run list gains a thumbnail column; every child declares its own place
+   already, so the three of them move together. */
+.run-row{grid-template-columns:112px 1fr auto}
+.run-row .preview{grid-column:1;grid-row:1 / span 3;align-self:start;width:112px;height:74px}
+.run-row .run-goal,.run-row .run-folder{grid-column:2}
+.run-row .run-state,.run-row .run-when{grid-column:3}
+.run-row .run-facts{grid-column:2 / -1}
+/* The enlarged view. <dialog> so it leaves the row's containing block. */
+.overlay{width:auto;border:1px solid var(--line);border-radius:var(--border-radius-medium);background:var(--background);color:var(--text-primary);padding:0;max-width:min(1240px,94vw);max-height:92vh}
+.overlay::backdrop{background:rgba(22,22,22,0.62)}
+.overlay[open]{animation:ct-fade var(--motion-transition-enter) both}
+.overlay-bar{display:flex;align-items:center;gap:var(--space-5);padding:10px var(--space-5);border-bottom:1px solid var(--line)}
+.overlay-title{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overlay-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:var(--space-6);padding:var(--space-5);overflow:auto;max-height:calc(92vh - 58px)}
+@media(max-width:900px){.overlay-body{grid-template-columns:1fr}}
+.overlay-screen{min-width:0}
+.overlay-shot{display:block;width:100%;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--panel)}
+.overlay-stats{margin-top:var(--space-5)}
+.overlay-account{min-width:0}
+.overlay-desc{margin:0 0 var(--space-5);font-size:13px;color:var(--muted)}
+.overlay-h{margin:0 0 var(--space-3);border:0;padding:0;font-size:14px;letter-spacing:0;text-transform:none;color:var(--ink-2)}
+.overlay-chat{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-3)}
+.chat-step{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--border-radius-small);padding:10px 12px;background:var(--layer-01);cursor:pointer;transition:background-color var(--motion-transition-hover)}
+.chat-step:hover{background:var(--panel)}
+.chat-head{margin:0 0 5px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-size:12px}
+.chat-n{color:var(--faint);font-variant-numeric:tabular-nums}
+.chat-act{font-weight:600;color:var(--ink-2)}
+.chat-screen{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-said{margin:0;font-size:13px;color:var(--ink-2)}
+.chat-said.chat-none{font-style:italic;color:var(--faint)}
+@media(max-width:700px){.project-card{grid-template-columns:1fr}.run-row{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{
     animation-duration:0.01ms !important;

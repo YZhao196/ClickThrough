@@ -247,6 +247,36 @@ def watch_payload(store: TraceStore) -> dict[str, Any]:
     return {"in_progress": in_progress, "recent": recent, "watching": len(in_progress)}
 
 
+def newest_screenshot_ref(store: TraceStore, run_id: str) -> str:
+    """The store-relative ref of a run's newest screen, or "".
+
+    ``run.json`` names it, and that is the path that matters: it is one small
+    read, where falling back to a scan of ``steps/`` is proportional to the
+    length of the run. A long run's ``steps/`` directory is not small, and this
+    is called once per row on a list page.
+
+    The fallback walks back to the newest step that actually has a screenshot,
+    rather than assuming the newest step does — a step whose capture failed has
+    no PNG, and a broken image is a worse answer than an older one.
+    """
+    if not _is_simple_name(run_id):
+        return ""
+    run_dir = store.root / run_id
+    if not run_dir.is_dir():
+        return ""
+    run = _read_json(run_dir / "run.json")
+    if isinstance(run, dict):
+        steps = run.get("steps") or []
+        if steps:
+            ref = (steps[-1] or {}).get("screenshot_png")
+            if ref:
+                return str(ref)
+    for index in sorted(_step_indices(run_dir), reverse=True):
+        if (run_dir / "steps" / f"{index:04d}.png").is_file():
+            return f"{run_id}/steps/{index:04d}.png"
+    return ""
+
+
 def _in_progress_entry(run_dir: Path, indices: list[int]) -> dict[str, Any]:
     index = indices[-1]
     step = _step_from_artifacts(run_dir.name, index, run_dir)
@@ -256,6 +286,11 @@ def _in_progress_entry(run_dir: Path, indices: list[int]) -> dict[str, Any]:
         "url": _watch_url(run_dir.name),
         "steps": len(indices),
         "newest_step": index,
+        # Carried on the bulk payload so a page of previews needs one request
+        # per tick rather than one per preview. The step is already computed
+        # here; it was simply not passed on.
+        "screenshot_ref": step.get("screenshot_ref") or "",
+        "screen_text_ref": step.get("screen_text_ref") or "",
         "screen_id": step.get("screen_id") or "",
         "route": step.get("route") or "",
         "action": step.get("action"),

@@ -89,7 +89,7 @@ def find_url(text: str) -> str | None:
 class LaunchSpec:
     """What to start, and where."""
 
-    folder: Path
+    folder: Path | None = None
     command: str | None = None
     url: str | None = None
     ready_timeout: float = 90.0
@@ -97,6 +97,23 @@ class LaunchSpec:
     env: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.folder is None:
+            # An address and nothing else. The folder's job was never to reach
+            # the application — it is the correctness key a source review reads,
+            # strictly downstream — so a run against a site somebody already has
+            # running is a complete target without one. What it cannot have is
+            # the other half of the folder's job: `review --folder` has no
+            # source to read, and says so.
+            if self.command:
+                raise LaunchError(
+                    "--start needs a folder: a command has to run somewhere."
+                )
+            if not self.url:
+                raise LaunchError(
+                    "nothing to open: pass a folder, or --url if the application "
+                    "is already running."
+                )
+            return
         self.folder = Path(self.folder).resolve()
         if not self.folder.is_dir():
             raise LaunchError(f"{self.folder} is not a directory")

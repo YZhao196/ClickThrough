@@ -8,6 +8,12 @@
       "port": 8765
     },
     {
+      "name": "projects-ui",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "clickthrough", "serve", "--runs", "runs-show", "--port", "8766"],
+      "port": 8766
+    },
+    {
       "name": "reports",
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8777"],

@@ -27,20 +27,15 @@ from ..pipeline import (
     load_probe_records,
     load_states,
 )
+from ..runapp import ACTIVE_STATES
 from ..store import TraceStore
-from .data import report_data
+from .data import OUTCOME_LABELS, report_data
 from .html import esc
-from .live import in_progress_run_ids, live_payload
+from .live import in_progress_run_ids, live_payload, newest_screenshot_ref
+from .projects import Project, projects_index
 
-# Names an outcome for the list. Kept here rather than in the template so the
-# same words describe the same state on every page.
-OUTCOME_LABELS = {
-    "goal_reached": "reached the goal",
-    "abandoned": "gave up",
-    "crashed": "crashed",
-    "timed_out": "timed out",
-    "declared_done": "declared done",
-}
+# `OUTCOME_LABELS` now lives in `data.py`, next to the rows it names. It is
+# re-exported by this import so every existing caller keeps working.
 
 
 class RunNotFound(LookupError):
@@ -101,7 +96,71 @@ def runs_index(store: TraceStore, jobs: Any = None) -> list[dict[str, Any]]:
             rows.append(_job_row(job))
 
     rows.sort(key=lambda r: (r["sort_when"], r["sort_order"]), reverse=True)
+    _add_previews(store, rows)
     return rows
+
+
+# How many rows on a list page get a thumbnail. Matches `live.RECENT_FINISHED`,
+# which is this codebase's existing answer to "how many recent things is enough".
+PREVIEW_LIMIT = 12
+
+
+def _add_previews(store: TraceStore, rows: list[dict[str, Any]]) -> None:
+    """Attach a thumbnail ref and a live run id to the newest rows. §2.1.
+
+    **Bounded deliberately.** Resolving one ref reads a run, and a list page
+    that gets slower every time somebody runs something is a list page people
+    stop opening. Rows past the limit carry an empty ref and render without a
+    thumbnail, which is honest and costs nothing.
+
+    A run still being written takes its ref from the live payload, so the
+    thumbnail is the newest frame rather than the last one on disk when the
+    page was rendered — and carries the run id that makes it keep updating.
+    """
+    for row in rows:
+        row["preview_ref"] = ""
+        row["live_run_id"] = ""
+
+    for row in rows[:PREVIEW_LIMIT]:
+        if row.get("state") in ACTIVE_STATES:
+            live = live_for_scenario(store, row["id"])
+            if live:
+                row["live_run_id"] = live
+                step = (live_payload(store, live) or {}).get("step") or {}
+                row["preview_ref"] = str(step.get("screenshot_ref") or "")
+        if not row["preview_ref"]:
+            newest = _newest_run_id(store, row["id"])
+            if newest:
+                row["preview_ref"] = newest_screenshot_ref(store, newest)
+
+
+def _newest_run_id(store: TraceStore, scenario_id: str) -> str:
+    """The newest agent run in a batch — the one whose screen is worth showing."""
+    runs = [r for r in store.runs_for(scenario_id) if r.started_at]
+    if not runs:
+        return ""
+    runs.sort(key=lambda r: (r.ended_at or r.started_at, r.id))
+    return runs[-1].id
+
+
+def projects(store: TraceStore, jobs: Any = None) -> list[Project]:
+    """Every run, grouped into the application it was pointed at. §2.1.
+
+    A thin wrapper rather than a second indexing pass: `runs_index` already
+    resolves each row's target and its preview, so grouping is a pure function
+    over the rows it returns.
+    """
+    grouped = projects_index(runs_index(store, jobs))
+    for project in grouped:
+        project.preview_ref = next(
+            (str(r.get("preview_ref") or "") for r in project.runs if r.get("preview_ref")),
+            "",
+        )
+        project.live_run_id = next(
+            (str(r.get("live_run_id") or "") for r in project.runs if r.get("live_run_id")),
+            "",
+        )
+    return grouped
 
 
 def _row_for(
@@ -145,6 +204,8 @@ def _row_for(
         "url": "/run/" + _quote(scenario_id),
         "goal": goal,
         "folder": folder,
+        "target_url": _target_url_of(scenario),
+        "target_start": _target_start_of(scenario),
         "label": label,
         "when": newest or (job.snapshot()["started_at"] if job else ""),
         "agents": len(entries),
@@ -167,6 +228,8 @@ def _job_row(job: Any) -> dict[str, Any]:
         "url": "/run/" + _quote(job.scenario_id),
         "goal": job.goal,
         "folder": job.folder,
+        "target_url": getattr(job, "url", "") or "",
+        "target_start": getattr(job, "start", "") or "",
         "label": job.label,
         "when": job.started_at,
         "agents": 0,
@@ -202,6 +265,20 @@ def _label_of(scenario: Any) -> str:
     if scenario is None:
         return ""
     return getattr(scenario, "tenant_id", "") or ""
+
+
+def _target_url_of(scenario: Any) -> str:
+    """The address the run was pointed at, empty for a folder-only run."""
+    if scenario is None:
+        return ""
+    return getattr(scenario, "target_url", "") or ""
+
+
+def _target_start_of(scenario: Any) -> str:
+    """The command that started it, empty when the folder serves itself."""
+    if scenario is None:
+        return ""
+    return getattr(scenario, "target_start", "") or ""
 
 
 def _outcome_mix(outcomes: Counter[str]) -> list[dict[str, Any]]:

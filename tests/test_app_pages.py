@@ -314,6 +314,29 @@ class ServedWorkspace(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
+    def test_a_project_page_opens_and_an_unknown_one_does_not(self):
+        """A project id is derived rather than stored, so it is matched, not looked up."""
+        status, home = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn('href="/project/', home)
+        project_id = home.split('href="/project/', 1)[1].split('"', 1)[0]
+        status, body = self._get("/project/" + project_id)
+        self.assertEqual(status, 200)
+        self.assertIn("<dialog", body)
+        self.assertEqual(self._get("/project/no-such-project")[0], 404)
+
+    def test_a_project_id_cannot_walk_out_of_the_store(self):
+        """The id arrives in a URL, so it gets the same suspicion as any other."""
+        for attempt in ("/project/..%2f..%2fetc", "/project/.", "/project/%2e%2e"):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self._get(attempt)[0], 404)
+
+    def test_the_projects_page_quotes_the_folder_back(self):
+        """A folder path holds a word this interface may not say in its own voice."""
+        status, body = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("data-quoted", body)
+
     def setUp(self):
         # A private home and no key in the environment, so "no key configured"
         # is a fact of the test rather than of whichever machine runs it.
@@ -366,11 +389,21 @@ class ServedWorkspace(unittest.TestCase):
             with exc:
                 return exc.code, exc.headers.get("Location"), exc.read().decode("utf-8")
 
-    def test_the_home_page_lists_the_run(self):
-        status, body = self._get("/")
+    def test_the_runs_page_lists_the_run(self):
+        status, body = self._get("/runs")
         self.assertEqual(status, 200)
         self.assertIn("explore-create-a-workspace", body)
         self.assertIn("Start a new run", body)
+
+    def test_the_home_page_lists_projects(self):
+        """`/` groups runs by what they were pointed at; `/runs` is the flat list."""
+        status, body = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("Projects", body)
+        self.assertIn("Start a new run", body)
+        # The project is named after the application, not the run.
+        self.assertIn('href="/project/', body)
+        self.assertIn('<dialog', body)
 
     def test_the_launcher_form_is_served(self):
         status, body = self._get("/new")

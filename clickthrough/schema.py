@@ -458,6 +458,13 @@ class Scenario:
     success_condition: str
     sanctioned_frictions: list[SanctionedFriction] = field(default_factory=list)
     repo_ref: str | None = None
+    # Where the run was pointed. A target is a folder, an address it is already
+    # being served on, a command that starts it, or several of those — and which
+    # it was cannot be recovered from the folder afterwards. Without these a run
+    # against somebody's live site was filed under whatever folder was passed as
+    # its correctness key, which put it in the wrong project.
+    target_url: str = ""
+    target_start: str = ""
     start_state: str = ""
     credentials_ref: str | None = None
     seed_data: dict[str, Any] = field(default_factory=dict)
@@ -480,6 +487,8 @@ class Scenario:
             "success_condition": self.success_condition,
             "sanctioned_frictions": [asdict(s) for s in self.sanctioned_frictions],
             "repo_ref": self.repo_ref,
+            "target_url": self.target_url,
+            "target_start": self.target_start,
             "start_state": self.start_state,
             "credentials_ref": self.credentials_ref,
             "seed_data": self.seed_data,
@@ -505,6 +514,8 @@ class Scenario:
                 for sf in d.get("sanctioned_frictions", [])
             ],
             repo_ref=d.get("repo_ref"),
+            target_url=d.get("target_url", "") or "",
+            target_start=d.get("target_start", "") or "",
             start_state=d.get("start_state", ""),
             credentials_ref=d.get("credentials_ref"),
             seed_data=d.get("seed_data", {}),

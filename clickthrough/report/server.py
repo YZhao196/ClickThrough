@@ -43,6 +43,7 @@ from ..store import TraceStore
 from .app import (
     RunNotFound,
     build_live,
+    projects,
     resolve_scenario_id,
     run_blob,
     run_meta,
@@ -53,13 +54,16 @@ from .html import (
     esc,
     render_live,
     render_new,
+    render_project,
+    render_projects,
     render_report,
     render_run,
     render_runs,
     render_setup,
     render_watch,
 )
-from .live import live_payload, watch_payload
+from .live import _is_simple_name, live_payload, watch_payload
+from .projects import find
 
 ALLOWED_VERDICTS = ("confirmed", "dismissed")
 
@@ -108,7 +112,15 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.default_scenario:
                 self._redirect("/run/" + urllib.parse.quote(self.server.default_scenario, safe=""))
                 return
+            self._projects()
+            return
+        if path == "/runs":
+            # The flat list, kept reachable: it is the same runs without the
+            # grouping, and it was the home page until projects existed.
             self._runs()
+            return
+        if path.startswith("/project/"):
+            self._project(urllib.parse.unquote(path[len("/project/") :]))
             return
         if path == "/new":
             self._new()
@@ -163,6 +175,36 @@ class _Handler(BaseHTTPRequestHandler):
         if values and values[0]:
             return values[0]
         return self.server.default_scenario
+
+    def _projects(self) -> None:
+        """Every application that has been run against, most recently active first."""
+        watching = watch_payload(self.server.store)["watching"]
+        grouped = projects(self.server.store, self.server.jobs)
+        self._html(HTTPStatus.OK, render_projects(grouped, watching=watching))
+
+    def _project(self, project_id: str) -> None:
+        """One application and its runs.
+
+        The id is derived from the target, so it is not a name anything can
+        look up — it is recomputed from the runs that exist and matched. An id
+        that matches nothing is a 404, not an empty page: a page that looks
+        like a project and holds no runs is a worse answer than saying so.
+        """
+        if not _is_simple_name(project_id):
+            self._error_page(
+                HTTPStatus.NOT_FOUND, "No such project", f"{project_id} is not a project id."
+            )
+            return
+        found = find(projects(self.server.store, self.server.jobs), project_id)
+        if found is None:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "No such project",
+                "No run has been pointed at that application.",
+            )
+            return
+        watching = watch_payload(self.server.store)["watching"]
+        self._html(HTTPStatus.OK, render_project(found, watching=watching))
 
     def _runs(self) -> None:
         rows = runs_index(self.server.store, self.server.jobs)

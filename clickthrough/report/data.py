@@ -23,6 +23,19 @@ from ..drift import probe_of_analysis, probe_of_snapshot
 from ..pipeline import ScenarioAnalysis, previous_stats
 from ..schema import FactKind, Finding, stable_id
 from ..severity import tier_label
+
+# How an outcome reads to a person. `goal_reached` is a token for a program to
+# compare; "reached the goal" is the same fact written for somebody reading it.
+# Defined here rather than beside the page that first needed it, because this
+# module builds the data and the pages only render it — and a page that has to
+# translate a token back into words is a page that will eventually forget to.
+OUTCOME_LABELS = {
+    "goal_reached": "reached the goal",
+    "abandoned": "gave up",
+    "crashed": "crashed",
+    "timed_out": "ran out of steps",
+    "declared_done": "declared the goal accomplished",
+}
 from ..store import TraceStore
 
 # §8.1 and §8.3: cohort numbers describe agents. The word "user" does not appear
@@ -369,6 +382,12 @@ def _runs(store: TraceStore, analysis: ScenarioAnalysis) -> list[dict[str, Any]]
                 "id": run.id,
                 "agent_model": run.agent_model,
                 "outcome": run.outcome.value,
+                # The same fact in words. A page should not have to know that
+                # `goal_reached` means "reached the goal", and one that does
+                # will one day show the token through.
+                "outcome_label": OUTCOME_LABELS.get(
+                    run.outcome.value, run.outcome.value
+                ),
                 "failure_class": run.failure_class.value if run.failure_class else None,
                 "steps": run.step_count,
                 "wall_clock": round(run.wall_clock, 3),
@@ -450,6 +469,16 @@ def _trace(run, analysis: ScenarioAnalysis, states: dict[str, Any]) -> list[dict
                 }
             )
 
+    # What the probe said it was thinking, in its own words. §3's whole question
+    # is whether a capable reasoner could infer a productive action from a
+    # screen, and the answer it gave was recorded per step and then shown
+    # nowhere — the trace carried what it did and never why it thought so.
+    probe_by_step: dict[int, dict[str, Any]] = {}
+    for record in analysis.probe_records.get(run.id, []):
+        index = record.get("step_index")
+        if index is not None:
+            probe_by_step[int(index)] = record
+
     out = []
     states_here = states
     for step in run.steps:
@@ -476,6 +505,12 @@ def _trace(run, analysis: ScenarioAnalysis, states: dict[str, Any]) -> list[dict
                 "hit_target_missed": step.hit_target_missed,
                 "facts": facts_by_step.get(step.index, []),
                 "judgments": judgments_by_step.get(step.index, []),
+                # Absent for the scripted stand-in, which has no account to
+                # give. The reader is told which it is rather than shown an
+                # empty heading that looks like a model with nothing to say.
+                "reasoning": str((probe_by_step.get(step.index) or {}).get("reasoning") or ""),
+                "confidence": (probe_by_step.get(step.index) or {}).get("confidence"),
+                "model": str((probe_by_step.get(step.index) or {}).get("model") or ""),
                 "markers": facts_by_step.get(step.index, [])
                 + judgments_by_step.get(step.index, []),
             }
