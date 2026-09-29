@@ -1,0 +1,14 @@
+{
+  "_comment": "Example severity override, loaded with CLICKTHROUGH_SEVERITY_CONFIG. A weights file is an override: it names only the weights a tenant disagrees with, and every key it omits keeps its default from clickthrough/severity.py. This file is a test fixture demonstrating the format; it is not the shipped configuration.",
+  "fact_weights": {
+    "console_error": 0.3
+  },
+  "judgment_weights": {
+    "friction_type=slow_response": 0.05
+  },
+  "finding_kind_multiplier": {
+    "comprehension_failure": 0.5
+  },
+  "judgment_scale": 0.8,
+  "recurrence_floor": 0.6
+}

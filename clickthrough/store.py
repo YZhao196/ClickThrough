@@ -1,0 +1,219 @@
+"""Trace store. Design §2.4.
+
+Normalises every run into one canonical trajectory format. The trace is the
+single source of truth; video is a view onto it, indexed by offset so any
+finding deep-links to the exact moment.
+
+On-disk layout::
+
+    <root>/
+      index.json                      run history for §8.1 deltas and sparklines
+      <run_id>/
+        run.json                      canonical trajectory (Run + Steps)
+        episodes.json                 deterministic segmentation result
+        findings.json                 reviewer output for this run
+        steps/0001.screen.txt         the rendered screen, as the agent saw it
+        steps/0001.dom.json           DOM snapshot
+        steps/0001.ax.json            accessibility-tree snapshot
+        steps/0001.png                screenshot (if a real browser produced one)
+        video/<run_id>.webm           local capture (optional)
+
+Every evidence bundle is addressable, so a reviewer and a human can both go
+straight to the step a finding cites.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Iterator
+
+from .schema import (
+    Episode,
+    Finding,
+    Label,
+    Run,
+    Scenario,
+    read_json,
+    write_json,
+)
+
+
+class TraceStore:
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    # -- runs -------------------------------------------------------------
+
+    def run_dir(self, run_id: str) -> Path:
+        d = self.root / run_id
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def save_run(self, run: Run) -> Path:
+        d = self.run_dir(run.id)
+        path = d / "run.json"
+        write_json(path, run.to_dict())
+        self._index_run(run)
+        return path
+
+    def load_run(self, run_id: str) -> Run:
+        return Run.from_dict(read_json(self.run_dir(run_id) / "run.json"))
+
+    def run_exists(self, run_id: str) -> bool:
+        return (self.root / run_id / "run.json").exists()
+
+    def iter_runs(self, scenario_id: str | None = None) -> Iterator[Run]:
+        for entry in self.history():
+            if scenario_id and entry.get("scenario_id") != scenario_id:
+                continue
+            if not self.run_exists(entry["run_id"]):
+                continue
+            yield self.load_run(entry["run_id"])
+
+    def runs_for(self, scenario_id: str) -> list[Run]:
+        return list(self.iter_runs(scenario_id))
+
+    # -- episodes ---------------------------------------------------------
+
+    def save_episodes(self, run_id: str, episodes: list[Episode]) -> Path:
+        path = self.run_dir(run_id) / "episodes.json"
+        write_json(path, [e.to_dict() for e in episodes])
+        return path
+
+    def load_episodes(self, run_id: str) -> list[Episode]:
+        path = self.run_dir(run_id) / "episodes.json"
+        if not path.exists():
+            return []
+        return [Episode.from_dict(d) for d in read_json(path)]
+
+    # -- findings ---------------------------------------------------------
+
+    def save_findings(self, run_id: str, findings: list[Finding]) -> Path:
+        path = self.run_dir(run_id) / "findings.json"
+        write_json(path, [f.to_dict() for f in findings])
+        return path
+
+    def load_findings(self, run_id: str) -> list[Finding]:
+        path = self.run_dir(run_id) / "findings.json"
+        if not path.exists():
+            return []
+        return [Finding.from_dict(d) for d in read_json(path)]
+
+    def find_finding(self, finding_id: str) -> Finding | None:
+        for entry in self.history():
+            run_id = entry["run_id"]
+            if not self.run_exists(run_id):
+                continue
+            for f in self.load_findings(run_id):
+                if f.id == finding_id:
+                    return f
+        return None
+
+    # -- scenarios --------------------------------------------------------
+
+    def save_scenario(self, scenario: Scenario) -> Path:
+        path = self.root / "scenarios" / f"{scenario.id}.json"
+        write_json(path, scenario.to_dict())
+        return path
+
+    def load_scenario(self, scenario_id: str) -> Scenario:
+        return Scenario.from_dict(read_json(self.root / "scenarios" / f"{scenario_id}.json"))
+
+    def list_scenarios(self) -> list[Scenario]:
+        d = self.root / "scenarios"
+        if not d.exists():
+            return []
+        return [Scenario.from_dict(read_json(p)) for p in sorted(d.glob("*.json"))]
+
+    # -- evidence ---------------------------------------------------------
+
+    def save_step_artifact(self, run_id: str, step_index: int, suffix: str, content: str | bytes) -> str:
+        """Persist one piece of step evidence; returns a store-relative ref."""
+        d = self.run_dir(run_id) / "steps"
+        d.mkdir(parents=True, exist_ok=True)
+        name = f"{step_index:04d}.{suffix}"
+        p = d / name
+        if isinstance(content, bytes):
+            p.write_bytes(content)
+        else:
+            p.write_text(content, encoding="utf-8")
+        return f"{run_id}/steps/{name}"
+
+    def artifact_path(self, ref: str) -> Path:
+        return self.root / ref
+
+    def read_artifact(self, ref: str, default: str = "") -> str:
+        p = self.artifact_path(ref)
+        if not p.exists():
+            return default
+        try:
+            return p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return default
+
+    def save_video(self, run_id: str, data: bytes) -> str:
+        d = self.run_dir(run_id) / "video"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"{run_id}.webm"
+        p.write_bytes(data)
+        return f"{run_id}/video/{run_id}.webm"
+
+    # -- labels -----------------------------------------------------------
+
+    def save_label(self, label: Label) -> Path:
+        path = self.root / "labels.jsonl"
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        import json
+
+        current += json.dumps(label.to_dict()) + "\n"
+        path.write_text(current, encoding="utf-8")
+        return path
+
+    def load_labels(self, tenant_id: str | None = None) -> list[Label]:
+        path = self.root / "labels.jsonl"
+        if not path.exists():
+            return []
+        import json
+
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            lab = Label.from_dict(json.loads(line))
+            if tenant_id and lab.tenant_id != tenant_id:
+                continue
+            out.append(lab)
+        return out
+
+    # -- history ----------------------------------------------------------
+
+    def _index_path(self) -> Path:
+        return self.root / "index.json"
+
+    def history(self) -> list[dict[str, Any]]:
+        p = self._index_path()
+        if not p.exists():
+            return []
+        return read_json(p)
+
+    def _index_run(self, run: Run) -> None:
+        hist = [h for h in self.history() if h.get("run_id") != run.id]
+        hist.append(
+            {
+                "run_id": run.id,
+                "scenario_id": run.scenario_id,
+                "agent_model": run.agent_model,
+                "started_at": run.started_at,
+                "outcome": run.outcome.value,
+                "failure_class": run.failure_class.value if run.failure_class else None,
+                "steps": run.step_count,
+                "wall_clock": round(run.wall_clock, 3),
+            }
+        )
+        write_json(self._index_path(), hist)
+
+
+def default_store(base: str | Path | None = None) -> TraceStore:
+    root = Path(base) if base else Path.cwd() / "runs"
+    return TraceStore(root)

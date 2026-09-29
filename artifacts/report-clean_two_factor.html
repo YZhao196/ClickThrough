@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean Baseline — clean_two_factor</title>
+<style>
+:root{
+  --accent:#4f46e5;
+  --accent-ink:#3730a3;
+  --accent-soft:#eef2ff;
+  --ink:#111827;
+  --ink-2:#374151;
+  --muted:#6b7280;
+  --faint:#9ca3af;
+  --line:#e5e7eb;
+  --panel:#f9fafb;
+  --warn:#92400e;
+  --warn-bg:#fffbeb;
+  --warn-line:#fde68a;
+  --ok:#065f46;
+  --ok-bg:#ecfdf5;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  color:var(--ink);
+  background:#fff;
+}
+code,kbd,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+main{max-width:1060px;margin:0 auto;padding:0 24px 96px}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-0.01em}
+h2{font-size:18px;margin:40px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:0 0 8px}
+h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-2)}
+.hint{font-weight:400;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
+.empty{color:var(--muted);font-size:13px;font-style:italic}
+.num{font-variant-numeric:tabular-nums}
+.page-head{max-width:1060px;margin:0 auto;padding:32px 24px 8px}
+.subtitle{color:var(--muted);font-size:13px;margin:0 0 12px}
+.goal,.success{margin:0 0 6px;font-size:14px}
+.meta-k{display:inline-block;min-width:0;margin-right:6px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--faint)}
+.caveat{
+  margin:16px 0 0;padding:14px 16px;border:1px solid var(--warn-line);border-left-width:4px;
+  background:var(--warn-bg);color:var(--warn);border-radius:6px;font-size:14px;line-height:1.5;
+}
+.caveat strong{color:#78350f}
+.drift-note{
+  margin:0 0 16px;padding:12px 16px;border:1px solid var(--warn-line);border-left-width:4px;
+  background:var(--warn-bg);color:var(--warn);border-radius:6px;font-size:14px;line-height:1.5;
+}
+.drift-note strong{color:#78350f}
+.drift-note ul{margin:6px 0 0 18px;padding:0}
+/* B. module strip */
+.module-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:12px}
+.module{border:1px solid var(--line);border-radius:8px;padding:14px 16px 12px;background:#fff;min-width:0}
+.module-value{font-size:32px;font-weight:600;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.module-label{font-size:13px;color:var(--muted);margin-top:2px}
+.module-delta{font-size:12px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.module-delta .arrow{margin-right:3px}
+.module-delta .delta-val{color:var(--ink-2);font-weight:600;margin-right:4px}
+.module-delta.empty{font-style:italic;color:var(--faint)}
+.spark{display:block;margin:8px 0 6px}
+.module-denom{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tag{display:inline-block;margin-top:6px;font-size:11px;letter-spacing:0.03em;text-transform:uppercase;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.tag-deterministic{color:#374151;background:#f3f4f6}
+.tag-reviewer{color:var(--accent-ink);background:var(--accent-soft)}
+.tag-judge{color:#7c2d12;background:#fff7ed}
+.module-also{font-size:12px;color:var(--muted);margin-top:6px}
+.module-desc{font-size:12px;color:var(--muted);margin:6px 0 0}
+.per-screen{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}
+.per-screen caption{caption-side:top;text-align:left;font-size:12px;color:var(--muted);padding-bottom:4px}
+.per-screen th,.per-screen td{border-top:1px solid var(--line);padding:4px 6px;text-align:left}
+.per-screen th{color:var(--muted);font-weight:500}
+.per-screen td.num,.per-screen th:nth-child(n+2){text-align:right}
+/* C. findings */
+.finding{border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px;background:#fff}
+.finding[data-status="confirmed"]{border-left:4px solid var(--ok)}
+.finding[data-status="dismissed"]{border-left:4px solid var(--muted)}
+.finding-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
+.rank{color:var(--faint);font-variant-numeric:tabular-nums}
+.sev{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.sev-label{text-transform:uppercase;font-size:11px;letter-spacing:0.05em;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.kind-l{font-weight:600;color:var(--ink-2)}
+.screen-l{color:var(--muted)}
+.recurrence{margin-left:auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7c2d12;background:#fff7ed;border:1px dashed #fdba74;border-radius:3px;padding:1px 6px}
+.finding-summary{margin:10px 0 0;font-size:15px}
+.breakdown{margin:12px 0 0;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.breakdown ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px}
+.breakdown li{display:flex;justify-content:space-between;font-size:12px;border-bottom:1px dotted var(--line);padding:2px 0;break-inside:avoid}
+.breakdown .bk{color:var(--muted)}
+.breakdown .bv{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.finding-meta{margin:12px 0 0;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:12px}
+.finding-meta code{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:1px 5px;color:var(--ink-2)}
+.conf{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-variant-numeric:tabular-nums}
+.evidence{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+@media(max-width:760px){.evidence{grid-template-columns:1fr}.breakdown ul{columns:1}}
+.kind-block{border-top:1px solid var(--line);padding-top:10px}
+.notes{list-style:none;margin:0;padding:0}
+.marker-note{position:relative;padding:5px 0 5px 20px;border-bottom:1px solid var(--line);font-size:13px}
+.marker-note:last-child{border-bottom:0}
+.marker-note .swatch{position:absolute;left:2px;top:10px;width:9px;height:9px;border-radius:50%}
+.marker-note.observed .swatch{background:var(--ink-2);border:1px solid var(--ink-2)}
+.marker-note.inferred .swatch{background:#fff;border:2px dashed var(--accent)}
+.marker-note .k{font-weight:600;color:var(--ink-2)}
+.marker-note.inferred .k{color:var(--accent-ink)}
+.marker-note.weak{opacity:.5}
+.marker-note .d{display:block;color:var(--ink-2)}
+.marker-note .v{font-weight:600;color:var(--accent-ink)}
+.marker-note .sub{display:block;font-size:11px;color:var(--muted)}
+.marker-note .sub.data{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word}
+.marker-note .reasoning{font-style:italic}
+.finding-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.btn{font:inherit;font-size:13px;padding:5px 14px;border-radius:5px;border:1px solid var(--line);background:#fff;cursor:pointer}
+.btn.confirm{border-color:var(--ok);color:var(--ok)}
+.btn.confirm:hover{background:var(--ok-bg)}
+.btn.dismiss{border-color:var(--line);color:var(--muted)}
+.btn.dismiss:hover{background:#f3f4f6}
+.btn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.status{font-size:12px;color:var(--muted)}
+.status-note{font-size:11px;color:var(--faint);margin-left:auto}
+.suppressed{margin-top:18px;border:1px dashed var(--line);border-radius:8px;padding:10px 14px}
+.suppressed summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
+.suppressed .count{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px}
+.sup-list{list-style:none;margin:10px 0 0;padding:0;font-size:12px}
+.sup-list li{padding:5px 0;border-top:1px solid var(--line)}
+.sup-id{font-family:ui-monospace,monospace;color:var(--faint)}
+.sup-kind{font-weight:600;color:var(--ink-2);margin:0 6px}
+.sup-sev{color:var(--muted);margin-right:6px}
+.sup-summary{color:var(--ink-2)}
+.sup-list .sub{display:block;color:var(--muted)}
+/* D. playback */
+.playback-bar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:10px}
+.run-picker{font-size:13px;color:var(--muted)}
+.run-picker select{font:inherit;font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink)}
+.kbd-hint{font-size:12px;color:var(--muted)}
+kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:11px;background:var(--panel)}
+.legend{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:18px;font-size:12px}
+.legend li{display:flex;align-items:center;gap:6px;max-width:520px}
+.legend-d{color:var(--muted)}
+.legend-k{font-weight:600;color:var(--ink-2)}
+.swatch{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.swatch.observed,.swatch.fact{background:var(--ink-2)}
+.swatch.inferred,.swatch.judgment{background:#fff;border:2px dashed var(--accent)}
+.run-view{border:1px solid var(--line);border-radius:8px;padding:16px}
+.run-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;font-size:13px;color:var(--muted)}
+.run-head .rid{font-weight:600;color:var(--ink)}
+.player-wrap{margin:12px 0}
+video.player{width:100%;max-height:420px;background:#000;border-radius:6px;display:block}
+.no-video{border:1px dashed var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.no-video .mode{font-size:12px;color:var(--warn);margin:0 0 8px}
+.screen-text{margin:0;max-height:280px;overflow:auto;font-size:12px;white-space:pre-wrap;color:var(--ink-2)}
+.step-shot{display:block;margin:10px 0 0;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.timeline{margin:16px 0 6px}
+.tl-track{position:relative;height:30px;border-left:1px solid var(--line);border-right:1px solid var(--line);background:var(--panel);border-radius:4px}
+.tl-episodes{position:relative;height:16px;margin-top:4px}
+.tl-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:2px}
+.tl-marker{position:absolute;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;padding:0;border-radius:50%;background:#fff;border:2px solid var(--ink-2);cursor:pointer}
+.tl-marker.fact{background:var(--ink-2);border-color:var(--ink-2)}
+.tl-marker.judgment{background:#fff;border:2px dashed var(--accent)}
+.tl-marker.weak{opacity:.45;width:11px;height:11px}
+.tl-marker[aria-current="true"]{outline:2px solid var(--accent-ink);outline-offset:2px}
+.ep-bar{position:absolute;top:0;height:14px;border-radius:3px;cursor:pointer}
+.ep-bar.structural{background:var(--accent);opacity:.85}
+.ep-bar.idiosyncratic{background:#d1d5db}
+.ep-bar[aria-current="true"]{outline:2px solid var(--ink)}
+.swim-ep{position:absolute;top:0;height:14px;border-radius:3px}
+.swim-ep.structural{background:var(--accent);opacity:.85}
+.swim-ep.idiosyncratic{background:#d1d5db}
+.episode-panel,.step-panel{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:3px 12px;margin:0}
+.kv dt{color:var(--muted);font-size:12px}
+.kv dd{margin:0;color:var(--ink-2);font-variant-numeric:tabular-nums;word-break:break-word}
+.trace-panel{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.trace-list{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+.trace-step{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}
+.trace-step:hover{background:var(--panel)}
+.trace-step[aria-current="true"]{background:var(--accent-soft)}
+.trace-step .idx{color:var(--faint);font-variant-numeric:tabular-nums;width:32px;flex:none}
+.trace-step .act{font-weight:600;color:var(--ink-2);width:72px;flex:none}
+.trace-step .tgt{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trace-step .dots{display:flex;gap:3px;flex:none}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.dot.fact{background:var(--ink-2)}
+.dot.judgment{background:#fff;border:2px dashed var(--accent);width:9px;height:9px}
+.dot.weak{opacity:.45}
+.dom-delta{font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.infra{margin-top:18px;border:1px dashed var(--warn-line);background:var(--warn-bg);border-radius:8px;padding:12px 14px}
+.infra ul{list-style:none;margin:0;padding:0;font-size:12px}
+.infra li{padding:3px 0}
+.infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
+/* E. swimlane */
+.swimlane{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.lane-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px}
+.lane-row{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+.lane-label{font-size:12px;min-width:0}
+.lane-run{display:block;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane-sub{display:block;color:var(--muted);font-size:11px}
+.lane-track{position:relative;height:22px;background:var(--panel);border-radius:4px}
+.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
+.lane-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.legend-item{display:flex;align-items:center;gap:6px}
+.swatch.structural{background:var(--accent);border-radius:2px;width:14px;height:10px}
+.swatch.idiosyncratic{background:#d1d5db;border-radius:2px;width:14px;height:10px}
+.swatch.np{background:var(--warn);width:3px;height:12px;border-radius:0}
+.lane-note{font-size:12px;color:var(--muted);margin:10px 0 0}
+.visits{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.visits ul{list-style:none;margin:0;padding:0;font-size:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 16px}
+.visits li{display:flex;justify-content:space-between;border-bottom:1px dotted var(--line);padding:2px 0}
+.visits .num{color:var(--muted)}
+/* F. routes */
+.routes-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:760px){.routes-grid{grid-template-columns:1fr}}
+.chain{list-style:none;margin:0;padding:0}
+.chain li{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:6px;background:var(--panel)}
+.chain-title{display:block;font-weight:600;color:var(--ink-2)}
+.chain-ref{display:block;font-size:11px;color:var(--faint);font-family:ui-monospace,monospace}
+.callout{margin:16px 0 0;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--accent-soft);font-size:13px;color:var(--ink-2)}
+.callout.diverges{border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)}
+.frictions{margin-top:16px;border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.frictions ul{list-style:none;margin:0;padding:0;font-size:13px}
+.frictions li{padding:5px 0;border-top:1px solid var(--line)}
+.sf-screen{font-weight:600;color:var(--ink-2);margin-right:8px;font-family:ui-monospace,monospace;font-size:12px}
+.sf-desc{color:var(--ink-2)}
+/* index */
+.scenario-list{list-style:none;margin:0;padding:0}
+.scenario{display:grid;grid-template-columns:220px 160px 1fr auto auto;gap:14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+@media(max-width:820px){.scenario{grid-template-columns:1fr}}
+.scenario-link{font-weight:600;color:var(--accent-ink);text-decoration:none}
+.scenario-link:hover{text-decoration:underline}
+.scenario-app,.scenario-runs{color:var(--muted)}
+.scenario-goal{color:var(--ink-2)}
+.scenario-links a{color:var(--muted);font-size:12px}
+a{color:var(--accent-ink)}
+/* live view */
+.watch-banner{margin-top:8px;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--accent-soft)}
+.watch-banner h2{margin:0 0 6px;border:0;padding:0;font-size:15px}
+.watch-banner p{margin:0;font-size:14px}
+.watch-list{list-style:none;margin:0;padding:0}
+.watch-row{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
+.watch-meta{color:var(--muted);font-size:12px}
+.watch-live{width:8px;height:8px;border-radius:50%;background:#16a34a;display:inline-block;flex:none}
+.live-status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--panel);font-size:13px;color:var(--ink-2)}
+.live-report{margin:12px 0 0;font-size:13px}
+</style>
+</head>
+<body>
+<header class="page-head">
+<h1>Clean Baseline</h1>
+<p class="subtitle">scenario clean_two_factor · tenant pilot-northwind · cohort scripted-strong on simulated</p>
+<p class="goal"><span class="meta-k">goal</span> Enable two-factor authentication.</p>
+<p class="success"><span class="meta-k">success condition</span> Two-factor authentication is enabled.</p>
+<div class="caveat" role="note"><strong>What these figures are.</strong> These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.</div>
+</header>
+<main>
+<section id="modules"><h2>Statistics <span class="hint">every figure shows its denominator and its provenance</span></h2>
+
+<div class="module-strip"><article class="module"><div class="module-value">0%</div><div class="module-label">Comprehension failure rate (proxy)</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">0 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of §3, not that question itself.</p><table class="per-screen"><caption>Per-screen failure</caption><thead><tr><th>Screen</th><th>Runs failing</th><th>Runs visiting</th><th>Rate</th></tr></thead><tbody><tr><td>Acme</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr><tr><td>Settings</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr></tbody></table></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary clicks</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><div class="module-also">minimal actions: 2</div><p class="module-desc">Median clicks per run beyond the minimal path source and routing permit.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary screens</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><p class="module-desc">Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.</p></article><article class="module"><div class="module-value">100%</div><div class="module-label">Task success rate</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs reaching the goal, across N.</p></article><article class="module"><div class="module-value">2</div><div class="module-label">Median steps to goal</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">all runs median: 2.0 · minimal actions: 2</div><p class="module-desc">Median steps against the minimal action count routing permits.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Error encounters</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">recovered: 0 · unrecovered: 0 · validation: 0 · console: 0 · network: 0</div><p class="module-desc">Console, network, and validation errors, with recovery rate.</p></article><article class="module"><div class="module-value">8</div><div class="module-label">Runs analysed</div><div class="module-delta" title="Change against the previous recorded run group"><span class="delta-word">unchanged vs previous run</span></div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><polyline points="3.0,27.0 15.6,27.0 28.2,27.0 40.8,27.0 53.4,27.0 66.0,27.0 78.6,27.0 91.2,27.0 103.8,27.0 116.4,27.0 129.0,27.0" fill="none" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="129.0" cy="27.0" r="2.6" fill="#4f46e5"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">infra failures: 0</div><p class="module-desc">Runs entering application metrics. Infrastructure failures are counted separately and excluded.</p></article></div>
+</section>
+<section id="findings"><h2>Ranked findings <span class="hint">ordered by severity, composed from facts and decomposed judgments — never a single model score (§8.2)</span></h2>
+<p class="empty">No findings crossed the surface floor for this scenario.</p><details class="suppressed"><summary>Show suppressed <span class="count">0</span> <span class="hint">retained for calibration training, not surfaced as findings; shown so nothing is hidden</span></summary><ul class="sup-list"><li class="empty">none</li></ul></details>
+</section>
+<section id="playback"><h2>Annotated playback <span class="hint">what the model did, step by step</span></h2>
+<div class="playback-bar"><label class="run-picker">Run <select id="run-select"><option value="clean_two_factor-scripted-strong-simulated-00">clean_two_factor-scripted-strong-simulated-00 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-01">clean_two_factor-scripted-strong-simulated-01 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-02">clean_two_factor-scripted-strong-simulated-02 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-03">clean_two_factor-scripted-strong-simulated-03 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-04">clean_two_factor-scripted-strong-simulated-04 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-05">clean_two_factor-scripted-strong-simulated-05 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-06">clean_two_factor-scripted-strong-simulated-06 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-07">clean_two_factor-scripted-strong-simulated-07 · scripted-strong · goal_reached · 2 steps</option></select></label><span class="kbd-hint">Press <kbd>[</kbd> and <kbd>]</kbd> to move between episodes</span></div><ul class="legend"><li><span class="swatch observed" aria-hidden="true"></span><span class="legend-k">observed</span> <span class="legend-d">Observed. Derived deterministically from the trace and recomputable from it; take it as observed.</span></li><li><span class="swatch inferred" aria-hidden="true"></span><span class="legend-k">inferred</span> <span class="legend-d">Inferred. Produced by a model, shown with its confidence; you are taking this on trust.</span></li></ul><div id="run-view" class="run-view"><p class="empty">Select a run to review what the model did.</p></div>
+</section>
+<section id="swimlane"><h2>Recurrence swimlane <span class="hint">structural versus idiosyncratic, one lane per run</span></h2>
+<div class="swimlane"><div class="lane-axis"><span>step 0</span><span>step 2</span></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-00</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-01</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-02</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-03</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-04</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-05</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-06</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-07</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-legend"><span class="legend-item"><span class="swatch structural" aria-hidden="true"></span>structural — recurs in at least 60% of lanes, attributable to the application</span><span class="legend-item"><span class="swatch idiosyncratic" aria-hidden="true"></span>idiosyncratic — one lane, most likely agent error</span><span class="legend-item"><span class="swatch np" aria-hidden="true"></span>a step that made no progress</span></div><p class="lane-note">Computed from deterministic clustering of the traces. No model participates in this view, which is what makes it the most defensible component in the report (§8.4).</p><div class="visits"><h4>Screen visits</h4><ul><li><span>Two-factor authentication enabled</span><span class="num">8 of 8 runs</span></li><li><span>Acme</span><span class="num">8 of 8 runs</span></li><li><span>Settings</span><span class="num">8 of 8 runs</span></li></ul></div></div>
+</section>
+<section id="routes"><h2>Routes <span class="hint">the necessary path against the attempted path</span></h2>
+<div class="routes-grid"><div class="route-col"><h3>Necessary route <span class="hint">from source and routing — what is possible and minimal</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div><div class="route-col"><h3>Modal route <span class="hint">what agents actually attempted, unprompted</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div></div><div class="callout">The modal route matches the necessary route so far. That is a discoverability observation, not proof of clarity (§4.1).</div><div class="frictions"><h4>Declared intentional friction</h4><p class="empty">None declared for this scenario.</p></div>
+</section>
+</main>
+<script type="application/json" id="report-data">{"scenario":{"id":"clean_two_factor","tenant_id":"pilot-northwind","goal":"Enable two-factor authentication.","success_condition":"Two-factor authentication is enabled.","app":"clean_baseline","app_name":"Clean Baseline","agent_model":"scripted-strong","substrate":"simulated","repo_ref":null,"sanctioned_frictions":[]},"caveat":"These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.","modules":[{"key":"comprehension_failure_rate","label":"Comprehension failure rate (proxy)","value":0.0,"format":"percent","delta":0.0,"history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"provenance":"deterministic","denominator":8,"numerator":0,"also":[],"description":"Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of \u00a73, not that question itself.","per_screen":{"home":{"title":"Acme","runs_failing":0,"runs_visiting":8,"rate":0.0},"settings":{"title":"Settings","runs_failing":0,"runs_visiting":8,"rate":0.0}}},{"key":"unnecessary_clicks","label":"Unnecessary clicks","value":0.0,"format":"number","delta":0.0,"history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":["minimal actions: 2"],"description":"Median clicks per run beyond the minimal path source and routing permit.","per_screen":null},{"key":"unnecessary_screens","label":"Unnecessary screens","value":0.0,"format":"number","delta":0.0,"history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":[],"description":"Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.","per_screen":null},{"key":"task_success_rate","label":"Task success rate","value":1.0,"format":"percent","delta":0.0,"history":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],"provenance":"deterministic","denominator":8,"numerator":8,"also":[],"description":"Runs reaching the goal, across N.","per_screen":null},{"key":"median_steps_to_goal","label":"Median steps to goal","value":2.0,"format":"number","delta":0.0,"history":[2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["all runs median: 2.0","minimal actions: 2"],"description":"Median steps against the minimal action count routing permits.","per_screen":null},{"key":"error_encounters","label":"Error encounters","value":0,"format":"number","delta":0,"history":[0,0,0,0,0,0,0,0,0,0,0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["recovered: 0","unrecovered: 0","validation: 0","console: 0","network: 0"],"description":"Console, network, and validation errors, with recovery rate.","per_screen":null},{"key":"runs_analysed","label":"Runs analysed","value":8,"format":"number","delta":0,"history":[8,8,8,8,8,8,8,8,8,8,8],"provenance":"deterministic","denominator":8,"numerator":null,"also":["infra failures: 0"],"description":"Runs entering application metrics. Infrastructure failures are counted separately and excluded.","per_screen":null}],"findings":[],"suppressed":[],"routes":{"necessary":["home","settings","done"],"necessary_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"modal":["home","settings","done"],"modal_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"diverges":false},"runs":[{"id":"clean_two_factor-scripted-strong-simulated-00","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-01","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-02","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-03","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-04","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-05","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-06","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-07","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]}],"swimlane":{"lanes":[{"run_id":"clean_two_factor-scripted-strong-simulated-00","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-01","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-02","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-03","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-04","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-05","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-06","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-07","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]}],"structural_threshold":0.6,"screen_visits":{"settings":8,"home":8,"done":8},"n_runs":8},"screen_titles":{"home":"Acme","settings":"Settings","done":"Two-factor authentication enabled"},"legend":{"fact":"Observed. Derived deterministically from the trace and recomputable from it; take it as observed.","judgment":"Inferred. Produced by a model, shown with its confidence; you are taking this on trust."}}</script>
+<script>
+(function () {
+  "use strict";
+
+  var dataEl = document.getElementById("report-data");
+  if (!dataEl) { return; }
+  var blob;
+  try { blob = JSON.parse(dataEl.textContent); } catch (err) { return; }
+
+  var runs = blob.runs || [];
+  var appRuns = runs.filter(function (r) { return !r.excluded; });
+  var stepCaches = {};
+  var screenCache = {};
+
+  var state = {
+    runId: appRuns.length ? appRuns[0].id : null,
+    step: null,
+    episode: 0
+  };
+
+  var selectEl = document.getElementById("run-select");
+  var viewEl = document.getElementById("run-view");
+  if (!viewEl) { return; }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function numText(v) {
+    if (typeof v !== "number" || !isFinite(v)) { return v === undefined || v === null ? "not available" : String(v); }
+    if (Math.abs(v - Math.round(v)) < 1e-9) { return String(Math.round(v)); }
+    return String(Math.round(v * 10000) / 10000);
+  }
+
+  function getRun(id) {
+    for (var i = 0; i < runs.length; i++) { if (runs[i].id === id) { return runs[i]; } }
+    return null;
+  }
+  function stepAt(run, index) {
+    var trace = run.trace || [];
+    for (var i = 0; i < trace.length; i++) { if (trace[i].index === index) { return trace[i]; } }
+    return null;
+  }
+  function markerKind(step) {
+    var hasJ = (step.judgments || []).length > 0;
+    var hasF = (step.facts || []).length > 0;
+    var weak = hasF && (step.facts || []).every(function (f) { return f.weak; }) && !hasJ;
+    return { cls: hasJ ? "judgment" : (hasF ? "fact" : "plain"), weak: weak };
+  }
+
+  function render() {
+    var run = getRun(state.runId);
+    clear(viewEl);
+    if (!run) {
+      viewEl.appendChild(el("p", "empty", "No run selected."));
+      return;
+    }
+    state.step = null;
+    state.episode = 0;
+
+    var head = el("div", "run-head");
+    head.appendChild(el("span", "rid", run.id));
+    head.appendChild(el("span", null, run.agent_model || "model not recorded"));
+    head.appendChild(el("span", null, "outcome: " + (run.outcome || "not available")));
+    head.appendChild(el("span", null, (run.steps || 0) + " steps"));
+    head.appendChild(el("span", null, "wall clock " + numText(run.wall_clock) + "s"));
+    if (run.final_screen) { head.appendChild(el("span", null, "ended on " + run.final_screen)); }
+    viewEl.appendChild(head);
+
+    viewEl.appendChild(buildPlayer(run));
+    viewEl.appendChild(buildTimeline(run));
+    viewEl.appendChild(buildEpisodePanel(run));
+    var stepPanel = el("div", "step-panel");
+    stepPanel.id = "step-panel";
+    viewEl.appendChild(stepPanel);
+    viewEl.appendChild(buildTrace(run));
+
+    if ((run.trace || []).length) { selectStep(run.trace[0].index); }
+  }
+
+  function buildPlayer(run) {
+    var wrap = el("div", "player-wrap");
+    if (run.video_ref) {
+      var video = el("video", "player");
+      video.controls = true;
+      video.preload = "metadata";
+      video.src = "/artifact?ref=" + encodeURIComponent(run.video_ref);
+      wrap.appendChild(video);
+      wrap._video = video;
+    } else {
+      var box = el("div", "no-video");
+      box.appendChild(el("p", "mode", "rendered screen text (no video captured)"));
+      box.appendChild(el("p", "empty", "This substrate produced no video for this run. What is shown below is the screen text the model was given, fetched from the trace store — it is not a video, and it is labelled as what it is."));
+      var pre = el("pre", "screen-text", "Select a step to load its rendered screen text.");
+      box.appendChild(pre);
+      wrap.appendChild(box);
+      wrap._pre = pre;
+    }
+    // Pixels, when a real browser produced them. Kept separate from the video
+    // and the screen text so the three are never confused for one another: the
+    // video shows what the model did, the image shows what it was shown, and
+    // the text is the substrate that has neither (§8.3).
+    var shot = el("img", "step-shot");
+    shot.alt = "The screen the model was shown at the selected step.";
+    shot.hidden = true;
+    wrap.appendChild(shot);
+    wrap._shot = shot;
+    return wrap;
+  }
+
+  function buildTimeline(run) {
+    var wrap = el("div", "timeline");
+    var trace = run.trace || [];
+    var maxStep = 1;
+    trace.forEach(function (s) { if (s.index + 1 > maxStep) { maxStep = s.index + 1; } });
+
+    var track = el("div", "tl-track");
+    track.id = "tl-track";
+    trace.forEach(function (step) {
+      var kind = markerKind(step);
+      var cls = "tl-marker " + kind.cls + (kind.weak ? " weak" : "");
+      var b = el("button", cls);
+      b.type = "button";
+      b.setAttribute("data-step", String(step.index));
+      var label = "Step " + step.index + ", " + (step.action || "action") + ", " + kind.cls + " marker";
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.style.left = ((step.index + 0.5) / maxStep * 100) + "%";
+      b.addEventListener("click", function () { selectStep(step.index); });
+      track.appendChild(b);
+    });
+    wrap.appendChild(track);
+
+    var eps = el("div", "tl-episodes");
+    eps.id = "tl-episodes";
+    (run.episodes || []).forEach(function (ep, i) {
+      if (ep.first_step === null || ep.last_step === null) { return; }
+      var bar = el("button", "ep-bar structural");
+      bar.type = "button";
+      bar.setAttribute("data-episode", String(i));
+      var left = ep.first_step / maxStep * 100;
+      var width = Math.max(1.5, (ep.last_step - ep.first_step + 1) / maxStep * 100);
+      bar.style.left = left + "%";
+      bar.style.width = width + "%";
+      var title = "Episode " + (i + 1) + ": " + (ep.summary || "friction episode");
+      bar.title = title;
+      bar.setAttribute("aria-label", title);
+      bar.addEventListener("click", function () { selectEpisode(i); });
+      eps.appendChild(bar);
+    });
+    wrap.appendChild(eps);
+
+    var axis = el("div", "tl-axis");
+    axis.appendChild(el("span", null, "step 0"));
+    axis.appendChild(el("span", null, "step " + (maxStep - 1)));
+    wrap.appendChild(axis);
+    return wrap;
+  }
+
+  function buildEpisodePanel(run) {
+    var panel = el("div", "episode-panel");
+    panel.id = "episode-panel";
+    fillEpisodePanel(run, panel);
+    return panel;
+  }
+
+  function fillEpisodePanel(run, panel) {
+    clear(panel);
+    var episodes = run.episodes || [];
+    if (!episodes.length) {
+      panel.appendChild(el("p", "empty", "No friction episodes segmented for this run."));
+      return;
+    }
+    var i = state.episode;
+    if (i < 0 || i >= episodes.length) { i = 0; state.episode = 0; }
+    var ep = episodes[i];
+    var h = el("h4", null, "Episode " + (i + 1) + " of " + episodes.length);
+    panel.appendChild(h);
+    panel.appendChild(el("p", "finding-summary", ep.summary || "not available"));
+    var dl = el("dl", "kv");
+    [["steps", ep.first_step + "–" + ep.last_step],
+     ["severity", numText(ep.severity)],
+     ["fact kinds", (ep.fact_kinds || []).join(", ") || "none"],
+     ["judgment kinds", (ep.judgment_kinds || []).join(", ") || "none"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(el("p", "hint", "Press [ and ] to move between episodes."));
+  }
+
+  function buildTrace(run) {
+    var wrap = el("div", "trace-panel");
+    wrap.appendChild(el("h4", null, "Trace"));
+    var list = el("ul", "trace-list");
+    (run.trace || []).forEach(function (step) {
+      var li = el("li", "trace-step");
+      li.setAttribute("data-step", String(step.index));
+      li.appendChild(el("span", "idx", step.index));
+      li.appendChild(el("span", "act", step.action || ""));
+      var target = step.believed_label || step.target || step.text || "";
+      li.appendChild(el("span", "tgt", target));
+      var dots = el("span", "dots");
+      var kind = markerKind(step);
+      if ((step.facts || []).length) {
+        dots.appendChild(el("span", "dot fact" + (kind.weak ? " weak" : "")));
+      }
+      if ((step.judgments || []).length) { dots.appendChild(el("span", "dot judgment")); }
+      li.appendChild(dots);
+      li.addEventListener("click", function () { selectStep(step.index); });
+      list.appendChild(li);
+    });
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function selectStep(index) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var step = stepAt(run, index);
+    if (!step) { return; }
+    state.step = index;
+
+    var markers = document.querySelectorAll(".tl-marker");
+    for (var i = 0; i < markers.length; i++) {
+      markers[i].setAttribute("aria-current", String(markers[i].getAttribute("data-step") === String(index)));
+    }
+    var rows = document.querySelectorAll(".trace-step");
+    for (var j = 0; j < rows.length; j++) {
+      rows[j].setAttribute("aria-current", String(rows[j].getAttribute("data-step") === String(index)));
+    }
+
+    var panel = document.getElementById("step-panel");
+    if (panel) { fillStepPanel(step, panel); }
+
+    var wrap = viewEl.querySelector(".player-wrap");
+    if (wrap && wrap._video && step.video_offset !== null && step.video_offset !== undefined) {
+      try { wrap._video.currentTime = step.video_offset; } catch (err) { /* seeking may not be ready yet */ }
+    }
+    if (wrap && wrap._pre) {
+      loadScreenText(step, wrap._pre);
+    }
+    if (wrap && wrap._shot) {
+      if (step.screenshot_png) {
+        wrap._shot.hidden = false;
+        wrap._shot.src = "/artifact?ref=" + encodeURIComponent(step.screenshot_png);
+      } else {
+        wrap._shot.hidden = true;
+        wrap._shot.removeAttribute("src");
+      }
+    }
+  }
+
+  function fillStepPanel(step, panel) {
+    clear(panel);
+    panel.appendChild(el("h4", null, "Step " + step.index));
+    var delta = step.dom_delta || {};
+    var deltaText = "added " + numText(delta.added) + ", removed " + numText(delta.removed) +
+      ", changed " + numText(delta.changed) + (delta.url_changed ? ", url changed" : "");
+    var dl = el("dl", "kv");
+    [["action", step.action || "not available"],
+     ["target", step.target || "not available"],
+     ["believed label", step.believed_label || "not available"],
+     ["typed text", step.text || "not available"],
+     ["screen", step.screen_title || step.screen_ref || "not available"],
+     ["dom delta", deltaText],
+     ["error", step.error || "none"],
+     ["hit target missed", step.hit_target_missed ? "yes" : "no"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(notesBlock("Observed", "facts", step.facts || []));
+    panel.appendChild(notesBlock("Inferred", "judgments", step.judgments || []));
+  }
+
+  function notesBlock(title, kind, items) {
+    var block = el("div", "kind-block " + kind);
+    block.appendChild(el("h4", null, title + (kind === "facts"
+      ? " — deterministic, no confidence"
+      : " — model output, confidence shown")));
+    if (!items.length) {
+      block.appendChild(el("p", "empty", "none on this step"));
+      return block;
+    }
+    var ul = el("ul", "notes");
+    items.forEach(function (item) {
+      var weak = !!item.weak;
+      var cls = "marker-note " + (kind === "facts" ? "observed" : "inferred") + (weak ? " weak" : "");
+      var li = el("li", cls);
+      li.appendChild(el("span", "swatch"));
+      li.appendChild(el("span", "k", item.kind || ""));
+      if (item.value !== undefined && item.value !== null) {
+        li.appendChild(el("span", "v", " " + item.value));
+      }
+      if (typeof item.confidence === "number") {
+        li.appendChild(el("span", "conf", "confidence " + item.confidence.toFixed(2)));
+      }
+      li.appendChild(el("span", "sub",
+        item.detail || item.model_identity || (weak ? "weak signal — demoted" : "")));
+      ul.appendChild(li);
+    });
+    block.appendChild(ul);
+    return block;
+  }
+
+  function loadScreenText(step, pre) {
+    var ref = step.screen_text || "";
+    if (!ref) {
+      pre.textContent = "No rendered screen text was recorded for this step.";
+      return;
+    }
+    if (screenCache[ref] !== undefined) { pre.textContent = screenCache[ref]; return; }
+    pre.textContent = "Loading " + ref + " …";
+    fetch("/artifact?ref=" + encodeURIComponent(ref))
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.text();
+      })
+      .then(function (text) {
+        screenCache[ref] = text;
+        pre.textContent = text;
+      })
+      .catch(function (err) {
+        pre.textContent = "Could not load " + ref + " (" + err.message + ").";
+      });
+  }
+
+  function selectEpisode(i) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var episodes = run.episodes || [];
+    if (!episodes.length) { return; }
+    state.episode = Math.max(0, Math.min(i, episodes.length - 1));
+    var ep = episodes[state.episode];
+
+    var bars = viewEl.querySelectorAll(".ep-bar");
+    for (var k = 0; k < bars.length; k++) {
+      bars[k].setAttribute("aria-current", String(bars[k].getAttribute("data-episode") === String(state.episode)));
+    }
+    var panel = document.getElementById("episode-panel");
+    if (panel) { fillEpisodePanel(run, panel); }
+    if (ep.first_step !== null && ep.first_step !== undefined) { selectStep(ep.first_step); }
+  }
+
+  if (selectEl) {
+    selectEl.addEventListener("change", function () {
+      state.runId = selectEl.value;
+      render();
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest(".btn[data-verdict]") : null;
+    if (!btn) { return; }
+    var findingId = btn.getAttribute("data-finding-id");
+    var verdict = btn.getAttribute("data-verdict");
+    var card = document.getElementById("finding-" + findingId);
+    var status = document.querySelector('[data-status-for="' + findingId + '"]');
+    btn.disabled = true;
+    fetch("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finding_id: findingId, verdict: verdict })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      btn.disabled = false;
+      if (!result.ok) {
+        if (status) { status.textContent = "could not save: " + (result.body.error || "unknown error"); }
+        return;
+      }
+      if (status) { status.textContent = "status: " + result.body.verdict + " (saved)"; }
+      if (card) {
+        card.setAttribute("data-status", result.body.verdict);
+        var others = card.querySelectorAll(".btn[data-verdict]");
+        for (var i = 0; i < others.length; i++) {
+          others[i].setAttribute("aria-pressed", String(others[i] === btn));
+        }
+      }
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (status) { status.textContent = "could not save: " + err.message; }
+    });
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (!viewEl || !getRun(state.runId)) { return; }
+    var tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return; }
+    if (ev.key === "]" ) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "[") { ev.preventDefault(); selectEpisode(state.episode - 1); }
+    else if (ev.key === "ArrowRight" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "ArrowLeft" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode - 1); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

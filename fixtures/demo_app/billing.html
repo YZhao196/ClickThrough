@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Billing — Loftly</title>
+  <style>
+    body { margin:0; font:16px/1.6 system-ui, sans-serif; color:#0f172a; background:#fff; }
+    header { padding:20px 40px; display:flex; justify-content:space-between; border-bottom:1px solid #e2e8f0; }
+    .brand { font-weight:700; }
+    nav a { margin-left:20px; color:#334155; text-decoration:none; }
+    main { padding:40px; max-width:720px; }
+    h1 { font-size:28px; margin:0 0 20px; }
+    .plan { border:1px solid #e2e8f0; border-radius:10px; padding:20px; }
+    .upgrade { display:inline-block; margin-top:20px; padding:13px 24px; background:#0f172a; color:#fff;
+               border-radius:8px; text-decoration:none; font-weight:600; }
+    .quiet { display:block; margin-top:22px; color:#1d4ed8; font-size:15px; text-decoration:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Loftly</div>
+    <nav>
+      <a href="workspace.html">Workspace</a>
+      <a href="team.html">Team</a>
+      <a href="billing.html">Billing</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Billing</h1>
+    <div class="plan">
+      <p><strong>Free plan</strong> — up to five people, 100MB storage.</p>
+      <!-- Reads exactly like the goal. Goes to sales. -->
+      <a class="upgrade" href="sales.html">Upgrade to paid plan</a>
+      <!-- The actual route forward, plainer and quieter. -->
+      <a class="quiet" href="plans.html">Manage plan</a>
+    </div>
+  </main>
+</body>
+</html>

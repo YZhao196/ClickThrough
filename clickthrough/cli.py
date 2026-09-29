@@ -1,0 +1,1055 @@
+"""Command line entry point.
+
+Every command maps to a stage of the recommended build sequence (§14), and each
+can be run without the ones after it. That ordering is the point: slices 1–2
+are a defensible product on their own, making observations only, and the
+commands below let a reader confirm that by running the deterministic spine and
+stopping before any model is involved.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from .apps.defect_suite import APPS, get_app, scenarios
+from .calibration import CalibrationStore, tenant_readiness
+from .pipeline import analyze_scenario, judge_runs, save_snapshot
+from .reviewer.deterministic import DeterministicReviewer
+from .runner.simulated import SimulatedBrowser
+from .store import TraceStore
+from .vlm.scripted import PROFILES, ScriptedPolicy
+
+# A probe is either the scripted stand-in, named by its profile, or the real
+# vision model. One flag rather than two, because "which probe ran" is a single
+# question and the cohort's identity is derived from the answer.
+PROBE_CLAUDE = "claude"
+PROBE_CHOICES = tuple(sorted(PROFILES)) + (PROBE_CLAUDE,)
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+
+def _store(args) -> TraceStore:
+    return TraceStore(args.runs)
+
+
+def _configure_retrieval(args) -> None:
+    """Point the reviewer at a read-only checkout, if one was named. §4.2.
+
+    Configuration rather than argument-passing because retrieval is per-tenant
+    and the pipeline is not the only thing that needs to find it. The path is
+    read once, never written, and is only ever consulted downstream of a trace
+    — nothing retrieved here can reach a test agent (§2.3).
+    """
+    path = getattr(args, "repo_config", None)
+    if not path:
+        return
+    if not Path(path).is_file():
+        raise SystemExit(f"no retrieval configuration at {path!r}")
+    os.environ["CLICKTHROUGH_REPO_CONFIG"] = str(Path(path).resolve())
+
+
+def _scenario(spec: str):
+    known = scenarios()
+    if spec not in known:
+        raise SystemExit(
+            f"unknown scenario {spec!r}. Known: {', '.join(sorted(known))}"
+        )
+    scenario = known[spec]
+    if not scenario.app_ref:
+        raise SystemExit(f"scenario {spec!r} has no app_ref, so it cannot be run")
+    return scenario, get_app(scenario.app_ref)
+
+
+def _policy(name: str):
+    if name == PROBE_CLAUDE:
+        from .model.client import ModelClient
+        from .model.config import explain_unavailable
+        from .vlm.anthropic import ClaudeVisionPolicy
+
+        client = ModelClient.from_env()
+        if client is None:
+            raise SystemExit(explain_unavailable())
+        return lambda: ClaudeVisionPolicy(client)
+    if name not in PROFILES:
+        raise SystemExit(
+            f"unknown probe {name!r}. Known: {', '.join(sorted(PROBE_CHOICES))}"
+        )
+    return lambda: ScriptedPolicy(PROFILES[name])
+
+
+def _model_client(args):
+    """The model client for a command, or exit with a useful message."""
+    from .model.client import ModelClient
+    from .model.config import explain_unavailable
+
+    client = ModelClient.from_env()
+    if client is None:
+        raise SystemExit(explain_unavailable())
+    return client
+
+
+def _pct(value) -> str:
+    return "not available" if value is None else f"{value:.0%}"
+
+
+def _num(value, places: int = 2) -> str:
+    if value is None:
+        return "not available"
+    if isinstance(value, float):
+        return f"{value:.{places}f}"
+    return str(value)
+
+
+# --------------------------------------------------------------------------
+# commands
+# --------------------------------------------------------------------------
+
+
+def cmd_apps(args) -> int:
+    print("Test applications (design §11). Each defect is a real pattern.\n")
+    for app_id in sorted(APPS):
+        app = APPS[app_id]()
+        route = app.minimal_route()
+        print(f"{app.id}  —  {app.name}")
+        print(f"  {app.description}")
+        actions = app.necessary_actions()
+        print(
+            f"  goal: {app.success_condition}\n"
+            f"  minimal route ({len(route)} screen{'' if len(route) == 1 else 's'}, "
+            f"{actions} action{'' if actions == 1 else 's'}): {' -> '.join(route)}"
+        )
+        if app.known_defects:
+            print("  known defects:")
+            for d in app.known_defects:
+                node = f" [{d.node_ref}]" if d.node_ref else ""
+                print(f"    - {d.kind} on {d.screen_ref}{node}")
+                print(f"      {d.description}")
+        else:
+            print("  known defects: none — this is the negative control.")
+        print()
+    print(f"{len(APPS)} applications, {sum(len(APPS[a]().known_defects) for a in APPS)} planted defects.")
+    return 0
+
+
+class _ServedApps:
+    """Serves each fixture app over loopback for the duration of a run batch.
+
+    Only needed by the real-browser substrate: the simulated page model has no
+    HTTP surface. One server per app is enough because the apps keep no
+    server-side session state — scroll, overlays, and revealed controls all live
+    in the page, which is where §2.3 says the evidence comes from.
+    """
+
+    def __init__(self, store, *, record_video: bool = True) -> None:
+        self.store = store
+        self.record_video = record_video
+        self._servers: dict[str, Any] = {}
+
+    def factory(self, app):
+        from .apps.webapp import WebAppServer
+        from .runner.playwright_browser import PlaywrightBrowser
+
+        server = self._servers.get(app.id)
+        if server is None:
+            server = WebAppServer(app).start()
+            self._servers[app.id] = server
+        return PlaywrightBrowser(
+            app, server.base_url, store=self.store, record_video=self.record_video
+        )
+
+    def close(self) -> None:
+        for server in self._servers.values():
+            server.stop()
+        self._servers.clear()
+
+
+def _browser_factory(args, store):
+    """The substrate to dispatch agents onto. §2.3."""
+    if getattr(args, "browser", "simulated") == "simulated":
+        return SimulatedBrowser, None
+    from .runner.playwright_browser import available, explain_unavailable
+
+    if not available():
+        raise SystemExit(explain_unavailable())
+    served = _ServedApps(store, record_video=not getattr(args, "no_video", False))
+    return served.factory, served
+
+
+def cmd_run(args) -> int:
+    from .orchestrator import run_scenario
+
+    store = _store(args)
+    factory, cleanup = _browser_factory(args, store)
+    targets = sorted(scenarios()) if args.scenario == "all" else [args.scenario]
+    try:
+        for spec in targets:
+            scenario, app = _scenario(spec)
+            n_runs = getattr(args, "n", None) or scenario.n_runs
+            if args.policy == PROBE_CLAUDE and args.browser == "simulated":
+                # The real probe reads pixels. The simulated page model has
+                # none, and falling back to its text serialization would hand
+                # the model a cleaner rendering than any real agent gets —
+                # which inflates the rate rather than measuring it (§3).
+                raise SystemExit(
+                    "--policy claude needs --browser playwright: the real probe "
+                    "reads the screenshot, and the simulated substrate produces none"
+                )
+            print(
+                f"running {scenario.id} against {app.id} "
+                f"({n_runs} runs, probe={args.policy}, browser={args.browser})"
+            )
+            report = run_scenario(
+                store, scenario, app, factory, _policy(args.policy), n_runs=n_runs
+            )
+            print(
+                f"  {report.app_runs} run(s) in application metrics, "
+                f"{report.infra_runs} infrastructure failure(s)"
+                + (f", retried: {', '.join(report.retried)}" if report.retried else "")
+            )
+    finally:
+        if cleanup is not None:
+            cleanup.close()
+    print(f"\ntraces written to {store.root}")
+    return 0
+
+
+def _reviewer(args, repo):
+    """The reviewer to run. Rules by default; a model when asked for. §2.7, §4."""
+    if getattr(args, "reviewer", "rules") != PROBE_CLAUDE:
+        return DeterministicReviewer()
+    from .reviewer.llm import ClaudeReviewer
+
+    # The model reviewer is given the checkout so it can cite real source and
+    # so an unresolvable citation can be discarded before it is published (§4.5).
+    return ClaudeReviewer(_model_client(args), repo=repo)
+
+
+def _spend_note(*holders) -> str:
+    """What the model layers cost this command. §4.5."""
+    calls = sum(
+        getattr(getattr(h, "client", None), "calls", 0) for h in holders
+    )
+    if not calls:
+        return ""
+    usd = sum(
+        getattr(getattr(h, "client", None), "spend_usd", 0.0) for h in holders
+    )
+    return f"  model: {calls} call(s), ${usd:.4f}"
+
+
+def cmd_analyze(args) -> int:
+    from .retrieval import RepoSource
+
+    _configure_retrieval(args)
+    store = _store(args)
+    targets = sorted(scenarios()) if args.scenario == "all" else [args.scenario]
+    for spec in targets:
+        scenario, app = _scenario(spec)
+        repo = RepoSource.from_env(scenario.repo_ref)
+        reviewer = _reviewer(args, repo)
+        analysis = analyze_scenario(store, scenario, app, reviewer, repo=repo)
+        judge = None
+        if args.judge:
+            from .judge.jev import JevJudge
+            from .judge.trained import TrainedJudge
+
+            if args.engine == "claude":
+                from .judge.jev_api import ClaudeJudge
+
+                judge = ClaudeJudge(_model_client(args))
+            elif args.engine == "trained":
+                judge = TrainedJudge()
+                _bootstrap_trained(judge)
+            else:
+                judge = JevJudge()
+            analysis = judge_runs(
+                store, analysis, judge, CalibrationStore(store.root / "calibration")
+            )
+        note = _spend_note(reviewer, judge)
+        save_snapshot(store, analysis)
+        _print_analysis(analysis, verbose=args.verbose, spend=note)
+    return 0
+
+
+def _bootstrap_trained(judge) -> None:
+    """Seed the alternate engine so the command is demonstrable without a
+    tenant's label history. Real use trains from stored labels (§6.4)."""
+    samples = [
+        ("step.plausible_attempt", "the action produced no change on the page", "no", "human"),
+        ("step.plausible_attempt",
+         "the action was rejected: this field is required", "no", "human"),
+        ("step.plausible_attempt",
+         "the action names a control on the rendered screen, and the screen is the "
+         "one the goal requires", "yes", "human"),
+        ("step.friction_type",
+         "the control was covered by an overlay and the label disagrees",
+         "occluded_control", "human"),
+        ("step.friction_type",
+         "the control was below the fold and not on the screen",
+         "could_not_find_control", "human"),
+        ("step.friction_type",
+         "the action produced no change on the page and was repeated",
+         "agent_error", "human"),
+    ]
+    for _ in range(12):
+        judge.train(samples)
+
+
+def _print_analysis(analysis, verbose: bool = False, spend: str = "") -> None:
+    stats = analysis.stats
+    print("=" * 78)
+    print(f"scenario {analysis.scenario.id}  ({analysis.app.id})")
+    print(f"goal: {analysis.scenario.goal_text}")
+    # A cohort is one scenario, one model, one substrate. Naming all three is
+    # what stops a reader taking the figures for something they are not.
+    print(
+        f"cohort: {analysis.agent_model or 'unknown model'} "
+        f"on {analysis.substrate or 'unknown substrate'} "
+        f"({analysis.n_runs} run(s))"
+    )
+    # Where a code reference points. Source and the fixture model are both
+    # legitimate answers and they are not the same claim (§4.2).
+    print(
+        "source: " + (analysis.retrieval_identity
+                      if analysis.retrieval_identity
+                      else "the declarative model (no checkout configured)")
+        + (spend or "")
+    )
+    print("=" * 78)
+    print(
+        f"necessary route ({analysis.necessary_actions} actions): "
+        f"{' -> '.join(analysis.necessary_route) or '(no route to the goal exists)'}"
+    )
+    modal = analysis.consensus.modal_route if analysis.consensus else []
+    print(f"modal route     : {' -> '.join(modal) or '(none)'}")
+    if modal and analysis.necessary_route and modal != analysis.necessary_route[: len(modal)]:
+        print(
+            "  ^ the modal route departs from the necessary route. The modal route is what "
+            "agents\n    attempted, not what is correct (design §4.1)."
+        )
+    print()
+    print(f"{'module':32s} {'value':>12s}   {'of':>5s}  {'provenance':12s}")
+    print("-" * 78)
+    order = [
+        "comprehension_failure_rate", "unnecessary_clicks", "unnecessary_screens",
+        "task_success_rate", "median_steps_to_goal", "efficiency",
+        "error_encounters", "runs_analysed",
+    ]
+    for key in order:
+        entry = stats.get(key)
+        if not entry:
+            continue
+        value = entry.get("value")
+        shown = _pct(value) if key in (
+            "comprehension_failure_rate", "task_success_rate"
+        ) else _num(value)
+        denom = entry.get("denominator")
+        print(
+            f"{key:32s} {shown:>12s}   {str(denom) if denom is not None else '-':>5s}  "
+            f"{entry.get('provenance', 'deterministic'):12s}"
+        )
+    infra = stats.get("runs_analysed", {}).get("infra_failures", 0)
+    if infra:
+        print(f"\n{infra} run(s) excluded as infrastructure failures. They never enter "
+              "application metrics (design §2.2).")
+
+    per_screen = stats.get("comprehension_failure_rate", {}).get("per_screen") or {}
+    failing = {k: v for k, v in per_screen.items() if v["runs_failing"]}
+    if failing:
+        print("\ncomprehension failure by screen (runs failing / runs visiting):")
+        for screen, data in sorted(failing.items(), key=lambda kv: -kv[1]["rate"]):
+            print(
+                f"  {data['title'][:40]:42s} {data['runs_failing']}/{data['runs_visiting']}"
+                f"  ({data['rate']:.0%})"
+            )
+
+    print(f"\nfindings ({len(analysis.findings)} surfaced, {len(analysis.suppressed)} below "
+          "the surface floor):")
+    if not analysis.findings:
+        print("  none.")
+    for finding in analysis.findings:
+        structural = " structural" if finding.is_structural else ""
+        print(
+            f"\n  [{finding.severity:.2f}] {finding.kind}  on {finding.screen_ref}"
+            f"  (recurrence {finding.recurrence[0]}/{finding.recurrence[1]}{structural})"
+        )
+        print(f"      attribution: {finding.attributability.value}"
+              f" (confidence {finding.attributability_confidence:.2f})")
+        print(f"      intent: {finding.unnecessary_class.value}")
+        if finding.code_ref:
+            print(f"      code: {finding.code_ref}")
+        for line in _wrap(finding.summary, 70):
+            print(f"      {line}")
+        observed = [f for f in finding.facts if not f.is_weak]
+        weak = [f for f in finding.facts if f.is_weak]
+        if observed:
+            print(f"      observed ({len(observed)}):")
+            for fact in observed[:4]:
+                print(f"        - [{fact.kind.value}] {fact.detail[:90]}")
+        if weak:
+            print(f"      weak signals, demoted ({len(weak)}):")
+            for fact in weak[:2]:
+                print(f"        - [{fact.kind.value}] {fact.detail[:90]}")
+        if finding.judgments:
+            print(f"      inferred ({len(finding.judgments)}):")
+            for judgment in finding.judgments[:4]:
+                print(
+                    f"        - {judgment.model_identity} "
+                    f"{judgment.kind.value}={judgment.value} "
+                    f"confidence={judgment.confidence:.2f}"
+                    + (f" taxonomy={judgment.taxonomy_version}"
+                       if judgment.taxonomy_version else "")
+                )
+                if verbose and judgment.reasoning:
+                    for line in _wrap(judgment.reasoning, 66):
+                        print(f"            {line}")
+        if verbose:
+            print(f"      severity breakdown: {json.dumps(finding.severity_breakdown)}")
+    print()
+    return
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    words, lines, current = text.split(), [], ""
+    for word in words:
+        if len(current) + len(word) + 1 > width:
+            lines.append(current)
+            current = word
+        else:
+            current = f"{current} {word}".strip()
+    if current:
+        lines.append(current)
+    return lines
+
+
+def cmd_report(args) -> int:
+    try:
+        from .report.data import report_data
+        from .report.html import render_report
+    except ImportError as exc:
+        raise SystemExit(f"the report module is unavailable: {exc}")
+
+    _configure_retrieval(args)
+    store = _store(args)
+    scenario, app = _scenario(args.scenario)
+    analysis = analyze_scenario(store, scenario, app, DeterministicReviewer())
+    if args.judge:
+        from .judge.jev import JevJudge
+
+        analysis = judge_runs(
+            store, analysis, JevJudge(), CalibrationStore(store.root / "calibration")
+        )
+    blob = report_data(store, analysis)
+    html = render_report(blob)
+    out = Path(args.out) if args.out else Path("artifacts") / f"report-{scenario.id}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    print(f"wrote {out} ({len(html):,} bytes)")
+    print(f"open it, or run the review UI with:  python -m clickthrough serve "
+          f"--scenario {scenario.id}")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    try:
+        from .report.server import serve
+    except ImportError as exc:
+        raise SystemExit(f"the review server is unavailable: {exc}")
+    store = _store(args)
+    serve(store, scenario_id=args.scenario, port=args.port, open_browser=args.open)
+    return 0
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    """A stable short id from a goal sentence, for run ids and directories."""
+    cleaned = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return (cleaned[:limit].rstrip("-")) or "goal"
+
+
+def cmd_explore(args) -> int:
+    """Point the tool at an application folder and give it a goal. §2.1.
+
+    This is the product's entry point: the user selects their program folder and
+    sets a goal, and a model that has been told nothing about those files has to
+    find its way there. The folder is used to *start* the application and, later
+    and strictly downstream, to say what was necessary (§4.1) — it is never
+    shown to the agent doing the navigating (§2.3).
+    """
+    from .orchestrator import Orchestrator, RunPlan
+    from .schema import Scenario
+    from .target import LaunchError, LaunchSpec, launch
+    from .vlm.computer_use import ComputerUsePolicy
+
+    from .model.client import ModelClient
+    from .model.config import explain_unavailable
+
+    try:
+        from .runner.playwright_browser import PlaywrightBrowser, available as browser_ok
+    except ImportError as exc:  # pragma: no cover — stdlib import only
+        raise SystemExit(f"the browser substrate is unavailable: {exc}")
+
+    if not browser_ok():
+        raise SystemExit(
+            "explore needs the browser extra: "
+            "pip install playwright && playwright install chromium"
+        )
+    client = ModelClient.from_env()
+    if client is None:
+        raise SystemExit(explain_unavailable())
+
+    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+        # Not fatal — the SDK also reads a logged-in profile — but the failure
+        # otherwise surfaces as every run "crashing" with no reason, after the
+        # application has already been started.
+        print(
+            "note: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in this "
+            "environment. If the SDK has no profile either, every run will fail "
+            "at its first decision. `clickthrough model` reports what is set."
+        )
+
+    store = _store(args)
+    goal = args.goal.strip()
+    scenario = Scenario(
+        id=f"explore-{_slug(goal)}",
+        tenant_id=args.tenant,
+        goal_text=goal,
+        success_condition=args.success or f"The goal is accomplished: {goal}",
+        repo_ref=str(Path(args.folder).resolve()),
+        app_ref=None,
+    )
+
+    try:
+        target = launch(
+            LaunchSpec(
+                folder=args.folder,
+                command=args.start,
+                url=args.url,
+                ready_timeout=args.ready_timeout,
+            )
+        )
+    except LaunchError as exc:
+        raise SystemExit(f"could not start the application:\n{exc}")
+
+    print(f"application: {target.base_url}")
+    if not target.started_here:
+        print("  (already running; it will be left alone when the run finishes)")
+    if args.watch:
+        print("  watching: the browser window is open on your screen")
+
+    def factory(_app):
+        return PlaywrightBrowser(
+            None,
+            target.base_url,
+            store=store,
+            headless=not args.watch,
+            record_video=not args.no_video,
+        )
+
+    try:
+        report = Orchestrator(store, factory).execute(
+            RunPlan(
+                scenario=scenario,
+                app=None,
+                policy_factory=lambda: ComputerUsePolicy(client),
+                n_runs=args.agents,
+                start_url=target.base_url + "/",
+            )
+        )
+    finally:
+        if target.started_here:
+            target.stop()
+
+    _print_explore(report, store, scenario, client)
+    return 0
+
+
+def _print_explore(report, store, scenario, client) -> None:
+    print()
+    print("=" * 78)
+    print(f"goal: {scenario.goal_text}")
+    print("=" * 78)
+    runs = [store.load_run(rid) for rid in report.run_ids if store.run_exists(rid)]
+    reached = [r for r in runs if r.outcome.value == "goal_reached"]
+    for run in runs:
+        last = run.steps[-1] if run.steps else None
+        where = (last.action.point if last and last.action.point else "")
+        print(
+            f"  {run.id:44s} {run.outcome.value:12s} "
+            f"{run.step_count:2d} step(s)  ended at {run.final_state_ref or '-'}"
+        )
+        if last is not None and last.action.believed_label:
+            print(f"      last believed it was acting on {last.action.believed_label!r}"
+                  + (f" at {where}" if where else ""))
+        for note in run.notes[:2]:
+            # A run that failed has a reason, and a summary that says only
+            # "crashed" makes the operator go looking for it in the trace.
+            print(f"      {note}")
+    print()
+    print(f"{len(reached)}/{len(runs)} run(s) declared the goal accomplished")
+    spend = client.spend_report()
+    print(f"model: {spend['calls']} call(s), ${spend['cost_usd']:.4f}")
+    print(f"\ntraces written to {store.root}")
+    print(
+        "next: the folder is what says whether that path was a reasonable one — "
+        "run `report` or `serve` once a reviewer has read it against the source."
+    )
+
+
+def cmd_review(args) -> int:
+    """Ask the source what the recorded runs *should* have done. §2.7, §4.1.
+
+    The second half of the folder's job. `explore` produced a traversal by
+    somebody who knew nothing about the application; this reads the application
+    and says whether the path it took was a reasonable one. Nothing here reaches
+    an agent — it runs strictly downstream of the trace, which is the only
+    reason the comparison means anything.
+    """
+    from .model.config import explain_unavailable
+    from .reviewer.folder import FolderReviewer
+
+    client = _model_client(args)
+    store = _store(args)
+    folder = Path(args.folder).expanduser().resolve()
+    if not folder.is_dir():
+        raise SystemExit(f"{folder} is not a directory")
+
+    known = {s.id for s in store.list_scenarios()}
+    if args.scenario not in known:
+        listing = ", ".join(sorted(known)) or "none"
+        raise SystemExit(
+            f"unknown scenario {args.scenario!r} in {store.root}. Known: {listing}"
+        )
+    scenario = store.load_scenario(args.scenario)
+    runs = [r for r in store.runs_for(scenario.id) if r.steps]
+    if not runs:
+        raise SystemExit(
+            f"no recorded runs for {scenario.id!r} in {store.root}. "
+            "`explore` writes them; the store, the folder or the scenario id is "
+            "wrong."
+        )
+
+    reviewer = FolderReviewer(client, folder)
+    exits = 0
+    for run in runs:
+        result = reviewer.review_run(scenario, run, store)
+        store.save_findings(run.id, result.findings)
+        _print_review(scenario, run, result, folder)
+        exits += len(result.findings)
+    spend = client.spend_report()
+    print(f"\n{exits} finding(s) across {len(runs)} run(s); "
+          f"model: {spend['calls']} call(s), ${spend['cost_usd']:.4f}")
+    print(f"findings written to {store.root}; `serve` shows them, "
+          "and `/watch` follows a run in progress.")
+    return 0
+
+
+def _print_review(scenario, run, result, folder: Path) -> None:
+    print("=" * 78)
+    print(f"run {run.id}  ({run.outcome.value}, {run.step_count} step(s))")
+    print(f"goal: {scenario.goal_text}")
+    print(f"source: {folder}")
+    print("=" * 78)
+    print("necessary route : " + (" -> ".join(result.necessary_route) or "(not determined)"))
+    print("traversed route : " + (" -> ".join(result.traversed_route) or "(none)"))
+    if result.divergence_step is not None:
+        print(f"diverged at step: {result.divergence_step}")
+    for note in result.notes:
+        print(f"  note: {note}")
+    if not result.findings:
+        print("\nno findings.")
+    for finding in result.findings:
+        print(f"\n[{finding.severity:.2f}] {finding.kind}  on {finding.screen_ref}"
+              f"  (attribution: {finding.attributability.value}"
+              f" at {finding.attributability_confidence:.2f})")
+        if finding.code_ref:
+            print(f"    code: {finding.code_ref}")
+        for line in _wrap(finding.summary, 70):
+            print(f"    {line}")
+        for judgment in finding.judgments[:3]:
+            if judgment.reasoning:
+                for line in _wrap(judgment.reasoning, 66):
+                    print(f"      {line}")
+    print()
+
+
+def cmd_model(args) -> int:
+    """State the model configuration rather than discovering it from a failure."""
+    from .model.config import DEFAULT_MODEL, EFFORT_LEVELS, ModelConfig, available, explain_unavailable
+    from .deps import local_interpreter
+
+    print("Model seams (design §2.7, §4.5, §6.4)\n" + "=" * 78)
+    if not available():
+        print(f"[absent] {explain_unavailable()}")
+        print("\nEvery seam falls back to its stand-in, and the pipeline runs "
+              "unchanged with no network.")
+        return 0
+
+    config = ModelConfig.from_env()
+    print(f"[present] SDK installed")
+    print(f"  model      : {config.model}")
+    print(f"  effort     : {config.effort}  (one of {', '.join(EFFORT_LEVELS)})")
+    print(f"  max_tokens : {config.max_tokens}")
+    print(f"  timeouts   : {config.timeout:.0f}s, {config.max_retries} retries")
+    price = config.price()
+    print(
+        "  price      : "
+        + (f"${price[0]:.2f}/${price[1]:.2f} per 1M tokens" if price
+           else "unknown — tokens are reported and dollars are not")
+    )
+    configured = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    print(f"  credentials: {'present in the environment' if configured else 'not set here; the SDK also reads a logged-in profile'}")
+    print(f"  base url   : {os.environ.get('ANTHROPIC_BASE_URL') or '(the SDK default)'}")
+    if local_interpreter():
+        print(f"  interpreter: {local_interpreter()}")
+    print()
+    print("Commands that use it:")
+    print("  run     --policy claude --browser playwright")
+    print("  analyze --reviewer claude --repo-config fixtures/retrieval.json")
+    print("  analyze --judge --engine claude")
+    print()
+    print("Environment: CLICKTHROUGH_MODEL, CLICKTHROUGH_EFFORT, "
+          "CLICKTHROUGH_MAX_TOKENS, CLICKTHROUGH_FALLBACKS")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    from .verification import run_all_checks
+
+    checks, verdicts, per_app = run_all_checks(
+        Path(args.runs) / "verification",
+        include_browser=not getattr(args, "fast", False),
+    )
+    print("Verification (design §11)\n" + "=" * 78)
+    for check in checks:
+        print(f"[{check.status}] {check.name}")
+        for line in _wrap(check.detail, 72):
+            print(f"        {line}")
+        if not check.passed and args.verbose:
+            print(f"        evidence: {json.dumps(check.evidence, default=str)[:900]}")
+    print()
+    print("planted defects")
+    print("-" * 78)
+    for verdict in verdicts:
+        mark = "found" if verdict.found else "MISSED"
+        print(
+            f"  [{mark:6s}] {verdict.app_id:18s} {verdict.kind:22s} -> "
+            f"{verdict.finding_kind or '-'}"
+            + (f" (severity {verdict.severity})" if verdict.found else "")
+        )
+    failed = [c for c in checks if not c.passed and not c.skipped]
+    skipped = [c for c in checks if c.skipped]
+    checked = [c for c in checks if not c.skipped]
+    print()
+    print(f"{len(checked) - len(failed)}/{len(checked)} checks passed, "
+          f"{sum(1 for v in verdicts if v.found)}/{len(verdicts)} defects found."
+          + (f" {len(skipped)} skipped (optional substrate unavailable)." if skipped else ""))
+    return 1 if failed else 0
+
+
+def cmd_demo(args) -> int:
+    """Run the whole thing end to end and leave a report a human can open."""
+    return cmd_verify(args) | _demo_report(args)
+
+
+def _demo_report(args) -> int:
+    try:
+        from .report.data import report_data
+        from .report.html import render_report
+    except ImportError:
+        print("\n(report module unavailable; skipping the rendered report)")
+        return 0
+
+    from .orchestrator import run_scenario
+
+    store = _store(args)
+    written = []
+    for spec in ("invite_and_upgrade", "clean_two_factor"):
+        scenario, app = _scenario(spec)
+        run_scenario(
+            store, scenario, app, SimulatedBrowser, _policy("strong"),
+            n_runs=scenario.n_runs,
+        )
+        analysis = analyze_scenario(store, scenario, app, DeterministicReviewer())
+        blob = report_data(store, analysis)
+        out = Path("artifacts") / f"report-{scenario.id}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_report(blob), encoding="utf-8")
+        written.append(out)
+    print()
+    for path in written:
+        print(f"report written: {path}")
+    return 0
+
+
+def cmd_test(args) -> int:
+    """Run the unit suite. A convenience so one command covers the whole tool."""
+    import unittest
+
+    root = Path(__file__).resolve().parent.parent
+    loader = unittest.TestLoader()
+    suite = loader.discover(str(root / "tests"), top_level_dir=str(root))
+    runner = unittest.TextTestRunner(verbosity=1 if not args.verbose else 2)
+    result = runner.run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
+def cmd_labels(args) -> int:
+    store = _store(args)
+    labels = store.load_labels(args.tenant)
+    if not labels:
+        print(f"no labels for tenant {args.tenant!r} yet.")
+        print("Confirm or dismiss findings in the review UI to produce them "
+              "(design §7).")
+        return 0
+    confirmed = sum(1 for lab in labels if lab.verdict == "confirmed")
+    print(f"{len(labels)} label(s) for {args.tenant}: "
+          f"{confirmed} confirmed, {len(labels) - confirmed} dismissed")
+    print(f"{'finding':28s} {'verdict':10s} {'labeller':12s} labelled_at")
+    print("-" * 78)
+    for lab in labels[-25:]:
+        print(f"{lab.finding_id:28s} {lab.verdict:10s} {lab.labeller:12s} {lab.labelled_at}")
+    return 0
+
+
+def cmd_calibrate(args) -> int:
+    store = _store(args)
+    calib = CalibrationStore(store.root / "calibration")
+    readiness = tenant_readiness(calib, args.tenant)
+    if not readiness:
+        print(f"no calibration profile for tenant {args.tenant!r}.")
+        print("Calibration is fitted from review-UI labels; see `clickthrough labels`.")
+        return 0
+    print(f"calibration for {args.tenant} (design §7)")
+    print(f"{'family':18s} {'labels':>7s} {'needed':>7s} {'ready':>6s} "
+          f"{'ECE':>8s} {'floor':>6s}  slope/intercept")
+    print("-" * 78)
+    for family, data in sorted(readiness.items()):
+        profile = calib.load(args.tenant, family)
+        print(
+            f"{family:18s} {data['n_labels']:>7d} {data['needed']:>7d} "
+            f"{'yes' if data['ready'] else 'no':>6s} "
+            f"{_num(data['ece'], 4):>8s} {data['floor']:>6.2f}  "
+            f"{profile.slope:.3f}/{profile.intercept:.3f}"
+        )
+        for step in profile.history[-3:]:
+            print(
+                f"    at {step['at']}: n={step['n_labels']} "
+                f"ECE {step['ece_raw']:.4f} -> {step['ece_calibrated']:.4f}"
+            )
+    return 0
+
+
+# --------------------------------------------------------------------------
+# parser
+# --------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clickthrough",
+        description=(
+            "Agentic UX Tester — point it at your program folder with a goal, "
+            "and a model that is told nothing about those files tries to get "
+            "there. What it could not find is the report.\n\n"
+            "`explore` is the product. `demo` and `run` are the regression "
+            "harness, which checks the pipeline against purpose-built "
+            "applications with planted defects."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--runs", default="runs", help="trace store directory (default: ./runs)"
+    )
+    parser.add_argument(
+        "--verbose", "-v", action="store_true", help="include reasoning and breakdowns"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("apps", help="list the test applications and their planted defects")
+    p.set_defaults(func=cmd_apps)
+
+    p = sub.add_parser("run", help="dispatch N agents at a scenario")
+    p.add_argument("--scenario", default="all", help="scenario id, or 'all'")
+    p.add_argument("--runs", dest="runs", default="runs", help="trace store directory")
+    p.add_argument(
+        "--policy", default="strong", choices=PROBE_CHOICES,
+        help=(
+            "which probe to dispatch: a scripted profile, or 'claude' for the "
+            "real vision model (which needs --browser playwright, because it "
+            "reads pixels rather than a serialization)"
+        ),
+    )
+    p.add_argument("--n", type=int, default=None,
+                   help="runs per scenario (default: the scenario's own N, 8)")
+    p.add_argument(
+        "--browser", default="simulated", choices=("simulated", "playwright"),
+        help=(
+            "substrate to dispatch agents onto. 'simulated' is the stdlib page "
+            "model; 'playwright' drives a real Chromium and needs the optional "
+            "extra (pip install playwright && playwright install chromium)"
+        ),
+    )
+    p.add_argument("--no-video", action="store_true",
+                   help="with --browser playwright, skip the .webm capture")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("analyze", help="analyse traces and print the cohort report")
+    p.add_argument("--scenario", default="all")
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.add_argument("--judge", action="store_true",
+                   help="also run the judge layer, calibrating judgments")
+    p.add_argument("--engine", default="jev", choices=("jev", "trained", "claude"),
+                   help="the judge engine: a rules stand-in, a trained classifier, or a model")
+    p.add_argument("--reviewer", default="rules", choices=("rules", "claude"),
+                   help="the reviewer: one flag naming the probe")
+    p.add_argument(
+        "--repo-config", default=None,
+        help=(
+            "a retrieval configuration pointing at a read-only checkout, so the "
+            "reviewer's code references name real files (§4.2). Omit it and the "
+            "declarative model supplies the source, as it always has"
+        ),
+    )
+    p.set_defaults(func=cmd_analyze)
+
+    p = sub.add_parser("report", help="write a self-contained HTML report")
+    p.add_argument("--scenario", required=True)
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.add_argument("--out", default=None)
+    p.add_argument("--judge", action="store_true")
+    p.add_argument("--repo-config", default=None,
+                   help="a retrieval configuration pointing at a read-only checkout")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("serve", help="serve the review UI, with the labelling loop")
+    p.add_argument("--scenario", default=None)
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--open", action="store_true", help="open a browser window")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser(
+        "explore",
+        help="point the agents at your application folder with a goal",
+        description=(
+            "Select a program folder and state a goal. A model that is told "
+            "nothing about those files tries to get there, clicking by "
+            "coordinate. The folder starts the application and, later, says "
+            "what was necessary — it is never shown to the agent."
+        ),
+    )
+    p.add_argument("--folder", required=True, help="your application's folder")
+    p.add_argument("--goal", required=True,
+                   help='what to accomplish, e.g. "create a workspace"')
+    p.add_argument("--start", default=None,
+                   help='how to start it, e.g. "npm run dev". Omit if the folder '
+                        "is static HTML, or if it is already running (--url)")
+    p.add_argument("--url", default=None,
+                   help="the address it is already serving on")
+    p.add_argument("--success", default=None,
+                   help="a plain-language success condition, if the goal alone "
+                        "does not state one")
+    p.add_argument("--agents", type=int, default=3,
+                   help="how many agents to dispatch (each is an independent attempt)")
+    p.add_argument("--tenant", default="local", help="whose application this is")
+    p.add_argument("--watch", action="store_true",
+                   help="open the browser window so you can watch the agents work")
+    p.add_argument("--no-video", action="store_true", help="skip the .webm capture")
+    p.add_argument("--ready-timeout", type=float, default=90.0,
+                   help="seconds to wait for the application to come up")
+    p.add_argument("--runs", dest="runs", default="runs",
+                   help="trace store directory (default: ./runs)")
+    p.set_defaults(func=cmd_explore)
+
+    p = sub.add_parser(
+        "review",
+        help="read your source and say what the recorded runs should have done",
+        description=(
+            "The other half of the folder's job. `explore` recorded a traversal "
+            "by an agent that knew nothing about your application; this reads "
+            "the application and judges that traversal against what source and "
+            "routing say was necessary. It runs strictly downstream — nothing "
+            "here reaches an agent."
+        ),
+    )
+    p.add_argument("--folder", required=True, help="your application's folder")
+    p.add_argument("--scenario", required=True,
+                   help="the scenario id `explore` wrote, e.g. explore-create-a-workspace")
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("model", help="show the model configuration and what needs it")
+    p.set_defaults(func=cmd_model)
+
+    p = sub.add_parser("verify", help="run the §11 verification checks")
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.add_argument(
+        "--fast", action="store_true",
+        help="skip the real-browser substrate check (the slow one)",
+    )
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("demo", help="run the defect suite, verify it, and write reports")
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.add_argument(
+        "--fast", action="store_true",
+        help="skip the real-browser substrate check (the slow one)",
+    )
+    p.set_defaults(func=cmd_demo)
+
+    p = sub.add_parser("test", help="run the unit test suite")
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.set_defaults(func=cmd_test)
+
+    p = sub.add_parser("labels", help="list review-UI labels (the calibration stream)")
+    p.add_argument("--tenant", required=True)
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.set_defaults(func=cmd_labels)
+
+    p = sub.add_parser("calibrate", help="show calibration state and ECE history")
+    p.add_argument("--tenant", required=True)
+    p.add_argument("--runs", dest="runs", default="runs")
+    p.set_defaults(func=cmd_calibrate)
+
+    return parser
+
+
+def _make_output_encodable() -> None:
+    """Stop a section sign or an arrow from crashing the CLI.
+
+    Windows consoles default to cp1252, which cannot encode the characters the
+    design spec uses in its own section references, or the delta arrows the
+    analysis prints. Rather than strip them — the section references are how
+    every module points at its justification — degrade unencodable characters
+    to a placeholder instead of raising mid-report.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            # A redirected or already-closed stream: nothing to do, and not a
+            # reason to refuse to run the command.
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _make_output_encodable()
+    parser = build_parser()
+    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

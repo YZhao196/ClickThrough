@@ -1,0 +1,8 @@
+# Keep one line ending in the repository regardless of who checks it out.
+# Without this a Windows clone rewrites every file on the first commit, and the
+# resulting diff buries whatever actually changed.
+* text=auto eol=lf
+
+*.png binary
+*.webm binary
+*.woff2 binary

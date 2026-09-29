@@ -1,0 +1,313 @@
+# ClickThrough — Agentic UX Tester
+
+A working implementation of `2026-09-25-agentic-ux-tester-design.md`.
+
+**You point it at your program folder and state a goal.** It starts your
+application, and a model that has been told *nothing* about those files tries to
+get there — reading the screen and clicking, the way somebody using your product
+for the first time would. What it could not find is the report.
+
+```bash
+python -m clickthrough explore \
+    --folder ~/code/myapp \
+    --goal "create a workspace and invite a teammate" \
+    --start "npm run dev"
+```
+
+```bash
+python -m clickthrough explore --folder ./myapp --goal "log in" --start "npm run dev" --watch
+```
+
+`--watch` opens the browser window so you can see it happen; leave it off and the
+run is headless. Either way every step's screenshot and video land in the trace
+store as they are taken, so `serve` shows a run in progress — `/watch` — for
+anyone who would rather follow it from a browser tab.
+
+Your folder is used to **start** the application and, later and strictly
+downstream, to say what was *necessary* (§4.1). It is never shown to the agent
+doing the navigating (§2.3). That gap is the measurement:
+
+> The code says what is *necessary*. The agents show what is *actually
+> attempted*. The gap between them is the product.
+
+The agents are **comprehension probes**, not scripted testers and not synthetic
+users.
+
+**The package is stdlib only** — no dependencies, no network, no build step, and
+the whole deterministic spine is verifiable from a clean checkout. Two
+capabilities beyond it are optional extras, and nothing requires either:
+
+| Extra | What it turns on | Not installed |
+|---|---|---|
+| `playwright` | The runner drives a real Chromium instead of the simulated page model | The browser check reports `SKIP`; everything else is unchanged |
+| `anthropic` | The three model seams — vision probe, reviewer, judge — run against Claude | Those seams keep their stand-ins |
+
+```bash
+pip install playwright && playwright install chromium
+```
+
+```bash
+pip install anthropic && export ANTHROPIC_API_KEY=...
+```
+
+```bash
+python -m clickthrough run --scenario turn_off_email --browser playwright
+```
+
+```bash
+python -m clickthrough explore --folder fixtures/demo_app --goal "create a workspace"
+```
+
+`fixtures/demo_app` is a small application to try it against without pointing it
+at your own. `explore` needs both extras — a browser to look at the screen, and a
+model to decide what to do about it — and without them the regression harness
+still runs and still proves the pipeline.
+
+```bash
+python -m clickthrough model      # what is configured, and what needs it
+```
+
+---
+
+## Quick start
+
+`explore` needs the two extras; everything below it does not.
+
+```bash
+python -m clickthrough explore --folder ~/code/myapp --goal "log in" --start "npm run dev"
+```
+
+Then, to see what the pipeline makes of a run — and to check it against the
+source you pointed it at:
+
+```bash
+python -m clickthrough serve                     # the review UI, and /watch for a run in progress
+python -m clickthrough model                     # the model configuration, and what needs it
+```
+
+The rest of the tool is the **regression harness**: purpose-built applications
+with planted defects, which is how the pipeline is checked without pointing it at
+anyone's product. `demo` runs all of it:
+
+```bash
+python -m clickthrough demo
+```
+
+That verifies the pipeline finds each planted defect and writes reports to
+`artifacts/`. Then:
+
+```bash
+python -m clickthrough apps                      # the test apps and their planted defects
+python -m clickthrough run --scenario all        # dispatch agents, write traces to ./runs
+python -m clickthrough analyze --scenario upgrade_workspace --judge
+python -m clickthrough report --scenario upgrade_workspace
+python -m clickthrough analyze --scenario invite_and_upgrade --repo-config fixtures/retrieval.json
+python -m clickthrough analyze --scenario upgrade_workspace --reviewer claude
+python -m clickthrough analyze --scenario upgrade_workspace --judge --engine claude
+python -m clickthrough verify                    # the §11 checks, as a report
+python -m clickthrough test                      # the unit suite
+```
+
+`python -m clickthrough --help` lists everything.
+
+---
+
+## What is here
+
+| Module | Design ref | What it does |
+|---|---|---|
+| `schema.py` | §5, §10 | Domain types. **Enforces the determinism seam as a type system.** |
+| `target.py` | §2.1 | Starts your application from its folder, finds the URL it came up on, stops it after |
+| `vlm/computer_use.py` | §2.1, §2.3 | The product's probe: a screenshot and a goal, and a click at a coordinate |
+| `retrieval.py` | §4.2, §4.5 | The reviewer's first input: source for the traversed routes, from a scoped read-only checkout |
+| `model/` | §2.7, §4.5 | The one place a request is made: configuration, cost accounting, refusal handling |
+| `model/client.py` | §4.5 | Priced token accounting, because the reviewer is a cost centre comparable to the agent |
+| `drift.py` | §8.1, §15q5 | Whether the two batches behind a delta were measured by the same instrument |
+| `store.py` | §2.4 | Canonical trajectories, evidence bundles, video offsets, label stream |
+| `analyzer.py` | §2.5, §3.1 | Deterministic facts and episode segmentation. No model in the loop |
+| `consensus.py` | §2.6 | Modal route — what agents attempted, *not* the correctness key |
+| `reviewer/` | §4 | The correctness key: source plus route table plus rendered evidence |
+| `reviewer/llm.py` | §4.2, §4.4 | A model reviewer that may only *add* attributability — never originate a finding |
+| `judge/` | §6 | Typed step-level judging, the §6.3 rules enforced at construction |
+| `judge/jev_api.py` | §6, §6.4 | The judge engine over the Messages API: atomic, batched, abstain always available |
+| `calibration.py` | §7 | Per-tenant slope/intercept, ECE, confidence floor |
+| `severity.py` | §8.2, §15q2 | Severity composed from facts plus decomposed judgments |
+| `report/` | §8 | Statistics strip, ranked findings, annotated playback, swimlane |
+| `runner/` | §2.3 | The perceive → decide → act loop, and the contamination wall |
+| `runner/playwright_browser.py` | §2.3 | The seam's real substrate: Chromium, driving the fixture apps as HTML |
+| `apps/webapp.py` | §2.3, §4.2 | The fixture apps served as real pages, so the rendered evidence is rendered |
+| `vlm/` | §2.3 | The vision-policy seam and the policy that stands in for a VLM |
+| `vlm/anthropic.py` | §2.3, §3 | The fixture's probe: shown the pixels and the on-screen affordances, never the refs or destinations |
+| `apps/` | §11 | Eight purpose-built applications with nine planted defects |
+| `verification.py` | §11 | The checks, as executable assertions |
+| `orchestrator.py` | §2.2 | Fan-out, retries, infra-versus-app classification |
+
+---
+
+## The three things worth checking first
+
+**1. Facts and opinions cannot mix.** `Fact` refuses a model provenance and
+`Judgment` refuses a deterministic one, at construction:
+
+```python
+Fact(kind=FactKind.DEAD_END, step_index=0, provenance=Provenance.JUDGE)
+# ValueError: Fact.provenance must be deterministic; model output belongs in Judgment
+```
+
+This is §5's claim made enforceable. If every model in the pipeline were wrong,
+the facts and the video would still stand — and the type system is why.
+
+**2. The judge's mandatory rules are unbuildable, not discouraged.** A compound
+question, a counting question, a threshold comparison, a Choice set without an
+abstain option — each is refused where it is written, so it cannot reach an
+engine:
+
+```python
+QuestionSpec(id="q", kind=NOUL, prompt="How many steps did the model take?", family="noul")
+# ValueError: asks for arithmetic, counting, dates, or a threshold comparison
+```
+
+**3. The defect is found even when the agent succeeds.** On `buried_control`
+every run reaches the goal, and the pipeline still reports the buried route
+forward — because the reviewer compares the route table against the rendered
+screen rather than waiting for someone to fail (§4.1). Conversely, the
+`clean_baseline` app produces no findings at all, and a test asserts it.
+
+Run `python -m clickthrough demo` to see both.
+
+---
+
+## How the measurement works
+
+```
+scenario spec ──► orchestrator ──► runner (N runs)
+                                      │
+                                      ├──► trace store (trajectory + evidence)
+                                      │        │
+                                      │        ├──► deterministic analyzer  ──► facts
+                                      │        ├──► code-aware reviewer     ──► attribution
+                                      │        └──► judge layer (Jev)        ──► typed judgments
+                                      ▼
+                            episodes ──► report + review UI ──► labels ──► calibration
+```
+
+A test agent sees **only the goal and the current rendered screen**. That is a
+hard wall (§2.3), not a convention: `Observation` is the only thing a policy can
+receive, and it has no field for a route, a repository, or an expected action.
+`verify` asserts the field set is still exactly what it should be, that hidden
+controls never appear on the screen a probe is shown, and that a rigged
+observation carrying repository content is rejected.
+
+The reviewer — the only component with repository knowledge — runs strictly
+downstream and never influences an agent.
+
+---
+
+## Honesty constraints, enforced in code
+
+§1.2 and §8.1 set constraints that are easy to state and easy to break. Each is
+checked rather than assumed:
+
+- **Cohort statistics describe agents, never people.** The word "user" cannot
+  appear in the interface. `report/data.py` refuses to emit a blob containing
+  it, and a test renders the full report and searches the output.
+- **Every metric shows its denominator and its provenance.** A module that
+  cannot state what it is out of is not rendered.
+- **Facts and judgments are visually distinct.** Observed markers are solid and
+  carry no confidence; inferred markers are hollow and always print their
+  confidence, model identity, and question id (§3.2).
+- **Infrastructure failures never enter application metrics.** Injected faults
+  are asserted to be counted separately, persisted, and absent from every
+  finding (§2.2).
+- **The player describes what the model did.** The copy says so, because the
+  video is the most shareable artifact and the most likely to be misread (§8.3).
+
+---
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .   # 289 tests, ~2min
+python -m clickthrough verify               # the same claims as a readable report
+```
+
+The suite covers the determinism seam, the analyzer's stability property (fact
+output is unchanged by reordering equal-timestamp events), episode
+segmentation, the judge's mandatory rules, the contamination wall, cohort
+separation, the fixture pages, the retrieval guards, drift detection, severity
+configuration, and the end-to-end pipeline against all eight applications.
+
+The tests that need an optional extra — twelve for the browser, thirty-nine for
+the model layers — are **skipped**, not passed, without it. An extra that is
+absent has not asserted anything, and reporting it as a pass would be the same
+lie in a smaller place. The same is true of the browser check in `verify`, and
+`--fast` drops it.
+
+The model tests run against a local server implementing the Messages API
+(`tests/stub_model.py`), so the SDK, the wire format, and every mapping into
+this system's types are exercised without a key. What they cannot exercise is a
+model's judgement, and nothing in this repository claims otherwise.
+
+`python -m clickthrough verify` prints each §11 check with its evidence and a
+verdict per planted defect.
+
+---
+
+## Known limits
+
+Every component of the design's architecture is implemented, including the
+three that need a model. The deterministic spine, the reviewer, the report, the
+labelling loop, the browser substrate, repository retrieval, drift detection,
+and the model-backed probe, reviewer, and judge are all genuine and tested.
+
+Three of those have only ever been run against fixtures or a stub, and the
+distinction is the honest part:
+
+- The `explore` path — start your app from its folder, state a goal, let an
+  ignorant agent click — is exercised end to end against
+  `fixtures/demo_app` with the model stubbed. **It has never been driven by a
+  real model against a real application.** What is verified is the path: that
+  the agent is shown the screen and the goal and nothing else, that it acts by
+  coordinate, and that the trace records what it did. How well a model navigates
+  an application it has never seen is the thing nobody here has measured, and it
+  is the thing worth measuring.
+
+- The browser substrate renders the *fixture* applications as real HTML. It
+  proves the runner, the trace, and the evidence survive a real engine. It does
+  not prove anything about a customer's application.
+- Retrieval reads a *fixture* checkout. It proves the mechanism, the scope, the
+  monorepo handling, and the guards. SSO is not attempted, and a real repository
+  is not laid out the way `fixtures/northwind_repo` is.
+- The model layers are exercised against a **wire-protocol stub**, not a model.
+  That proves the plumbing — request shape, image encoding, schemas, parsing,
+  cost accounting, refusals, and every mapping between a model's answer and this
+  system's types — and proves nothing about a model's judgement. There is no API
+  key in this checkout, so no comprehension rate here was ever measured against
+  a real reasoner. The first run against a live model will move every number the
+  probe produces, and that movement is the product (§1.2, §3).
+
+Until §14's slice 6 — correlation against real participants — exists, every
+figure describes a comprehension probe and never a person (§1.2).
+
+`for-human.md` lists every loose end, in the order I would fix them.
+
+---
+
+## Layout
+
+```
+clickthrough/          the package
+  apps/                the regression harness: declarative apps, the defect suite, the HTML substrate
+  target.py            starting your application and finding where it listens
+  judge/               the judge seam, Jev, a trained alternative, the model engine, taxonomies
+  report/              report data assembly, HTML renderer, review server
+  reviewer/            the reviewer seam, the rules-based reviewer, the model reviewer
+  model/               the model client: configuration, cost accounting, refusals
+  runner/              the agent loop, the browser seam, the Playwright adapter
+  vlm/                 the vision-policy seam, the scripted probe, the fixture probe,
+                       and the coordinate probe `explore` uses
+tests/                 289 unit and end-to-end tests
+fixtures/              a read-only sample checkout + its retrieval configuration
+runs/                  trace store (generated)
+artifacts/             rendered reports (generated)
+```

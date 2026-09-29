@@ -1,0 +1,463 @@
+"""The perceive → decide → act loop. Design §2.3.
+
+A computer-use VLM sees **only the current rendered screen and the goal**. The
+contamination wall (§2.3) is checked on every step, in-process, so a leak fails
+the run rather than quietly corrupting the measurement.
+
+Records per step: action, target node, DOM and accessibility-tree snapshot
+before and after, timing, console and network events, screenshot. Video is
+recorded when the substrate provides it, offset-indexed against the trace.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from ..apps.base import App
+from ..schema import (
+    Action,
+    ActionKind,
+    DOMDelta,
+    FailureClass,
+    Outcome,
+    Run,
+    Scenario,
+    Step,
+    utc_now,
+)
+from ..store import TraceStore
+from ..vlm.base import (
+    VisionPolicy,
+    assert_observation_clean,
+    build_observation,
+    contamination_tokens,
+)
+from .browser import BrowserSession, ActionResult
+
+
+class Contamination(Exception):
+    """Raised when something reached a test agent that must never reach one."""
+
+
+def run_seed(run_id: str) -> int:
+    """A stable per-run seed.
+
+    Derived from the run id rather than drawn from the clock, so re-running a
+    batch reproduces it exactly while the runs within a batch still differ.
+    """
+    import hashlib
+
+    return int(hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:8], 16)
+
+
+@dataclass
+class RunConfig:
+    max_steps: int = 40
+    # Simulated think time per step. A real VLM's latency dominates here; the
+    # value is recorded so §2.5's dwell weak signal has something to chew on,
+    # and the analyzer is told to treat it as weak for exactly that reason.
+    think_seconds: float = 0.0
+    screenshot: bool = True
+    check_contamination: bool = True
+    # A timeout or crash is infrastructure, not an application failure (§2.2).
+    infra_failure: str | None = None
+
+
+class AgentRunner:
+    def __init__(
+        self,
+        store: TraceStore,
+        scenario: Scenario,
+        app: App | None,
+        policy: VisionPolicy,
+        config: RunConfig | None = None,
+        start_url: str = "",
+    ) -> None:
+        self.store = store
+        self.scenario = scenario
+        # None when the run is against an application nobody has a model of —
+        # the folder-and-goal path (§2.1). Everything the app supplies to a
+        # fixture run (the start route, the goal screen, screen titles) has to
+        # come from the running application instead, because that is all the
+        # product has for an app it has never seen.
+        self.app = app
+        self.start_url = start_url
+        self.policy = policy
+        self.config = config or RunConfig()
+        self._tokens = contamination_tokens(scenario.repo_ref)
+        self._started = utc_now()
+
+    def run(self, browser: BrowserSession, run_id: str) -> Run:
+        cfg = self.config
+        # Each run is an independent draw. The seed is derived from the run id,
+        # so a batch is reproducible while still varying across runs.
+        self.policy.reset(seed=run_seed(run_id))
+        # A substrate that persists evidence needs to know which run it is
+        # writing for. Optional: the simulated substrate does not persist any.
+        begin = getattr(browser, "begin_run", None)
+        if begin is not None:
+            begin(run_id)
+        browser.start(self._entry_point())
+
+        run = Run(
+            id=run_id,
+            scenario_id=self.scenario.id,
+            agent_model=getattr(self.policy, "identity", "unknown"),
+            substrate=getattr(browser, "substrate", type(browser).__name__),
+            agent_version=str(getattr(self.policy, "version", "") or ""),
+            started_at=self._started,
+        )
+
+        if cfg.infra_failure:
+            # Injected fault. The run is recorded and flagged, and the analyzer
+            # will exclude it from every application metric. §2.2, §11.
+            #
+            # It must be *persisted* here as well as flagged. An infrastructure
+            # failure that never reaches the store is not reported separately —
+            # it is reported as nothing at all, which makes the run count quietly
+            # wrong and hides the broken harness.
+            run.failure_class = FailureClass.INFRA
+            run.outcome = Outcome.CRASHED
+            run.notes.append(f"infrastructure failure: {cfg.infra_failure}")
+            run.ended_at = utc_now()
+            browser.close()
+            self.store.save_run(run)
+            return run
+
+        states: dict[str, dict[str, str]] = {}
+        clock = 0.0
+        achieved = False
+        abandoned = False
+
+        for index in range(cfg.max_steps):
+            before = browser.observe()
+            self._record_state(states, before)
+            # The capture belongs to *this* screen, so it is taken before the
+            # decision and handed to the same observation the decision is made
+            # from. A screenshot taken at any other moment would be evidence of
+            # a different screen than the one the probe says it acted on.
+            png_ref = self._capture_screenshot(browser, index)
+            offset = self._video_offset(browser)
+            observation = build_observation(
+                self.scenario.goal_text,
+                before,
+                index,
+                screenshot=self._screenshot_bytes(browser),
+                # A probe that perceives pixels gets pixels. Giving it the
+                # rendered text as well would hand it a cleaner screen than the
+                # agent it stands in for ever sees (§3).
+                include_text=getattr(self.policy, "modality", "text") != "pixels",
+            )
+            if cfg.check_contamination:
+                try:
+                    assert_observation_clean(observation, self._tokens)
+                except AssertionError as exc:
+                    raise Contamination(str(exc)) from exc
+
+            refs_before = list(before.refs)
+            self._save_evidence(run_id, index, before)
+
+            action = self.policy.decide(observation)
+            self._save_probe_record(run_id, index)
+            clock += cfg.think_seconds
+
+            if action.kind is ActionKind.DONE:
+                # The probe says it arrived. For an application with no goal URL
+                # to compare against this is the only completion signal there
+                # can be — and it stays a *claim*: the reviewer checks it
+                # against source rather than the run asserting it (§4.1).
+                run.steps.append(
+                    Step(
+                        run_id=run_id,
+                        index=index,
+                        action=action,
+                        timestamp=clock,
+                        state_ref=before.fingerprint(),
+                        prev_state_ref=run.steps[-1].state_ref if run.steps else "",
+                        screenshot_ref=f"{run_id}/steps/{index:04d}.screen.txt",
+                        screenshot_png=png_ref,
+                        video_offset=offset,
+                        ax_before_ref=f"{run_id}/steps/{index:04d}.ax.json",
+                        dwell_seconds=cfg.think_seconds,
+                    )
+                )
+                achieved = True
+                break
+
+            if action.kind is ActionKind.ABANDON:
+                step = Step(
+                    run_id=run_id,
+                    index=index,
+                    action=action,
+                    timestamp=clock,
+                    state_ref=before.fingerprint(),
+                    prev_state_ref=run.steps[-1].state_ref if run.steps else "",
+                    screenshot_ref=f"{run_id}/steps/{index:04d}.screen.txt",
+                    screenshot_png=png_ref,
+                    video_offset=offset,
+                    ax_before_ref=f"{run_id}/steps/{index:04d}.ax.json",
+                    dwell_seconds=cfg.think_seconds,
+                )
+                run.steps.append(step)
+                abandoned = True
+                break
+
+            result = self._act(browser, action)
+            after = browser.observe()
+            self._record_state(states, after)
+
+            step = Step(
+                run_id=run_id,
+                index=index,
+                action=action,
+                timestamp=clock,
+                dom_delta=_delta(result, refs_before, after.refs),
+                state_ref=before.fingerprint(),
+                prev_state_ref=run.steps[-1].state_ref if run.steps else "",
+                screenshot_ref=f"{run_id}/steps/{index:04d}.screen.txt",
+                screenshot_png=png_ref,
+                video_offset=offset,
+                ax_before_ref=f"{run_id}/steps/{index:04d}.ax.json",
+                ax_after_ref=f"{run_id}/steps/{index:04d}.ax.json",
+                dwell_seconds=cfg.think_seconds,
+                hit_target_missed=result.hit_target_missed,
+                error_message=result.error,
+                console_events=result.console_events,
+                network_events=result.network_events,
+            )
+            run.steps.append(step)
+
+            if self._is_success(browser.current_url()):
+                achieved = True
+                break
+
+        final = browser.observe()
+        run.final_state_ref = final.fingerprint()
+        self._record_state(states, final)
+
+        if achieved:
+            run.outcome = Outcome.GOAL_REACHED
+        elif abandoned:
+            run.outcome = Outcome.ABANDONED
+        else:
+            run.outcome = Outcome.TIMEOUT
+            run.notes.append(
+                f"step budget of {cfg.max_steps} exhausted without reaching the goal"
+            )
+
+        self._classify_capture_health(browser, run, cfg)
+
+        run.ended_at = utc_now()
+        video = browser.video_bytes()
+        if video:
+            run.video_ref = self.store.save_video(run_id, video)
+        browser.close()
+
+        self.store.save_run(run)
+        self._save_states(run_id, states)
+        return run
+
+    # -- helpers ----------------------------------------------------------
+
+    def _save_probe_record(self, run_id: str, index: int) -> None:
+        """Persist the probe's own account of this step, when it gives one.
+
+        A model probe can say whether it inferred a productive action; a
+        stand-in cannot, which is why §3's real metric has never been
+        computable. Recording the answer per step is what makes it computable
+        without teaching the analyzer anything about model internals. Optional:
+        a policy that has no account to give writes nothing.
+        """
+        record = getattr(self.policy, "probe_record", None)
+        if not callable(record):
+            return
+        data = record()
+        if data is None:
+            return
+        self.store.save_step_artifact(
+            run_id, index, "probe.json", json.dumps(data, indent=2, default=str)
+        )
+
+    def _capture_screenshot(self, browser: BrowserSession, index: int) -> str | None:
+        """A real PNG, when the substrate has pixels (§4.2, §2.4).
+
+        Optional on purpose: the protocol says a substrate *may* return None,
+        and the simulated page model has no pixels to offer. A failure here is
+        infrastructure — it never becomes an application finding (§2.2).
+        """
+        if not self.config.screenshot:
+            return None
+        capture = getattr(browser, "screenshot", None)
+        if capture is None:
+            return None
+        try:
+            return capture(str(index))
+        except Exception:  # noqa: BLE001 — a broken screenshot is a harness fault
+            return None
+
+    def _video_offset(self, browser: BrowserSession) -> float | None:
+        """Seconds into the capture at this step, for §2.4's deep links."""
+        elapsed = getattr(browser, "elapsed_seconds", None)
+        if not callable(elapsed):
+            return None
+        try:
+            return float(elapsed())
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _screenshot_bytes(self, browser: BrowserSession) -> bytes | None:
+        """The pixels of the screen just captured, for a policy that needs them.
+
+        Read from the substrate rather than from the store: the store holds the
+        persisted artifact, and a run that is writing evidence should not have
+        to read it back to make a decision. Optional, like every other hook —
+        the simulated substrate produces no pixels and a text-only policy needs
+        none.
+        """
+        last = getattr(browser, "last_screenshot", None)
+        if not callable(last):
+            return None
+        try:
+            return last()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _classify_capture_health(
+        self, browser: BrowserSession, run: Run, cfg: RunConfig
+    ) -> None:
+        """A broken screenshot pipeline is a harness fault, not a finding. §2.2.
+
+        §15 q5 names the hazard and this is the part of it that is mechanically
+        detectable: if a substrate that claims to produce pixels produced none,
+        every screen arrived with its visual evidence missing. Left alone, that
+        is indistinguishable from a harder interface — the analysis would look
+        exactly as it does when the app genuinely confuses a probe.
+
+        Only a *total* failure reclassifies. One failed capture among twenty is
+        noted and the run stays in the cohort, because discarding a real
+        traversal over a transient glitch would be its own kind of dishonesty.
+        """
+        if not cfg.screenshot:
+            return
+        if not getattr(browser, "provides_pixels", False):
+            # A substrate with no pixels to offer has not failed at anything.
+            # The simulated page model is this case, and it must not be
+            # reclassified for being what it says it is.
+            return
+        report = getattr(browser, "capture_report", None)
+        if not isinstance(report, dict):
+            return
+        faults = list(report.get("faults") or [])
+        captured = int(report.get("captured") or 0)
+        if not faults:
+            return
+        if captured == 0:
+            # Separate type, separate counter, never in an application metric.
+            run.failure_class = FailureClass.INFRA
+            run.notes.append(
+                f"infrastructure failure (broken_screenshot_pipeline): "
+                f"{len(faults)} capture(s) failed and none succeeded — "
+                f"{faults[0]}"
+            )
+            return
+        run.notes.append(
+            f"{len(faults)} of {captured + len(faults)} screenshot(s) failed: "
+            f"{faults[0]}"
+        )
+
+    def _entry_point(self) -> str:
+        """Where a run starts.
+
+        For a modelled application that is the start screen's route; for an
+        application nobody has a model of it is wherever the launcher found it
+        listening, which is the only address there is.
+        """
+        if self.app is not None:
+            return self.app.screen(self.app.start_screen).route
+        return self.start_url
+
+    def _act(self, browser: BrowserSession, action: Action) -> ActionResult:
+        # A point and a ref are two ways of naming where an action landed. The
+        # coordinate wins when both are present, because it is the one the probe
+        # actually produced; the ref is only ever there for a substrate that
+        # supplied names (§2.3).
+        if action.point is not None and action.kind in (
+            ActionKind.CLICK,
+            ActionKind.NAVIGATE,
+            ActionKind.SUBMIT,
+        ):
+            return browser.click_point(action.point[0], action.point[1])
+        if action.kind in (ActionKind.CLICK, ActionKind.NAVIGATE, ActionKind.SUBMIT):
+            return browser.click(action.target_node_ref or "")
+        if action.kind is ActionKind.TYPE:
+            if action.target_node_ref:
+                return browser.type_text(action.target_node_ref, action.text or "")
+            # No element named, so it types where the focus already is — which
+            # is what follows a coordinate click onto a field.
+            return browser.type_keys(action.text or "")
+        if action.kind is ActionKind.SCROLL:
+            return browser.scroll(action.scroll_delta or 500)
+        if action.kind is ActionKind.BACK:
+            return browser.go_back()
+        return ActionResult(ok=False, error=f"unsupported action {action.kind.value}")
+
+    def _is_success(self, url: str) -> bool:
+        """Whether the run has reached the goal, judged by the application.
+
+        Only possible for a modelled application: an arbitrary app has no goal
+        URL we could know in advance, which is exactly why the probe declares
+        completion instead and the reviewer checks the claim.
+        """
+        if self.app is None:
+            return False
+        success_route = self.app.screen(self.app.success_screen).route
+        return url == success_route
+
+    def _record_state(
+        self, states: dict[str, dict[str, str]], rendered: Any
+    ) -> None:
+        fp = rendered.fingerprint()
+        if fp not in states:
+            states[fp] = {
+                "screen_id": rendered.screen_id,
+                "title": rendered.title,
+                "route": rendered.route,
+            }
+
+    def _save_evidence(self, run_id: str, index: int, rendered: Any) -> None:
+        self.store.save_step_artifact(run_id, index, "screen.txt", rendered.text)
+        self.store.save_step_artifact(
+            run_id, index, "ax.json", json.dumps(rendered.ax, indent=2)
+        )
+        evidence = {
+            "screen_id": rendered.screen_id,
+            "route": rendered.route,
+            "scroll": rendered.scroll,
+            "viewport": rendered.viewport,
+            "visible_refs": list(rendered.refs),
+            "overlay_ref": rendered.overlay_ref,
+        }
+        self.store.save_step_artifact(
+            run_id, index, "dom.json", json.dumps(evidence, indent=2)
+        )
+
+    def _save_states(self, run_id: str, states: dict[str, dict[str, str]]) -> None:
+        self.store.save_step_artifact(run_id, 0, "states.json", json.dumps(states, indent=2))
+
+    def load_states(self, run_id: str) -> dict[str, dict[str, str]]:
+        raw = self.store.read_artifact(f"{run_id}/steps/0000.states.json", "{}")
+        return json.loads(raw) if raw and raw != "{}" else {}
+
+
+def _delta(result: ActionResult, before: list[str], after: list[str]) -> DOMDelta:
+    added = len([r for r in after if r not in before])
+    removed = len([r for r in before if r not in after])
+    return DOMDelta(
+        added=added,
+        removed=removed,
+        changed=result.changed,
+        changed_nodes=tuple(result.changed_nodes),
+        url_changed=result.url_changed,
+    )

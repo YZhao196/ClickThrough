@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "A monorepo checkout: one repository holding several apps, of which the",
+    "tenant's app is the subtree apps/northwind. Every path below is relative to",
+    "that subpath, so the config never repeats the checkout prefix and a path",
+    "that climbs back out of the subpath is refused even when it lands inside",
+    "the checkout. include/exclude are globs relative to the subpath and exclude",
+    "wins. The route map deliberately names a file the checkout lacks and a path",
+    "that leaves the app root, so both are reported rather than silently dropped.",
+    "See retrieval.json for the flat, single-app configuration."
+  ],
+  "repo_ref": "github.com/northwind/monorepo",
+  "root": "northwind_repo",
+  "subpath": "apps/northwind",
+  "include": ["web/routes/*"],
+  "exclude": ["web/routes/billing.tsx"],
+  "route_files": {
+    "invite_upgrade|/app/team": ["web/routes/team.tsx"],
+    "invite_upgrade|/app/team/invite": ["web/routes/billing.tsx", "web/routes/team.tsx"],
+    "invite_upgrade|/app/billing": ["../../web/routes/team.tsx", "web/routes/gone.tsx"]
+  }
+}

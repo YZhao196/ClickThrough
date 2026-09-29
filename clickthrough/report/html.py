@@ -1,0 +1,2033 @@
+"""Report and review UI. Design §8, §8.1–§8.4.
+
+One self-contained HTML document per scenario. Stdlib only: no framework, no
+CDN, no downloaded font, no npm. All CSS and JS are inline, so the report opens
+offline and survives being emailed to a customer.
+
+The renderer is a pure function of the blob assembled by
+``clickthrough.report.data``. It computes no metric and invents no field: if a
+field is absent or null it says "not available" or omits the element.
+
+Two constraints from §8 shape every line below.
+
+- **§8.1 honesty constraint.** Polish increases perceived authority, which
+  increases the obligation to be accurate. Every statistics module shows its
+  denominator and its provenance, and cohort statistics describe **agents**.
+  The word "user" does not appear anywhere in the output — not in labels,
+  tooltips, tables, or script strings.
+- **§3.2 / §5 determinism seam, made visible.** Facts and model judgments are
+  rendered with distinct treatments. Facts are *observed*: solid marker, neutral
+  colour, no confidence, because they carry none and are recomputable from the
+  trace. Judgments are *inferred*: hollow/dashed marker, accent-derived colour,
+  confidence always shown numerically beside model identity and version. Weak
+  facts are visibly demoted. A reader must be able to tell at a glance what can
+  be taken as observed and what is being taken on trust.
+
+The data is untrusted — it carries customer-authored goal text and reproduced
+error messages. Server-side interpolation goes through :func:`esc`; browser-side
+code sets ``textContent`` and never ``innerHTML`` for data-derived text.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+# One accent colour plus neutrals. Design §8.1: no decorative chrome.
+# Inline SVG cannot use a CSS custom property in an attribute without a
+# var()-in-SVG dance that not every browser resolves; this is the design
+# system's brand blue written out, and it is the one place the palette is
+# duplicated. `--background-brand` holds the same value.
+ACCENT = "#0f62fe"
+
+# The vocabulary §1.2/§8.1 forbids in the interface copy. Used only by the
+# self-check at the bottom of this module.
+FORBIDDEN_UI_WORDS = ("user", "users", "participant", "participants")
+
+
+# --------------------------------------------------------------------------
+# Escaping and formatting
+# --------------------------------------------------------------------------
+
+
+def esc(value: Any) -> str:
+    """Escape a value for interpolation into HTML text or an attribute."""
+    if value is None:
+        return ""
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#x27;")
+    )
+
+
+def _fmt_num(value: Any) -> str:
+    if isinstance(value, bool):
+        return str(value)
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(f - round(f)) < 1e-9:
+        return str(int(round(f)))
+    return f"{f:.4f}".rstrip("0").rstrip(".")
+
+
+def _fmt_value(value: Any, fmt: str) -> str:
+    """Percent as a percentage, number as a plain number, rounded sensibly."""
+    if value is None:
+        return "not available"
+    if fmt == "percent":
+        try:
+            pct = float(value) * 100.0
+        except (TypeError, ValueError):
+            return "not available"
+        if abs(pct) < 1e-9:
+            return "0%"
+        if abs(pct) < 10:
+            return f"{pct:.1f}%"
+        return f"{pct:.0f}%"
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return esc(value)
+    if abs(f - round(f)) < 1e-9:
+        return str(int(round(f)))
+    return f"{f:.2f}".rstrip("0").rstrip(".")
+
+
+def _denom_label(module: dict[str, Any]) -> str | None:
+    """The denominator under the value: a figure that cannot state what it is
+    out of is not shown (§8.1)."""
+    denom = module.get("denominator")
+    if denom is None:
+        return None
+    numerator = module.get("numerator")
+    value = module.get("value")
+    if module.get("key") == "runs_analysed":
+        return f"{_fmt_num(value)} of {_fmt_num(denom)} runs"
+    if numerator is not None:
+        return f"{_fmt_num(numerator)} of {_fmt_num(denom)} runs"
+    return f"over {_fmt_num(denom)} runs"
+
+
+def _delta_parts(delta: float) -> tuple[str, str]:
+    """The direction marker and the trailing words for one delta.
+
+    A zero delta gets no marker and no number. "– +0pp unchanged" states the
+    same fact three times, and on a dashboard whose whole argument is that
+    numbers should be read carefully, triple-printing the least interesting
+    value is worse than noise.
+    """
+    if delta > 0:
+        return "▲", "vs previous run"
+    if delta < 0:
+        return "▼", "vs previous run"
+    return "", "unchanged vs previous run"
+
+
+def _fmt_delta(delta: float, fmt: str) -> str:
+    if fmt == "percent":
+        return f"{delta * 100:+.1f}pp".replace(".0pp", "pp")
+    return f"{delta:+.2f}".rstrip("0").rstrip(".")
+
+
+def _data_txt(data: Any, limit: int = 260) -> str:
+    if not data:
+        return ""
+    try:
+        text = json.dumps(data, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        text = str(data)
+    if len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text
+
+
+# --------------------------------------------------------------------------
+# Inline SVG sparkline
+# --------------------------------------------------------------------------
+
+
+def _sparkline(history: Any) -> str:
+    pts = [h for h in (history or []) if isinstance(h, (int, float)) and not isinstance(h, bool)]
+    w, h, pad = 132, 30, 3
+    if not pts:
+        return f'<svg class="spark" width="{w}" height="{h}" aria-hidden="true"></svg>'
+    if len(pts) == 1:
+        return (
+            f'<svg class="spark" width="{w}" height="{h}" viewBox="0 0 {w} {h}" aria-hidden="true">'
+            f'<circle cx="{w / 2:.1f}" cy="{h / 2:.1f}" r="2.4" fill="{ACCENT}"/></svg>'
+        )
+    lo, hi = min(pts), max(pts)
+    span = (hi - lo) or 1.0
+    step = (w - 2 * pad) / (len(pts) - 1)
+    coords = []
+    for i, v in enumerate(pts):
+        x = pad + i * step
+        y = h - pad - (v - lo) / span * (h - 2 * pad)
+        coords.append((x, y))
+    poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    lx, ly = coords[-1]
+    return (
+        f'<svg class="spark" width="{w}" height="{h}" viewBox="0 0 {w} {h}" aria-hidden="true">'
+        f'<polyline points="{poly}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
+        f'stroke-linejoin="round" stroke-linecap="round"/>'
+        f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="2.6" fill="{ACCENT}"/></svg>'
+    )
+
+
+# --------------------------------------------------------------------------
+# B. Statistics modules (§8.1)
+# --------------------------------------------------------------------------
+
+
+def _per_screen_table(per_screen: dict[str, Any]) -> str:
+    rows = []
+    order = sorted(
+        per_screen.items(),
+        key=lambda kv: (-(kv[1].get("rate") or 0.0), str(kv[1].get("title", kv[0]))),
+    )
+    for screen, info in order:
+        rate = info.get("rate")
+        rows.append(
+            "<tr>"
+            f'<td>{esc(info.get("title", screen))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("runs_failing", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("runs_visiting", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_value(rate, "percent") if rate is not None else "not available")}</td>'
+            "</tr>"
+        )
+    return (
+        '<table class="per-screen"><caption>Per-screen failure</caption><thead><tr>'
+        "<th>Screen</th><th>Runs failing</th><th>Runs visiting</th><th>Rate</th>"
+        f'</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+    )
+
+
+def _module_html(module: dict[str, Any]) -> str:
+    fmt = module.get("format", "number")
+    value = module.get("value")
+    delta = module.get("delta")
+    out = ['<article class="module">']
+    out.append(f'<div class="module-value">{esc(_fmt_value(value, fmt))}</div>')
+    out.append(f'<div class="module-label">{esc(module.get("label", module.get("key", "")))}</div>')
+
+    if delta is not None:
+        arrow, word = _delta_parts(delta)
+        arrow_html = (
+            f'<span class="arrow" aria-hidden="true">{arrow}</span>' if arrow else ""
+        )
+        value_html = (
+            f'<span class="delta-val">{esc(_fmt_delta(delta, fmt))}</span>'
+            if arrow
+            else ""
+        )
+        out.append(
+            '<div class="module-delta" title="Change against the previous recorded run group">'
+            f"{arrow_html}{value_html}"
+            f'<span class="delta-word">{esc(word)}</span></div>'
+        )
+    else:
+        out.append('<div class="module-delta empty">no previous run to compare</div>')
+
+    out.append(_sparkline(module.get("history")))
+    denom = _denom_label(module)
+    if denom:
+        out.append(f'<div class="module-denom">{esc(denom)}</div>')
+    provenance = module.get("provenance")
+    if provenance:
+        out.append(f'<span class="tag tag-{esc(provenance)}">{esc(provenance)}</span>')
+    also = module.get("also") or []
+    if also:
+        out.append('<div class="module-also">' + " · ".join(esc(a) for a in also) + "</div>")
+    description = module.get("description")
+    if description:
+        out.append(f'<p class="module-desc">{esc(description)}</p>')
+    per_screen = module.get("per_screen")
+    if per_screen:
+        out.append(_per_screen_table(per_screen))
+    out.append("</article>")
+    return "".join(out)
+
+
+def _modules_html(modules: list[dict[str, Any]]) -> str:
+    if not modules:
+        return '<p class="empty">No statistics modules available.</p>'
+    return '<div class="module-strip">' + "".join(_module_html(m) for m in modules) + "</div>"
+
+
+def _drift_html(drift: dict[str, Any]) -> str:
+    """What a delta would measure instead of the release. §15 q5.
+
+    Rendered only when drift was found; a comparable cohort has no ``drift`` key
+    and the strip looks exactly as it did before this existed.
+    """
+    drifts = drift.get("drifts") or []
+    if not drifts:
+        return ""
+    items = []
+    for d in drifts:
+        values = list(d.get("values") or [])
+        joined = " vs ".join(values) if len(values) == 2 else ", ".join(values)
+        items.append(
+            f'<li><strong>{esc(d.get("field", ""))}</strong>: {esc(joined)} — '
+            f'{esc(d.get("why", ""))}</li>'
+        )
+    return (
+        '<div class="drift-note" role="note"><strong>Drift detected.</strong> '
+        "A delta against a previous batch would not be a release signal:"
+        f'<ul>{"".join(items)}</ul></div>'
+    )
+
+
+# --------------------------------------------------------------------------
+# C. Ranked findings (§8.2), with the fact/judgment seam (§3.2, §5)
+# --------------------------------------------------------------------------
+
+
+def _facts_html(facts: list[dict[str, Any]]) -> str:
+    head = (
+        '<h4>Observed <span class="hint">deterministic · recomputable from the '
+        "trace · no confidence attached</span></h4>"
+    )
+    if not facts:
+        return f'<div class="kind-block facts">{head}<p class="empty">No deterministic facts attached.</p></div>'
+    items = []
+    for fact in facts:
+        weak = bool(fact.get("weak"))
+        cls = "marker-note observed weak" if weak else "marker-note observed"
+        bits = []
+        if fact.get("step_index") is not None:
+            bits.append(f"step {_fmt_num(fact.get('step_index'))}")
+        if fact.get("provenance"):
+            bits.append(str(fact["provenance"]))
+        if weak:
+            bits.append("weak signal — demoted")
+        data_txt = _data_txt(fact.get("data"))
+        items.append(
+            f'<li class="{cls}">'
+            '<span class="swatch" aria-hidden="true"></span>'
+            f'<span class="k">{esc(fact.get("kind", ""))}</span> '
+            f'<span class="d">{esc(fact.get("detail", ""))}</span>'
+            f'<span class="sub">{esc(" · ".join(bits))}</span>'
+            + (f'<span class="sub data">{esc(data_txt)}</span>' if data_txt else "")
+            + "</li>"
+        )
+    return f'<div class="kind-block facts">{head}<ul class="notes">{"".join(items)}</ul></div>'
+
+
+def _judgments_html(judgments: list[dict[str, Any]]) -> str:
+    head = (
+        '<h4>Inferred <span class="hint">model output · confidence shown · you are '
+        "taking this on trust</span></h4>"
+    )
+    if not judgments:
+        return f'<div class="kind-block judgments">{head}<p class="empty">No model judgments attached.</p></div>'
+    items = []
+    for j in judgments:
+        confidence = j.get("confidence")
+        conf_s = f"{confidence:.2f}" if isinstance(confidence, (int, float)) else "not available"
+        meta = " · ".join(
+            x
+            for x in (
+                f'{j.get("model_identity", "")} {j.get("model_version", "")}'.strip(),
+                f'question {j["question_id"]}' if j.get("question_id") else "",
+                f'taxonomy {j["taxonomy_version"]}' if j.get("taxonomy_version") else "",
+                f'calibration {j["calibration_profile_id"]}' if j.get("calibration_profile_id") else "",
+                str(j.get("provenance", "")),
+            )
+            if x
+        )
+        reasoning = j.get("reasoning") or ""
+        items.append(
+            '<li class="marker-note inferred">'
+            '<span class="swatch" aria-hidden="true"></span>'
+            f'<span class="k">{esc(j.get("kind", ""))}</span> '
+            f'<span class="v">{esc(j.get("value", ""))}</span> '
+            f'<span class="conf">confidence {esc(conf_s)}</span>'
+            f'<span class="sub">{esc(meta)}</span>'
+            + (f'<span class="d reasoning">{esc(reasoning)}</span>' if reasoning else "")
+            + "</li>"
+        )
+    return f'<div class="kind-block judgments">{head}<ul class="notes">{"".join(items)}</ul></div>'
+
+
+def _breakdown_html(breakdown: dict[str, Any]) -> str:
+    if not breakdown:
+        return ""
+    rows = []
+    for key, value in sorted(
+        breakdown.items(), key=lambda kv: (-abs(float(kv[1] or 0.0)), kv[0])
+    ):
+        rows.append(
+            f'<li><span class="bk">{esc(key)}</span>'
+            f'<span class="bv">{esc(_fmt_num(value))}</span></li>'
+        )
+    return (
+        '<div class="breakdown"><h4>Severity breakdown '
+        '<span class="hint">deterministic facts + decomposed judgments — argue with it line by line</span>'
+        f'</h4><ul>{"".join(rows)}</ul></div>'
+    )
+
+
+def _finding_html(finding: dict[str, Any], index: int) -> str:
+    fid = str(finding.get("id", ""))
+    recurrence = finding.get("recurrence") or {}
+    observed = recurrence.get("observed")
+    of = recurrence.get("of")
+    structural = bool(finding.get("is_structural"))
+
+    recurrence_txt = (
+        f"{_fmt_num(observed)} of {_fmt_num(of)} runs"
+        if observed is not None and of is not None
+        else "not available"
+    )
+    conf = finding.get("attributability_confidence")
+
+    parts = [
+        f'<article class="finding" id="finding-{esc(fid)}" data-finding-id="{esc(fid)}" '
+        f'data-status="{esc(finding.get("status", "open"))}">',
+        '<header class="finding-head">',
+        f'<span class="rank">#{index + 1}</span>',
+        f'<span class="sev">{esc(_fmt_num(finding.get("severity")))}</span>',
+        f'<span class="sev-label">{esc(finding.get("severity_label", ""))}</span>',
+        f'<span class="kind-l">{esc(finding.get("kind_label", finding.get("kind", "")))}</span>',
+        f'<span class="screen-l">{esc(finding.get("screen_title", finding.get("screen_ref", "")))}</span>',
+    ]
+    if structural:
+        parts.append(
+            '<span class="structural" title="Recurs across most lanes — attributable '
+            'to the application (§8.4)">structural</span>'
+        )
+    parts.append(f'<span class="recurrence">{esc(recurrence_txt)}</span>')
+    parts.append("</header>")
+
+    parts.append(f'<p class="finding-summary">{esc(finding.get("summary", ""))}</p>')
+    parts.append(_breakdown_html(finding.get("severity_breakdown") or {}))
+
+    meta_bits = []
+    if finding.get("code_ref"):
+        meta_bits.append(f'<span class="meta-k">code ref</span> <code>{esc(finding["code_ref"])}</code>')
+    if finding.get("attributability_label"):
+        conf_txt = f" {conf:.2f}" if isinstance(conf, (int, float)) else ""
+        meta_bits.append(
+            f'<span class="meta-k">attributability</span> '
+            f'<span class="attr">{esc(finding["attributability_label"])}'
+            f'<span class="conf">confidence {esc(conf_txt.strip() or "not available")}</span></span>'
+        )
+    if finding.get("unnecessary_class"):
+        meta_bits.append(
+            f'<span class="meta-k">unnecessary class</span> '
+            f'<span class="uc">{esc(finding["unnecessary_class"])}</span>'
+        )
+    if finding.get("support") is not None:
+        meta_bits.append(
+            f'<span class="meta-k">support</span> {esc(_fmt_num(finding.get("support")))} run(s)'
+        )
+    if meta_bits:
+        parts.append('<div class="finding-meta">' + " · ".join(meta_bits) + "</div>")
+
+    parts.append('<div class="evidence">')
+    parts.append(_facts_html(finding.get("facts") or []))
+    parts.append(_judgments_html(finding.get("judgments") or []))
+    parts.append("</div>")
+
+    status = finding.get("status", "open")
+    parts.append(
+        '<footer class="finding-actions">'
+        f'<button type="button" class="btn confirm" data-finding-id="{esc(fid)}" '
+        'data-verdict="confirmed">Confirm</button>'
+        f'<button type="button" class="btn dismiss" data-finding-id="{esc(fid)}" '
+        'data-verdict="dismissed">Dismiss</button>'
+        f'<span class="status" data-status-for="{esc(fid)}">status: {esc(status)}</span>'
+        '<span class="status-note">both are labels; they feed calibration (§7)</span>'
+        "</footer>"
+    )
+    parts.append("</article>")
+    return "".join(parts)
+
+
+def _suppressed_html(items: list[dict[str, Any]]) -> str:
+    body = []
+    for item in items:
+        reason = item.get("reason") or "not available"
+        body.append(
+            "<li>"
+            f'<span class="sup-id">{esc(item.get("id", ""))}</span> '
+            f'<span class="sup-kind">{esc(item.get("kind", ""))}</span> '
+            f'<span class="sup-sev">severity {esc(_fmt_num(item.get("severity")))}</span>'
+            f'<span class="sup-summary">{esc(item.get("summary", ""))}</span>'
+            f'<span class="sub">{esc(reason)}</span>'
+            "</li>"
+        )
+    inner = "".join(body) if body else '<li class="empty">none</li>'
+    return (
+        f'<details class="suppressed"><summary>Show suppressed '
+        f'<span class="count">{len(items)}</span> '
+        '<span class="hint">retained for calibration training, not surfaced as findings; '
+        "shown so nothing is hidden</span></summary>"
+        f'<ul class="sup-list">{inner}</ul></details>'
+    )
+
+
+def _findings_html(findings: list[dict[str, Any]], suppressed: list[dict[str, Any]]) -> str:
+    cards = "".join(_finding_html(f, i) for i, f in enumerate(findings))
+    if not cards:
+        cards = '<p class="empty">No findings crossed the surface floor for this scenario.</p>'
+    return cards + _suppressed_html(suppressed)
+
+
+# --------------------------------------------------------------------------
+# E. Recurrence swimlane (§8.4)
+# --------------------------------------------------------------------------
+
+
+def _swimlane_html(swimlane: dict[str, Any], screen_titles: dict[str, str]) -> str:
+    lanes = swimlane.get("lanes") or []
+    if not lanes:
+        return '<p class="empty">No runs to plot.</p>'
+
+    n_runs = swimlane.get("n_runs") or len(lanes)
+    threshold = swimlane.get("structural_threshold", 0.6)
+    # Deterministic clustering: episodes that share a screen recur together.
+    # No model participates, which is what makes this the most defensible
+    # component in the system (§8.4).
+    per_screen_lanes: dict[str, set[str]] = {}
+    for lane in lanes:
+        for ep in lane.get("episodes") or []:
+            key = ep.get("screen_ref") or ""
+            per_screen_lanes.setdefault(key, set()).add(str(lane.get("run_id", "")))
+    structural_screens = {
+        screen
+        for screen, run_ids in per_screen_lanes.items()
+        if screen and n_runs and len(run_ids) / n_runs >= threshold
+    }
+
+    max_steps = max([int(lane.get("steps") or 0) for lane in lanes] + [1])
+
+    rows = []
+    for lane in lanes:
+        steps = int(lane.get("steps") or 0)
+        label = (
+            f'<div class="lane-label"><span class="lane-run">{esc(lane.get("run_id", ""))}</span>'
+            f'<span class="lane-sub">{esc(lane.get("outcome", ""))} · {esc(steps)} steps</span></div>'
+        )
+        marks = []
+        episode_list = lane.get("episodes") or []
+        for ep in episode_list:
+            first = ep.get("first_step")
+            last = ep.get("last_step")
+            if first is None or last is None:
+                continue
+            left = max(0.0, first / max_steps * 100.0)
+            width = max(1.5, (last - first + 1) / max_steps * 100.0)
+            structural = (ep.get("screen_ref") or "") in structural_screens
+            cls = "swim-ep structural" if structural else "swim-ep idiosyncratic"
+            title = (
+                f'{screen_titles.get(ep.get("screen_ref"), ep.get("screen_ref", ""))} '
+                f'· steps {first}–{last} · severity {_fmt_num(ep.get("severity"))} '
+                f'· {"structural" if structural else "idiosyncratic"}'
+            )
+            marks.append(
+                f'<span class="{cls}" style="left:{left:.2f}%;width:{width:.2f}%" '
+                f'title="{esc(title)}"></span>'
+            )
+        no_progress = lane.get("no_progress") or []
+        for idx, flag in enumerate(no_progress):
+            if not flag:
+                continue
+            left = idx / max_steps * 100.0
+            marks.append(
+                f'<span class="np" style="left:{left:.2f}%" '
+                f'title="{esc(f"step {idx}: the agent acted and made no progress")}"></span>'
+            )
+        rows.append(
+            f'<div class="lane-row">{label}'
+            f'<div class="lane-track" style="--steps:{max_steps}">{"".join(marks)}</div></div>'
+        )
+
+    visits = swimlane.get("screen_visits") or {}
+    visit_rows = []
+    for screen, count in sorted(visits.items(), key=lambda kv: (-kv[1], kv[0])):
+        visit_rows.append(
+            f'<li><span>{esc(screen_titles.get(screen, screen))}</span>'
+            f'<span class="num">{esc(_fmt_num(count))} of {esc(_fmt_num(n_runs))} runs</span></li>'
+        )
+
+    return (
+        '<div class="swimlane">'
+        f'<div class="lane-axis"><span>step 0</span><span>step {esc(_fmt_num(max_steps))}</span></div>'
+        f'{"".join(rows)}'
+        '<div class="lane-legend">'
+        '<span class="legend-item"><span class="swatch structural" aria-hidden="true"></span>'
+        f'structural — recurs in at least {esc(_fmt_num(round(threshold * 100)))}% of lanes, '
+        "attributable to the application</span>"
+        '<span class="legend-item"><span class="swatch idiosyncratic" aria-hidden="true"></span>'
+        "idiosyncratic — one lane, most likely agent error</span>"
+        '<span class="legend-item"><span class="swatch np" aria-hidden="true"></span>'
+        "a step that made no progress</span>"
+        "</div>"
+        '<p class="lane-note">Computed from deterministic clustering of the traces. '
+        "No model participates in this view, which is what makes it the most defensible "
+        "component in the report (§8.4).</p>"
+        + (
+            '<div class="visits"><h4>Screen visits</h4><ul>' + "".join(visit_rows) + "</ul></div>"
+            if visit_rows
+            else ""
+        )
+        + "</div>"
+    )
+
+
+# --------------------------------------------------------------------------
+# F. Routes, and the declared intent check (§4.1, §4.3)
+# --------------------------------------------------------------------------
+
+
+def _chain_html(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return '<p class="empty">not available</p>'
+    lis = "".join(
+        f'<li><span class="chain-title">{esc(x.get("title", x.get("screen", "")))}</span>'
+        f'<span class="chain-ref">{esc(x.get("screen", ""))}</span></li>'
+        for x in items
+    )
+    return f'<ol class="chain">{lis}</ol>'
+
+
+def _routes_html(routes: dict[str, Any], scenario: dict[str, Any]) -> str:
+    diverges = routes.get("diverges")
+    callout = ""
+    if diverges:
+        callout = (
+            '<div class="callout diverges"><strong>The routes diverge.</strong> '
+            "The modal route is what agents <em>attempted</em>, unprompted — it is not a "
+            "claim about what is correct. Consensus cannot establish correctness: eight of "
+            "ten agents can converge on the obvious-but-wrong control, which is why the "
+            "necessary route is derived from source and routing, and the gap between the "
+            "two is the finding (§4.1).</div>"
+        )
+    elif diverges is False:
+        callout = (
+            '<div class="callout">The modal route matches the necessary route so far. '
+            "That is a discoverability observation, not proof of clarity (§4.1).</div>"
+        )
+
+    frictions = scenario.get("sanctioned_frictions") or []
+    friction_items = "".join(
+        f'<li><span class="sf-screen">{esc(sf.get("screen", ""))}</span>'
+        f'<span class="sf-desc">{esc(sf.get("description", ""))}</span></li>'
+        for sf in frictions
+    )
+    friction_block = (
+        '<div class="frictions"><h4>Declared intentional friction '
+        '<span class="hint">§4.3 — the intent check</span></h4>'
+        f'<ul>{friction_items}</ul></div>'
+        if friction_items
+        else '<div class="frictions"><h4>Declared intentional friction</h4>'
+        '<p class="empty">None declared for this scenario.</p></div>'
+    )
+
+    return (
+        '<div class="routes-grid">'
+        '<div class="route-col"><h3>Necessary route '
+        '<span class="hint">from source and routing — what is possible and minimal</span></h3>'
+        f'{_chain_html(routes.get("necessary_screens") or [])}</div>'
+        '<div class="route-col"><h3>Modal route '
+        '<span class="hint">what agents actually attempted, unprompted</span></h3>'
+        f'{_chain_html(routes.get("modal_screens") or [])}</div>'
+        "</div>"
+        + callout
+        + friction_block
+    )
+
+
+# --------------------------------------------------------------------------
+# D. Annotated playback (§8.3). The interactive part is built in JS; the shell
+#    and the run selector are rendered here so the page is legible without it.
+# --------------------------------------------------------------------------
+
+
+def _playback_html(
+    runs: list[dict[str, Any]], legend: dict[str, Any]
+) -> str:
+    app_runs = [r for r in runs if not r.get("excluded")]
+    infra_runs = [r for r in runs if r.get("excluded")]
+
+    options = []
+    for run in app_runs:
+        label = (
+            f'{run.get("id", "")} · {run.get("agent_model", "")} · '
+            f'{run.get("outcome", "")} · {run.get("steps", 0)} steps'
+        )
+        options.append(f'<option value="{esc(run.get("id", ""))}">{esc(label)}</option>')
+    select = (
+        '<label class="run-picker">Run '
+        f'<select id="run-select">{"".join(options)}</select></label>'
+        if options
+        else '<span class="empty">No application runs recorded.</span>'
+    )
+
+    infra_block = ""
+    if infra_runs:
+        rows = "".join(
+            f'<li><span class="lane-run">{esc(r.get("id", ""))}</span> '
+            f'<span class="sub">{esc(r.get("note", "") or "infrastructure failure")}</span></li>'
+            for r in infra_runs
+        )
+        infra_block = (
+            '<div class="infra"><h4>Infrastructure failures '
+            f'<span class="count">{len(infra_runs)}</span>'
+            '<span class="hint">excluded from every application metric — reported so '
+            "the count is never hidden (§2.2)</span></h4>"
+            f'<ul>{rows}</ul></div>'
+        )
+
+    legend_html = "".join(
+        f'<li><span class="swatch {esc(kind)}" aria-hidden="true"></span>'
+        f'<span class="legend-k">{esc(kind)}</span> <span class="legend-d">{esc(text)}</span></li>'
+        for kind, text in (
+            ("observed", legend.get("fact", "")),
+            ("inferred", legend.get("judgment", "")),
+        )
+    )
+
+    return (
+        '<div class="playback-bar">'
+        + select
+        + '<span class="kbd-hint">Press <kbd>[</kbd> and <kbd>]</kbd> to move between '
+        "episodes</span></div>"
+        + '<ul class="legend">'
+        + legend_html
+        + "</ul>"
+        + '<div id="run-view" class="run-view"><p class="empty">Select a run to review '
+        "what the model did.</p></div>"
+        + infra_block
+    )
+
+
+# --------------------------------------------------------------------------
+# The document
+# --------------------------------------------------------------------------
+
+
+def render_report(blob: dict[str, Any]) -> str:
+    """Render one self-contained HTML report from the frozen data contract."""
+    scenario = blob.get("scenario") or {}
+    runs = blob.get("runs") or []
+    app_title = scenario.get("app_name") or scenario.get("app") or "Scenario"
+    title = f"{app_title} — {scenario.get('id', 'report')}"
+
+    head_bits = []
+    if scenario.get("goal"):
+        head_bits.append(
+            f'<p class="goal"><span class="meta-k">goal</span> {esc(scenario["goal"])}</p>'
+        )
+    if scenario.get("success_condition"):
+        head_bits.append(
+            f'<p class="success"><span class="meta-k">success condition</span> '
+            f'{esc(scenario["success_condition"])}</p>'
+        )
+    sub = []
+    if scenario.get("id"):
+        sub.append(f"scenario {esc(scenario['id'])}")
+    if scenario.get("tenant_id"):
+        sub.append(f"tenant {esc(scenario['tenant_id'])}")
+    if scenario.get("agent_model"):
+        cohort = esc(scenario["agent_model"])
+        if scenario.get("substrate"):
+            cohort += f" on {esc(scenario['substrate'])}"
+        sub.append(f"cohort {cohort}")
+    if scenario.get("repo_ref"):
+        sub.append(f"repo {esc(scenario['repo_ref'])}")
+
+    html = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{esc(title)}</title>",
+        f"<style>{_TOKENS}{_CSS}</style>",
+        "</head>",
+        "<body>",
+        '<header class="page-head">',
+        f'<h1>{esc(app_title)}</h1>',
+        f'<p class="subtitle">{esc(" · ".join(sub))}</p>',
+        *head_bits,
+        '<div class="caveat" role="note"><strong>What these figures are.</strong> '
+        f'{esc(blob.get("caveat", ""))}</div>',
+        "</header>",
+        "<main>",
+        '<section id="modules"><h2>Statistics <span class="hint">every figure shows its '
+        "denominator and its provenance</span></h2>",
+        _drift_html(blob.get("drift") or {}),
+        _modules_html(blob.get("modules") or []),
+        "</section>",
+        '<section id="findings"><h2>Ranked findings '
+        '<span class="hint">ordered by severity, composed from facts and decomposed '
+        "judgments — never a single model score (§8.2)</span></h2>",
+        _findings_html(blob.get("findings") or [], blob.get("suppressed") or []),
+        "</section>",
+        '<section id="playback"><h2>Annotated playback '
+        '<span class="hint">what the model did, step by step</span></h2>',
+        _playback_html(runs, blob.get("legend") or {}),
+        "</section>",
+        '<section id="swimlane"><h2>Recurrence swimlane '
+        '<span class="hint">structural versus idiosyncratic, one lane per run</span></h2>',
+        _swimlane_html(blob.get("swimlane") or {}, blob.get("screen_titles") or {}),
+        "</section>",
+        '<section id="routes"><h2>Routes '
+        '<span class="hint">the necessary path against the attempted path</span></h2>',
+        _routes_html(blob.get("routes") or {}, scenario),
+        "</section>",
+        "</main>",
+        _json_script(blob),
+        f"<script>{_JS}</script>",
+        "</body>",
+        "</html>",
+    ]
+    document = "\n".join(html)
+    _assert_no_forbidden_words(document)
+    return document
+
+
+def render_index(scenarios: list[dict[str, Any]], watching: int = 0) -> str:
+    """A scenario picker for the local review server.
+
+    ``watching`` is the number of runs currently being written. When there are
+    any, the page links to the live view. With none, the page is exactly as it
+    was before a live view existed.
+    """
+    rows = []
+    for s in scenarios:
+        sid = str(s.get("id", ""))
+        runs = s.get("runs")
+        runs_txt = f"{_fmt_num(runs)} runs" if runs is not None else "no runs"
+        rows.append(
+            '<li class="scenario">'
+            f'<a class="scenario-link" href="/report?scenario={esc(sid)}">{esc(sid)}</a>'
+            f'<span class="scenario-app">{esc(s.get("app_name") or s.get("app") or "")}</span>'
+            f'<span class="scenario-goal">{esc(s.get("goal", ""))}</span>'
+            f'<span class="scenario-runs">{esc(runs_txt)}</span>'
+            f'<span class="scenario-links"><a href="/data.json?scenario={esc(sid)}">data.json</a></span>'
+            "</li>"
+        )
+    body = "".join(rows) if rows else '<li class="empty">No scenarios in the store.</li>'
+    # A live run is the one thing on this page that changes while it is open, so
+    # the link is offered only when there is something to watch.
+    watch_section = []
+    if watching:
+        noun = "run" if watching == 1 else "runs"
+        watch_section = [
+            '<section class="watch-banner">',
+            '<h2>Watch</h2>',
+            f'<p><a class="scenario-link" href="/watch">Live view</a> '
+            f'<span class="scenario-goal">{esc(watching)} {noun} being written to the '
+            "trace store right now — open "
+            + ("it" if watching == 1 else "them")
+            + " and watch the steps arrive.</span></p>",
+            "</section>",
+        ]
+    html = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        "<title>Agentic UX Tester — scenario picker</title>",
+        f"<style>{_TOKENS}{_CSS}</style>",
+        "</head>",
+        "<body>",
+        '<header class="page-head">',
+        "<h1>Agentic UX Tester</h1>",
+        '<p class="subtitle">Scenario picker · local review tool</p>',
+        '<div class="caveat" role="note"><strong>What these reports contain.</strong> '
+        "Every figure describes agents, never people. An agent that fails shows that a "
+        "capable reasoner given only the goal and a screen could not infer a productive "
+        "next action; it is evidence about the interface, not about how any person would "
+        "behave.</div>",
+        "</header>",
+        "<main>",
+        *watch_section,
+        "<section>",
+        "<h2>Scenarios</h2>",
+        f'<ul class="scenario-list">{body}</ul>',
+        "</section>",
+        "</main>",
+        "</body>",
+        "</html>",
+    ]
+    document = "\n".join(html)
+    _assert_no_forbidden_words(document)
+    return document
+
+
+# --------------------------------------------------------------------------
+# Live view of a run in progress (§2.4, §8)
+# --------------------------------------------------------------------------
+
+
+def render_watch(payload: dict[str, Any]) -> str:
+    """Runs being written now, and the runs that finished last. §2.4."""
+    in_progress = payload.get("in_progress") or []
+    recent = payload.get("recent") or []
+
+    if in_progress:
+        rows = "".join(_watch_row(e) for e in in_progress)
+        live = (
+            '<section id="in-progress"><h2>In progress '
+            f'<span class="hint">{len(in_progress)} writing to the trace store</span></h2>'
+            f'<ul class="watch-list">{rows}</ul>'
+            '<p class="hint">This page reloads while a run is being written and stops '
+            "when none is.</p></section>"
+        )
+    else:
+        live = (
+            '<section id="in-progress"><h2>In progress</h2>'
+            '<p class="empty">No run is being written right now. A run appears here once '
+            "it has written its first step and before it writes its run.json.</p></section>"
+        )
+
+    if recent:
+        rows = "".join(_recent_row(e) for e in recent)
+        finished = (
+            '<section id="recent"><h2>Recently finished</h2>'
+            f'<ul class="watch-list">{rows}</ul></section>'
+        )
+    else:
+        finished = (
+            '<section id="recent"><h2>Recently finished</h2>'
+            '<p class="empty">No finished runs in the store.</p></section>'
+        )
+
+    # A full reload is enough here and needs no state: when the last run
+    # finishes, the reloaded page has nothing in progress and carries no script,
+    # so the refreshing stops on its own.
+    refresh = (
+        "<script>setTimeout(function () { location.reload(); }, 2000);</script>"
+        if in_progress
+        else ""
+    )
+
+    html = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        "<title>Agentic UX Tester — live runs</title>",
+        f"<style>{_TOKENS}{_CSS}</style>",
+        "</head>",
+        "<body>",
+        '<header class="page-head">',
+        "<h1>Live runs</h1>",
+        '<p class="subtitle">Watching the trace store as it is written · '
+        '<a href="/">scenario picker</a></p>',
+        '<div class="caveat" role="note"><strong>What this shows.</strong> The newest '
+        "screen a model was given, read from the trace store as the run writes it. It "
+        "describes what a model did, never a person; a run with no screenshots shows its "
+        "rendered text instead, labelled as text.</div>",
+        "</header>",
+        "<main>",
+        live,
+        finished,
+        "</main>",
+        refresh,
+        "</body>",
+        "</html>",
+    ]
+    document = "\n".join(html)
+    _assert_no_forbidden_words(document)
+    return document
+
+
+def render_live(payload: dict[str, Any]) -> str:
+    """One run's newest step, refreshed while the run is being written. §2.4."""
+    run_id = str(payload.get("run_id") or "")
+    in_progress = bool(payload.get("in_progress"))
+    step = payload.get("step")
+    report_url = payload.get("report_url")
+
+    poll_note = (
+        "Refreshing every 1.5s; the poll stops when the run finishes."
+        if in_progress
+        else "This run has finished; it is not being polled."
+    )
+    html = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>Live — {esc(run_id)}</title>",
+        f"<style>{_TOKENS}{_CSS}</style>",
+        "</head>",
+        f'<body data-run-id="{esc(run_id)}" data-polling="{"1" if in_progress else "0"}">',
+        '<header class="page-head">',
+        "<h1>Live run</h1>",
+        f'<p class="subtitle">run <span class="mono">{esc(run_id)}</span> · '
+        '<a href="/watch">all watched runs</a></p>',
+        "</header>",
+        "<main>",
+        "<section>",
+        f'<p class="live-status" id="live-status">{esc(_live_status_text(payload))}</p>',
+        _live_screen_html(step),
+        _live_meta_html(step, in_progress),
+        _live_report_html(report_url, in_progress),
+        f'<p class="hint" id="live-poll-note">{esc(poll_note)}</p>',
+        "</section>",
+        "</main>",
+        f"<script>{_LIVE_JS_FALLBACK}</script>",
+        f"<script>{_LIVE_JS_POLL}</script>" if in_progress else "",
+        "</body>",
+        "</html>",
+    ]
+    document = "\n".join(html)
+    _assert_no_forbidden_words(document)
+    return document
+
+
+def _watch_row(entry: dict[str, Any]) -> str:
+    run_id = str(entry.get("run_id") or "")
+    action = entry.get("action")
+    action_src = entry.get("action_source")
+    if action and action_src == "probe":
+        action_txt = f"{action} (probe's account)"
+    elif action:
+        action_txt = str(action)
+    else:
+        action_txt = "action not recorded yet"
+    age = entry.get("age_seconds")
+    age_txt = f"{age}s ago" if isinstance(age, int) else "just now"
+    return (
+        '<li class="watch-row">'
+        f'<a class="scenario-link" href="{esc(entry.get("url", ""))}">{esc(run_id)}</a>'
+        '<span class="watch-live" aria-hidden="true"></span>'
+        f'<span class="watch-meta">newest step {esc(str(entry.get("newest_step")))} · '
+        f'{esc(str(entry.get("steps")))} written</span>'
+        f'<span class="watch-meta">{esc(action_txt)}</span>'
+        f'<span class="watch-meta">last step {esc(age_txt)}</span>'
+        "</li>"
+    )
+
+
+def _recent_row(entry: dict[str, Any]) -> str:
+    run_id = str(entry.get("run_id") or "")
+    links = f'<a href="{esc(entry.get("url", ""))}">live view</a>'
+    if entry.get("report_url"):
+        links += f' · <a href="{esc(entry["report_url"])}">report</a>'
+    return (
+        '<li class="watch-row">'
+        f'<a class="scenario-link" href="{esc(entry.get("url", ""))}">{esc(run_id)}</a>'
+        f'<span class="watch-meta">{esc(str(entry.get("outcome") or ""))}</span>'
+        f'<span class="watch-meta">{esc(str(entry.get("steps")))} steps</span>'
+        f'<span class="scenario-links">{links}</span>'
+        "</li>"
+    )
+
+
+def _live_status_text(payload: dict[str, Any]) -> str:
+    if not payload.get("in_progress"):
+        return f"Run finished · outcome: {payload.get('outcome') or 'unknown'}"
+    step = payload.get("step")
+    if not step:
+        return "Run in progress · no step written yet"
+    return (
+        f"Run in progress · step {step.get('index')} · "
+        f"{payload.get('steps', 0)} written so far"
+    )
+
+
+def _live_screen_html(step: dict[str, Any] | None) -> str:
+    """The newest step's screen, and nothing pretending to be it. §8.3.
+
+    Pixels when the substrate produced them; otherwise the rendered text,
+    labelled as text; otherwise an explicit statement of what is missing. A
+    blank frame is never shown in place of a screen the trace does not hold.
+
+    The rendered text is fetched from the store in the browser rather than
+    inlined, so the copy guard that scans this document never reads application
+    content as if it were ours (§8.1).
+    """
+    has_shot = bool(step and step.get("screenshot_ref"))
+    # The text is a fallback for a run with no pixels, so it is shown only when
+    # there is no screenshot: a box that says "no screenshot captured" beside a
+    # screenshot would be the view contradicting itself.
+    has_text = bool(step and step.get("screen_text_ref")) and not has_shot
+    shot_src = f' src="/artifact?ref={esc(step["screenshot_ref"])}"' if has_shot else ""
+    text_ref = esc(step.get("screen_text_ref") or "") if step else ""
+    alt = (
+        f'The screen the agent was shown at step {step.get("index")}.'
+        if step
+        else "The screen the agent was shown at the newest step."
+    )
+    return (
+        '<div class="player-wrap" id="live-screen">'
+        f'<img class="step-shot" id="live-shot" alt="{esc(alt)}"{shot_src}'
+        f'{"" if has_shot else " hidden"}>'
+        f'<div class="no-video" id="live-text"{"" if has_text else " hidden"}>'
+        '<p class="mode">rendered screen text (no screenshot captured)</p>'
+        '<p class="empty">This substrate produced no screenshot for this run. What is '
+        "shown below is the screen text the agent was given, read from the trace store — "
+        "it is not a picture, and it is labelled as what it is.</p>"
+        f'<pre class="screen-text" id="live-screen-text" data-ref="{text_ref}"></pre>'
+        "</div>"
+        f'<div class="no-video" id="live-none"{"" if step is None else " hidden"}>'
+        '<p class="mode">no step yet</p>'
+        '<p class="empty">No step evidence has been written to the trace store for this '
+        "run yet.</p></div>"
+        f'<div class="no-video" id="live-noevidence"'
+        f'{"" if (step is not None and not has_shot and not has_text) else " hidden"}>'
+        '<p class="mode">no screen evidence for this step</p>'
+        '<p class="empty">The step has been recorded, but the store holds neither a '
+        "screenshot nor rendered screen text for it.</p></div>"
+        "</div>"
+    )
+
+
+def _live_meta_html(step: dict[str, Any] | None, in_progress: bool) -> str:
+    if step is None:
+        pairs = [("step", "none yet")]
+    else:
+        pairs = [
+            ("step", str(step.get("index"))),
+            ("action", _live_action_text(step, in_progress)),
+            ("believed label", step.get("believed_label") or "not available"),
+            ("screen", step.get("screen_id") or "not available"),
+            ("route", step.get("route") or "not available"),
+            ("error", step.get("error") or "none"),
+        ]
+    cells = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in pairs)
+    return f'<dl class="kv" id="live-meta">{cells}</dl>'
+
+
+def _live_action_text(step: dict[str, Any], in_progress: bool) -> str:
+    action = step.get("action")
+    if not action:
+        if in_progress:
+            # The action is written with run.json, which does not exist yet, and
+            # a stand-in probe leaves no per-step account. Say so rather than
+            # guess one from the screen.
+            return "not recorded yet — written with run.json when the run finishes"
+        return "not recorded"
+    if step.get("action_source") == "probe":
+        return f"{action} (the probe's account)"
+    return str(action)
+
+
+def _live_report_html(report_url: str | None, in_progress: bool) -> str:
+    if report_url:
+        return f'<p class="live-report" id="live-report"><a href="{esc(report_url)}">Open the full report for this run</a>.</p>'
+    text = "The full report is available once the run finishes." if in_progress else ""
+    return f'<p class="live-report empty" id="live-report">{esc(text)}</p>'
+
+
+# Always present: a screenshot that fails to load must not sit there as a broken
+# icon pretending to be a screen. The store is read while a run writes to it, so
+# a ref can name a file that is not readable at the instant it is fetched; the
+# view falls back to the rendered text, or says there is none.
+_LIVE_JS_FALLBACK = """
+function ctLoadScreenText(ref) {
+  var pre = document.getElementById("live-screen-text");
+  if (!pre) { return; }
+  if (!ref) { pre.removeAttribute("data-ref"); pre.textContent = ""; return; }
+  if (pre.getAttribute("data-ref") === ref) { return; }
+  pre.setAttribute("data-ref", ref);
+  pre.textContent = "Loading " + ref + " \\u2026";
+  fetch("/artifact?ref=" + encodeURIComponent(ref), { cache: "no-store" })
+    .then(function (res) {
+      if (!res.ok) { throw new Error("HTTP " + res.status); }
+      return res.text();
+    })
+    .then(function (body) {
+      if (pre.getAttribute("data-ref") === ref) { pre.textContent = body; }
+    })
+    .catch(function (err) {
+      if (pre.getAttribute("data-ref") === ref) {
+        pre.textContent = "Could not load " + ref + " (" + err.message + ").";
+      }
+    });
+}
+
+(function () {
+  var shot = document.getElementById("live-shot");
+  var text = document.getElementById("live-text");
+  var noevidence = document.getElementById("live-noevidence");
+  var pre = document.getElementById("live-screen-text");
+  if (pre) { ctLoadScreenText(pre.getAttribute("data-ref")); }
+  if (!shot) { return; }
+  shot.addEventListener("error", function () {
+    shot.hidden = true;
+    if (text && pre) { text.hidden = false; }
+    else if (noevidence) { noevidence.hidden = false; }
+  });
+})();
+"""
+
+# Present only while a run is in progress: the poll stops for good on the first
+# payload that reports the run finished.
+_LIVE_JS_POLL = """
+(function () {
+  var body = document.body;
+  var runId = body.getAttribute("data-run-id") || "";
+  if (!runId || body.getAttribute("data-polling") !== "1") { return; }
+  var shot = document.getElementById("live-shot");
+  var text = document.getElementById("live-text");
+  var none = document.getElementById("live-none");
+  var noevidence = document.getElementById("live-noevidence");
+  var status = document.getElementById("live-status");
+  var meta = document.getElementById("live-meta");
+  var report = document.getElementById("live-report");
+  var note = document.getElementById("live-poll-note");
+  var lastShot = shot ? shot.getAttribute("src") : null;
+
+  function hide(node) { if (node) { node.hidden = true; } }
+  function show(node) { if (node) { node.hidden = false; } }
+
+  function setScreen(step) {
+    hide(shot); hide(text); hide(none); hide(noevidence);
+    if (!step) { show(none); return; }
+    if (step.screenshot_ref) {
+      var src = "/artifact?ref=" + encodeURIComponent(step.screenshot_ref);
+      if (src !== lastShot) { shot.src = src; lastShot = src; }
+      shot.alt = "The screen the agent was shown at step " + step.index + ".";
+      show(shot);
+      return;
+    }
+    if (step.screen_text_ref) {
+      ctLoadScreenText(step.screen_text_ref);
+      show(text);
+      return;
+    }
+    show(noevidence);
+  }
+
+  function actionText(step, live) {
+    if (step.action) {
+      return step.action_source === "probe" ? step.action + " (the probe's account)" : step.action;
+    }
+    return live ? "not recorded yet — written with run.json when the run finishes" : "not recorded";
+  }
+
+  function setMeta(step, live) {
+    if (!meta) { return; }
+    while (meta.firstChild) { meta.removeChild(meta.firstChild); }
+    function row(k, v) {
+      var dt = document.createElement("dt"); dt.textContent = k;
+      var dd = document.createElement("dd"); dd.textContent = v;
+      meta.appendChild(dt); meta.appendChild(dd);
+    }
+    if (!step) { row("step", "none yet"); return; }
+    row("step", String(step.index));
+    row("action", actionText(step, live));
+    row("believed label", step.believed_label || "not available");
+    row("screen", step.screen_id || "not available");
+    row("route", step.route || "not available");
+    row("error", step.error || "none");
+  }
+
+  function statusText(p) {
+    if (p.finished) {
+      return "Run finished · outcome: " + (p.outcome || "unknown") + " · showing its last step";
+    }
+    if (!p.step) { return "Run in progress · no step written yet"; }
+    return "Run in progress · step " + p.step.index + " · " + p.steps + " written so far";
+  }
+
+  function setReport(url, live) {
+    if (!report) { return; }
+    while (report.firstChild) { report.removeChild(report.firstChild); }
+    if (url) {
+      var a = document.createElement("a");
+      a.href = url; a.textContent = "Open the full report for this run";
+      report.appendChild(a); report.appendChild(document.createTextNode("."));
+      report.className = "live-report";
+    } else {
+      report.textContent = live ? "The full report is available once the run finishes." : "";
+      report.className = "live-report empty";
+    }
+  }
+
+  function apply(p) {
+    setScreen(p.step);
+    setMeta(p.step, p.in_progress);
+    if (status) { status.textContent = statusText(p); }
+    setReport(p.report_url, p.in_progress);
+  }
+
+  var timer = setInterval(function () {
+    fetch("/watch.json?run=" + encodeURIComponent(runId), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (p) {
+        apply(p);
+        if (p.finished) {
+          clearInterval(timer);
+          if (note) { note.textContent = "This run has finished; it is not being polled."; }
+        }
+      })
+      .catch(function () { /* a transient read must not tear the view down */ });
+  }, 1500);
+})();
+"""
+
+
+def _json_script(blob: dict[str, Any]) -> str:
+    """Embed the blob as JSON, with `<`, `>` and `&` escaped so no payload can
+    close the script element or inject markup."""
+    payload = json.dumps(blob, ensure_ascii=True, separators=(",", ":"), default=str)
+    payload = (
+        payload.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+    return f'<script type="application/json" id="report-data">{payload}</script>'
+
+
+def _assert_no_forbidden_words(document: str) -> None:
+    """§1.2 / §8.1, checked on the rendered document rather than assumed.
+
+    The blob carries customer-authored goal text and reproduced error messages,
+    which are exempt here for the same reason ``report.data`` exempts them: they
+    are not our copy, and rewriting a customer's words is not our business. This
+    guard exists for the copy this module authors — labels, headers, legends,
+    tooltips and script strings.
+
+    Stylesheets are exempt for a different reason: a CSS property name is not
+    copy, and ``user-select`` contains a forbidden word without saying anything
+    about anybody. Stripping the block wholesale would open a hole, so the
+    ``content:`` declarations inside it — the only way a stylesheet can put
+    words on a screen — are scanned in its place.
+    """
+    import re
+
+    authored = re.sub(r'<script type="application/json".*?</script>', " ", document, flags=re.S)
+    styles = re.findall(r"<style[^>]*>(.*?)</style>", authored, flags=re.S)
+    authored = re.sub(r"<style[^>]*>.*?</style>", " ", authored, flags=re.S)
+    # `content:"…"` renders words on the screen, so it is copy like any other
+    # and stays in scope while the rest of the stylesheet drops out.
+    rendered_by_css = re.findall(r"content\s*:\s*(['\"])(.*?)\1", "\n".join(styles), flags=re.S)
+    authored += " " + " ".join(text for _, text in rendered_by_css)
+    lowered = authored.lower()
+    for word in FORBIDDEN_UI_WORDS:
+        if re.search(rf"(?<![a-z0-9]){word}(?![a-z0-9])", lowered):
+            raise AssertionError(
+                f"report UI copy contains {word!r}. Cohort statistics describe agents, "
+                "never people (design §8.1, §1.2)."
+            )
+
+
+def _tokens() -> str:
+    """The BuildNexus design tokens, inlined.
+
+    Vendored rather than imported: the report is one self-contained file with no
+    external assets and no network, which a stylesheet link would break. Copy
+    the source file over this one to refresh it.
+
+    Nothing here reaches the React components the design system ships — this is
+    a zero-dependency, no-build artifact, so what it can adopt is the **design
+    language**: the colour, type, spacing and radius tokens, and the component
+    *semantics* (a Banner is a Banner, a Blankslate is a Blankslate) rendered by
+    hand on top of those tokens. Using the tokens and the semantics is a real
+    adoption; claiming to use the components would not be.
+    """
+    path = Path(__file__).resolve().parent / "design" / "tokens.css"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        # A report with no design system is worse-looking and still correct.
+        # Failing to render because a stylesheet is missing would be worse.
+        return ""
+
+
+_TOKENS = _tokens()
+
+
+# The report's own names, pointed at the design system's values. Written this
+# way rather than by rewriting every rule: the palette becomes the system's in
+# one place, and the next person can see exactly which token each name came from.
+_CSS = """
+:root{
+  --accent:var(--background-brand);
+  --accent-ink:var(--background-brand);
+  --accent-soft:var(--highlight);
+  --ink:var(--text-primary);
+  --ink-2:var(--text-secondary);
+  --muted:var(--text-helper);
+  --faint:var(--text-placeholder);
+  --line:var(--border-subtle-00);
+  --panel:var(--layer-01);
+  --warn:var(--text-primary);
+  --warn-bg:var(--layer-01);
+  --warn-line:var(--border-strong-01);
+  --ok:var(--text-primary);
+  --ok-bg:var(--layer-01);
+  --space-3:var(--spacing-03);
+  --space-5:var(--spacing-05);
+  --space-6:var(--spacing-06);
+  --space-7:var(--spacing-07);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  font:var(--text-body-01);
+  color:var(--text-primary);
+  background:var(--background);
+  /* An application, not a document: dragging across a dashboard should not
+     trail a highlight through every label. */
+  -webkit-user-select:none;
+  user-select:none;
+}
+/* Everything that exists to be *taken somewhere* stays selectable: a code
+   reference a reviewer wants to open, the screen text a finding quotes, a run
+   id, a field. Making those uncopyable would make the report harder to act on,
+   which is the opposite of the point. */
+pre,code,kbd,.mono,.screen-text,
+input,textarea,select,button,
+[data-selectable]{
+  -webkit-user-select:text;
+  user-select:text;
+}
+code,kbd,pre,.mono{font-family:var(--font-mono)}
+main{max-width:1060px;margin:0 auto;padding:0 24px 96px}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-0.01em}
+h2{font-size:18px;margin:40px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:0 0 8px}
+h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-2)}
+.hint{font-weight:400;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
+.empty{color:var(--text-secondary);font-size:14px;font-style:normal;padding:var(--spacing-05) 0;max-width:60ch}
+.num{font-variant-numeric:tabular-nums}
+.page-head{max-width:1060px;margin:0 auto;padding:32px 24px 8px}
+.subtitle{color:var(--muted);font-size:13px;margin:0 0 12px}
+.goal,.success{margin:0 0 6px;font-size:14px}
+.meta-k{display:inline-block;min-width:0;margin-right:6px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--faint)}
+/* Banner (BuildNexus §Feedback): reports important information about the page.
+   Variant ‘info’ — this states what the figures are, not that anything is wrong. */
+.caveat{
+  margin:var(--spacing-05) 0 0;padding:var(--spacing-05);
+  border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-info);
+  background:var(--layer-01);color:var(--text-primary);
+  border-radius:var(--border-radius-medium);font:var(--text-body-01);
+}
+.caveat strong{color:var(--text-primary)}
+/* Banner, variant ‘warning’. The token notes say a warning must pair its colour
+   with a word, never stand alone on hue — hence the strong kicker in the markup. */
+.drift-note{
+  margin:var(--spacing-05) 0 0;padding:var(--spacing-05);
+  border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-warning);
+  background:var(--layer-01);color:var(--text-primary);
+  border-radius:var(--border-radius-medium);font:var(--text-body-01);
+}
+.drift-note strong{color:var(--text-primary)}
+.drift-note ul{margin:6px 0 0 18px;padding:0}
+/* B. module strip */
+.module-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:12px}
+.module{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);background:var(--layer-01);min-width:0}
+.module-value{font-size:32px;font-weight:600;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.module-label{font-size:13px;color:var(--muted);margin-top:2px}
+.module-delta{font-size:12px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.module-delta .arrow{margin-right:3px}
+.module-delta .delta-val{color:var(--ink-2);font-weight:600;margin-right:4px}
+.module-delta.empty{font-style:italic;color:var(--faint)}
+.spark{display:block;margin:8px 0 6px}
+.module-denom{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tag{display:inline-block;margin-top:6px;font-size:11px;letter-spacing:0.03em;text-transform:uppercase;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.tag-deterministic{color:var(--text-secondary);background:var(--layer-accent-01)}
+.tag-reviewer{color:var(--accent-ink);background:var(--accent-soft)}
+.tag-judge{color:var(--text-primary);background:var(--layer-accent-01)}
+.module-also{font-size:12px;color:var(--muted);margin-top:6px}
+.module-desc{font-size:12px;color:var(--muted);margin:6px 0 0}
+.per-screen{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}
+.per-screen caption{caption-side:top;text-align:left;font-size:12px;color:var(--muted);padding-bottom:4px}
+.per-screen th,.per-screen td{border-top:1px solid var(--line);padding:4px 6px;text-align:left}
+.per-screen th{color:var(--muted);font-weight:500}
+.per-screen td.num,.per-screen th:nth-child(n+2){text-align:right}
+/* C. findings */
+.finding{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);margin-bottom:var(--spacing-04);background:var(--layer-01)}
+.finding[data-status="confirmed"]{border-left:4px solid var(--ok)}
+.finding[data-status="dismissed"]{border-left:4px solid var(--muted)}
+.finding-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
+.rank{color:var(--faint);font-variant-numeric:tabular-nums}
+.sev{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.sev-label{text-transform:uppercase;font-size:11px;letter-spacing:0.05em;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.kind-l{font-weight:600;color:var(--ink-2)}
+.screen-l{color:var(--muted)}
+.recurrence{margin-left:auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
+.finding-summary{margin:10px 0 0;font-size:15px}
+.breakdown{margin:12px 0 0;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.breakdown ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px}
+.breakdown li{display:flex;justify-content:space-between;font-size:12px;border-bottom:1px dotted var(--line);padding:2px 0;break-inside:avoid}
+.breakdown .bk{color:var(--muted)}
+.breakdown .bv{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.finding-meta{margin:12px 0 0;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:12px}
+.finding-meta code{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:1px 5px;color:var(--ink-2)}
+.conf{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-variant-numeric:tabular-nums}
+.evidence{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+@media(max-width:760px){.evidence{grid-template-columns:1fr}.breakdown ul{columns:1}}
+.kind-block{border-top:1px solid var(--line);padding-top:10px}
+.notes{list-style:none;margin:0;padding:0}
+.marker-note{position:relative;padding:5px 0 5px 20px;border-bottom:1px solid var(--line);font-size:13px}
+.marker-note:last-child{border-bottom:0}
+.marker-note .swatch{position:absolute;left:2px;top:10px;width:9px;height:9px;border-radius:50%}
+.marker-note.observed .swatch{background:var(--ink-2);border:1px solid var(--ink-2)}
+.marker-note.inferred .swatch{background:var(--background);border:2px dashed var(--border-interactive)}
+.marker-note .k{font-weight:600;color:var(--ink-2)}
+.marker-note.inferred .k{color:var(--accent-ink)}
+.marker-note.weak{opacity:.5}
+.marker-note .d{display:block;color:var(--ink-2)}
+.marker-note .v{font-weight:600;color:var(--accent-ink)}
+.marker-note .sub{display:block;font-size:11px;color:var(--muted)}
+.marker-note .sub.data{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word}
+.marker-note .reasoning{font-style:italic}
+.finding-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.btn{font:inherit;font-size:13px;padding:5px var(--spacing-05);border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);background:var(--layer-01);color:var(--text-primary);cursor:pointer}
+.btn.confirm{border-color:var(--ok);color:var(--ok)}
+.btn.confirm:hover{background:var(--ok-bg)}
+.btn.dismiss{border-color:var(--line);color:var(--muted)}
+.btn.dismiss:hover{background:var(--background-hover)}
+.btn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.status{font-size:12px;color:var(--muted)}
+.status-note{font-size:11px;color:var(--faint);margin-left:auto}
+.suppressed{margin-top:18px;border:1px dashed var(--line);border-radius:8px;padding:10px 14px}
+.suppressed summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
+.suppressed .count{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px}
+.sup-list{list-style:none;margin:10px 0 0;padding:0;font-size:12px}
+.sup-list li{padding:5px 0;border-top:1px solid var(--line)}
+.sup-id{font-family:ui-monospace,monospace;color:var(--faint)}
+.sup-kind{font-weight:600;color:var(--ink-2);margin:0 6px}
+.sup-sev{color:var(--muted);margin-right:6px}
+.sup-summary{color:var(--ink-2)}
+.sup-list .sub{display:block;color:var(--muted)}
+/* D. playback */
+.playback-bar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:10px}
+.run-picker{font-size:13px;color:var(--muted)}
+.run-picker select{font:inherit;font-size:13px;padding:4px var(--spacing-03);border:1px solid var(--border-strong-01);border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary)}
+.kbd-hint{font-size:12px;color:var(--muted)}
+kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:11px;background:var(--panel)}
+.legend{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:18px;font-size:12px}
+.legend li{display:flex;align-items:center;gap:6px;max-width:520px}
+.legend-d{color:var(--muted)}
+.legend-k{font-weight:600;color:var(--ink-2)}
+.swatch{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.swatch.observed,.swatch.fact{background:var(--ink-2)}
+.swatch.inferred,.swatch.judgment{background:var(--background);border:2px dashed var(--border-interactive)}
+.run-view{border:1px solid var(--line);border-radius:8px;padding:16px}
+.run-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;font-size:13px;color:var(--muted)}
+.run-head .rid{font-weight:600;color:var(--ink)}
+.player-wrap{margin:12px 0}
+video.player{width:100%;max-height:420px;background:#000;border-radius:6px;display:block}
+.no-video{border:1px dashed var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.no-video .mode{font-size:12px;color:var(--warn);margin:0 0 8px}
+.screen-text{margin:0;max-height:280px;overflow:auto;font-size:12px;white-space:pre-wrap;color:var(--ink-2)}
+.step-shot{display:block;margin:10px 0 0;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.timeline{margin:16px 0 6px}
+.tl-track{position:relative;height:30px;border-left:1px solid var(--line);border-right:1px solid var(--line);background:var(--panel);border-radius:4px}
+.tl-episodes{position:relative;height:16px;margin-top:4px}
+.tl-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:2px}
+.tl-marker{position:absolute;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;padding:0;border-radius:50%;background:var(--background);border:2px solid var(--icon-secondary);cursor:pointer}
+.tl-marker.fact{background:var(--ink-2);border-color:var(--ink-2)}
+.tl-marker.judgment{background:var(--background);border:2px dashed var(--border-interactive)}
+.tl-marker.weak{opacity:.45;width:11px;height:11px}
+.tl-marker[aria-current="true"]{outline:2px solid var(--accent-ink);outline-offset:2px}
+.ep-bar{position:absolute;top:0;height:14px;border-radius:3px;cursor:pointer}
+.ep-bar.structural{background:var(--accent);opacity:.85}
+.ep-bar.idiosyncratic{background:var(--layer-accent-01)}
+.ep-bar[aria-current="true"]{outline:2px solid var(--ink)}
+.swim-ep{position:absolute;top:0;height:14px;border-radius:3px}
+.swim-ep.structural{background:var(--accent);opacity:.85}
+.swim-ep.idiosyncratic{background:var(--layer-accent-01)}
+.episode-panel,.step-panel{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:3px 12px;margin:0}
+.kv dt{color:var(--muted);font-size:12px}
+.kv dd{margin:0;color:var(--ink-2);font-variant-numeric:tabular-nums;word-break:break-word}
+.trace-panel{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.trace-list{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+.trace-step{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}
+.trace-step:hover{background:var(--panel)}
+.trace-step[aria-current="true"]{background:var(--accent-soft)}
+.trace-step .idx{color:var(--faint);font-variant-numeric:tabular-nums;width:32px;flex:none}
+.trace-step .act{font-weight:600;color:var(--ink-2);width:72px;flex:none}
+.trace-step .tgt{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trace-step .dots{display:flex;gap:3px;flex:none}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.dot.fact{background:var(--ink-2)}
+.dot.judgment{background:var(--background);border:2px dashed var(--border-interactive);width:9px;height:9px}
+.dot.weak{opacity:.45}
+.dom-delta{font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.infra{margin-top:18px;border:1px dashed var(--warn-line);background:var(--warn-bg);border-radius:8px;padding:12px 14px}
+.infra ul{list-style:none;margin:0;padding:0;font-size:12px}
+.infra li{padding:3px 0}
+.infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
+/* E. swimlane */
+.swimlane{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.lane-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px}
+.lane-row{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+.lane-label{font-size:12px;min-width:0}
+.lane-run{display:block;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane-sub{display:block;color:var(--muted);font-size:11px}
+.lane-track{position:relative;height:22px;background:var(--panel);border-radius:4px}
+.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
+.lane-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.legend-item{display:flex;align-items:center;gap:6px}
+.swatch.structural{background:var(--accent);border-radius:2px;width:14px;height:10px}
+.swatch.idiosyncratic{background:var(--layer-accent-01);border-radius:2px;width:14px;height:10px}
+.swatch.np{background:var(--warn);width:3px;height:12px;border-radius:0}
+.lane-note{font-size:12px;color:var(--muted);margin:10px 0 0}
+.visits{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.visits ul{list-style:none;margin:0;padding:0;font-size:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 16px}
+.visits li{display:flex;justify-content:space-between;border-bottom:1px dotted var(--line);padding:2px 0}
+.visits .num{color:var(--muted)}
+/* F. routes */
+.routes-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:760px){.routes-grid{grid-template-columns:1fr}}
+.chain{list-style:none;margin:0;padding:0}
+.chain li{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:6px;background:var(--panel)}
+.chain-title{display:block;font-weight:600;color:var(--ink-2)}
+.chain-ref{display:block;font-size:11px;color:var(--faint);font-family:ui-monospace,monospace}
+.callout{margin:16px 0 0;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--accent-soft);font-size:13px;color:var(--ink-2)}
+.callout.diverges{border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)}
+.frictions{margin-top:16px;border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.frictions ul{list-style:none;margin:0;padding:0;font-size:13px}
+.frictions li{padding:5px 0;border-top:1px solid var(--line)}
+.sf-screen{font-weight:600;color:var(--ink-2);margin-right:8px;font-family:ui-monospace,monospace;font-size:12px}
+.sf-desc{color:var(--ink-2)}
+/* index */
+.scenario-list{list-style:none;margin:0;padding:0}
+.scenario{display:grid;grid-template-columns:220px 160px 1fr auto auto;gap:14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+@media(max-width:820px){.scenario{grid-template-columns:1fr}}
+.scenario-link{font-weight:600;color:var(--accent-ink);text-decoration:none}
+.scenario-link:hover{text-decoration:underline}
+.scenario-app,.scenario-runs{color:var(--muted)}
+.scenario-goal{color:var(--ink-2)}
+.scenario-links a{color:var(--muted);font-size:12px}
+a{color:var(--accent-ink)}
+/* live view */
+/* Banner, variant ‘success’: something is happening and it is going well. */
+.watch-banner{margin-top:var(--spacing-03);padding:var(--spacing-05);border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-success);border-radius:var(--border-radius-medium);background:var(--layer-01)}
+.watch-banner h2{margin:0 0 6px;border:0;padding:0;font-size:15px}
+.watch-banner p{margin:0;font-size:14px}
+.watch-list{list-style:none;margin:0;padding:0}
+.watch-row{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
+.watch-meta{color:var(--muted);font-size:12px}
+.watch-live{width:8px;height:8px;border-radius:50%;background:var(--support-success);display:inline-block;flex:none}
+.live-status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--panel);font-size:13px;color:var(--ink-2)}
+.live-report{margin:12px 0 0;font-size:13px}
+"""
+
+
+_JS = """
+(function () {
+  "use strict";
+
+  var dataEl = document.getElementById("report-data");
+  if (!dataEl) { return; }
+  var blob;
+  try { blob = JSON.parse(dataEl.textContent); } catch (err) { return; }
+
+  var runs = blob.runs || [];
+  var appRuns = runs.filter(function (r) { return !r.excluded; });
+  var stepCaches = {};
+  var screenCache = {};
+
+  var state = {
+    runId: appRuns.length ? appRuns[0].id : null,
+    step: null,
+    episode: 0
+  };
+
+  var selectEl = document.getElementById("run-select");
+  var viewEl = document.getElementById("run-view");
+  if (!viewEl) { return; }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function numText(v) {
+    if (typeof v !== "number" || !isFinite(v)) { return v === undefined || v === null ? "not available" : String(v); }
+    if (Math.abs(v - Math.round(v)) < 1e-9) { return String(Math.round(v)); }
+    return String(Math.round(v * 10000) / 10000);
+  }
+
+  function getRun(id) {
+    for (var i = 0; i < runs.length; i++) { if (runs[i].id === id) { return runs[i]; } }
+    return null;
+  }
+  function stepAt(run, index) {
+    var trace = run.trace || [];
+    for (var i = 0; i < trace.length; i++) { if (trace[i].index === index) { return trace[i]; } }
+    return null;
+  }
+  function markerKind(step) {
+    var hasJ = (step.judgments || []).length > 0;
+    var hasF = (step.facts || []).length > 0;
+    var weak = hasF && (step.facts || []).every(function (f) { return f.weak; }) && !hasJ;
+    return { cls: hasJ ? "judgment" : (hasF ? "fact" : "plain"), weak: weak };
+  }
+
+  function render() {
+    var run = getRun(state.runId);
+    clear(viewEl);
+    if (!run) {
+      viewEl.appendChild(el("p", "empty", "No run selected."));
+      return;
+    }
+    state.step = null;
+    state.episode = 0;
+
+    var head = el("div", "run-head");
+    head.appendChild(el("span", "rid", run.id));
+    head.appendChild(el("span", null, run.agent_model || "model not recorded"));
+    head.appendChild(el("span", null, "outcome: " + (run.outcome || "not available")));
+    head.appendChild(el("span", null, (run.steps || 0) + " steps"));
+    head.appendChild(el("span", null, "wall clock " + numText(run.wall_clock) + "s"));
+    if (run.final_screen) { head.appendChild(el("span", null, "ended on " + run.final_screen)); }
+    viewEl.appendChild(head);
+
+    viewEl.appendChild(buildPlayer(run));
+    viewEl.appendChild(buildTimeline(run));
+    viewEl.appendChild(buildEpisodePanel(run));
+    var stepPanel = el("div", "step-panel");
+    stepPanel.id = "step-panel";
+    viewEl.appendChild(stepPanel);
+    viewEl.appendChild(buildTrace(run));
+
+    if ((run.trace || []).length) { selectStep(run.trace[0].index); }
+  }
+
+  function buildPlayer(run) {
+    var wrap = el("div", "player-wrap");
+    if (run.video_ref) {
+      var video = el("video", "player");
+      video.controls = true;
+      video.preload = "metadata";
+      video.src = "/artifact?ref=" + encodeURIComponent(run.video_ref);
+      wrap.appendChild(video);
+      wrap._video = video;
+    } else {
+      var box = el("div", "no-video");
+      box.appendChild(el("p", "mode", "rendered screen text (no video captured)"));
+      box.appendChild(el("p", "empty", "This substrate produced no video for this run. What is shown below is the screen text the model was given, fetched from the trace store — it is not a video, and it is labelled as what it is."));
+      var pre = el("pre", "screen-text", "Select a step to load its rendered screen text.");
+      box.appendChild(pre);
+      wrap.appendChild(box);
+      wrap._pre = pre;
+    }
+    // Pixels, when a real browser produced them. Kept separate from the video
+    // and the screen text so the three are never confused for one another: the
+    // video shows what the model did, the image shows what it was shown, and
+    // the text is the substrate that has neither (§8.3).
+    var shot = el("img", "step-shot");
+    shot.alt = "The screen the model was shown at the selected step.";
+    shot.hidden = true;
+    wrap.appendChild(shot);
+    wrap._shot = shot;
+    return wrap;
+  }
+
+  function buildTimeline(run) {
+    var wrap = el("div", "timeline");
+    var trace = run.trace || [];
+    var maxStep = 1;
+    trace.forEach(function (s) { if (s.index + 1 > maxStep) { maxStep = s.index + 1; } });
+
+    var track = el("div", "tl-track");
+    track.id = "tl-track";
+    trace.forEach(function (step) {
+      var kind = markerKind(step);
+      var cls = "tl-marker " + kind.cls + (kind.weak ? " weak" : "");
+      var b = el("button", cls);
+      b.type = "button";
+      b.setAttribute("data-step", String(step.index));
+      var label = "Step " + step.index + ", " + (step.action || "action") + ", " + kind.cls + " marker";
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.style.left = ((step.index + 0.5) / maxStep * 100) + "%";
+      b.addEventListener("click", function () { selectStep(step.index); });
+      track.appendChild(b);
+    });
+    wrap.appendChild(track);
+
+    var eps = el("div", "tl-episodes");
+    eps.id = "tl-episodes";
+    (run.episodes || []).forEach(function (ep, i) {
+      if (ep.first_step === null || ep.last_step === null) { return; }
+      var bar = el("button", "ep-bar structural");
+      bar.type = "button";
+      bar.setAttribute("data-episode", String(i));
+      var left = ep.first_step / maxStep * 100;
+      var width = Math.max(1.5, (ep.last_step - ep.first_step + 1) / maxStep * 100);
+      bar.style.left = left + "%";
+      bar.style.width = width + "%";
+      var title = "Episode " + (i + 1) + ": " + (ep.summary || "friction episode");
+      bar.title = title;
+      bar.setAttribute("aria-label", title);
+      bar.addEventListener("click", function () { selectEpisode(i); });
+      eps.appendChild(bar);
+    });
+    wrap.appendChild(eps);
+
+    var axis = el("div", "tl-axis");
+    axis.appendChild(el("span", null, "step 0"));
+    axis.appendChild(el("span", null, "step " + (maxStep - 1)));
+    wrap.appendChild(axis);
+    return wrap;
+  }
+
+  function buildEpisodePanel(run) {
+    var panel = el("div", "episode-panel");
+    panel.id = "episode-panel";
+    fillEpisodePanel(run, panel);
+    return panel;
+  }
+
+  function fillEpisodePanel(run, panel) {
+    clear(panel);
+    var episodes = run.episodes || [];
+    if (!episodes.length) {
+      panel.appendChild(el("p", "empty", "No friction episodes segmented for this run."));
+      return;
+    }
+    var i = state.episode;
+    if (i < 0 || i >= episodes.length) { i = 0; state.episode = 0; }
+    var ep = episodes[i];
+    var h = el("h4", null, "Episode " + (i + 1) + " of " + episodes.length);
+    panel.appendChild(h);
+    panel.appendChild(el("p", "finding-summary", ep.summary || "not available"));
+    var dl = el("dl", "kv");
+    [["steps", ep.first_step + "–" + ep.last_step],
+     ["severity", numText(ep.severity)],
+     ["fact kinds", (ep.fact_kinds || []).join(", ") || "none"],
+     ["judgment kinds", (ep.judgment_kinds || []).join(", ") || "none"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(el("p", "hint", "Press [ and ] to move between episodes."));
+  }
+
+  function buildTrace(run) {
+    var wrap = el("div", "trace-panel");
+    wrap.appendChild(el("h4", null, "Trace"));
+    var list = el("ul", "trace-list");
+    (run.trace || []).forEach(function (step) {
+      var li = el("li", "trace-step");
+      li.setAttribute("data-step", String(step.index));
+      li.appendChild(el("span", "idx", step.index));
+      li.appendChild(el("span", "act", step.action || ""));
+      var target = step.believed_label || step.target || step.text || "";
+      li.appendChild(el("span", "tgt", target));
+      var dots = el("span", "dots");
+      var kind = markerKind(step);
+      if ((step.facts || []).length) {
+        dots.appendChild(el("span", "dot fact" + (kind.weak ? " weak" : "")));
+      }
+      if ((step.judgments || []).length) { dots.appendChild(el("span", "dot judgment")); }
+      li.appendChild(dots);
+      li.addEventListener("click", function () { selectStep(step.index); });
+      list.appendChild(li);
+    });
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function selectStep(index) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var step = stepAt(run, index);
+    if (!step) { return; }
+    state.step = index;
+
+    var markers = document.querySelectorAll(".tl-marker");
+    for (var i = 0; i < markers.length; i++) {
+      markers[i].setAttribute("aria-current", String(markers[i].getAttribute("data-step") === String(index)));
+    }
+    var rows = document.querySelectorAll(".trace-step");
+    for (var j = 0; j < rows.length; j++) {
+      rows[j].setAttribute("aria-current", String(rows[j].getAttribute("data-step") === String(index)));
+    }
+
+    var panel = document.getElementById("step-panel");
+    if (panel) { fillStepPanel(step, panel); }
+
+    var wrap = viewEl.querySelector(".player-wrap");
+    if (wrap && wrap._video && step.video_offset !== null && step.video_offset !== undefined) {
+      try { wrap._video.currentTime = step.video_offset; } catch (err) { /* seeking may not be ready yet */ }
+    }
+    if (wrap && wrap._pre) {
+      loadScreenText(step, wrap._pre);
+    }
+    if (wrap && wrap._shot) {
+      if (step.screenshot_png) {
+        wrap._shot.hidden = false;
+        wrap._shot.src = "/artifact?ref=" + encodeURIComponent(step.screenshot_png);
+      } else {
+        wrap._shot.hidden = true;
+        wrap._shot.removeAttribute("src");
+      }
+    }
+  }
+
+  function fillStepPanel(step, panel) {
+    clear(panel);
+    panel.appendChild(el("h4", null, "Step " + step.index));
+    var delta = step.dom_delta || {};
+    var deltaText = "added " + numText(delta.added) + ", removed " + numText(delta.removed) +
+      ", changed " + numText(delta.changed) + (delta.url_changed ? ", url changed" : "");
+    var dl = el("dl", "kv");
+    [["action", step.action || "not available"],
+     ["target", step.target || "not available"],
+     ["believed label", step.believed_label || "not available"],
+     ["typed text", step.text || "not available"],
+     ["screen", step.screen_title || step.screen_ref || "not available"],
+     ["dom delta", deltaText],
+     ["error", step.error || "none"],
+     ["hit target missed", step.hit_target_missed ? "yes" : "no"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(notesBlock("Observed", "facts", step.facts || []));
+    panel.appendChild(notesBlock("Inferred", "judgments", step.judgments || []));
+  }
+
+  function notesBlock(title, kind, items) {
+    var block = el("div", "kind-block " + kind);
+    block.appendChild(el("h4", null, title + (kind === "facts"
+      ? " — deterministic, no confidence"
+      : " — model output, confidence shown")));
+    if (!items.length) {
+      block.appendChild(el("p", "empty", "none on this step"));
+      return block;
+    }
+    var ul = el("ul", "notes");
+    items.forEach(function (item) {
+      var weak = !!item.weak;
+      var cls = "marker-note " + (kind === "facts" ? "observed" : "inferred") + (weak ? " weak" : "");
+      var li = el("li", cls);
+      li.appendChild(el("span", "swatch"));
+      li.appendChild(el("span", "k", item.kind || ""));
+      if (item.value !== undefined && item.value !== null) {
+        li.appendChild(el("span", "v", " " + item.value));
+      }
+      if (typeof item.confidence === "number") {
+        li.appendChild(el("span", "conf", "confidence " + item.confidence.toFixed(2)));
+      }
+      li.appendChild(el("span", "sub",
+        item.detail || item.model_identity || (weak ? "weak signal — demoted" : "")));
+      ul.appendChild(li);
+    });
+    block.appendChild(ul);
+    return block;
+  }
+
+  function loadScreenText(step, pre) {
+    var ref = step.screen_text || "";
+    if (!ref) {
+      pre.textContent = "No rendered screen text was recorded for this step.";
+      return;
+    }
+    if (screenCache[ref] !== undefined) { pre.textContent = screenCache[ref]; return; }
+    pre.textContent = "Loading " + ref + " …";
+    fetch("/artifact?ref=" + encodeURIComponent(ref))
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.text();
+      })
+      .then(function (text) {
+        screenCache[ref] = text;
+        pre.textContent = text;
+      })
+      .catch(function (err) {
+        pre.textContent = "Could not load " + ref + " (" + err.message + ").";
+      });
+  }
+
+  function selectEpisode(i) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var episodes = run.episodes || [];
+    if (!episodes.length) { return; }
+    state.episode = Math.max(0, Math.min(i, episodes.length - 1));
+    var ep = episodes[state.episode];
+
+    var bars = viewEl.querySelectorAll(".ep-bar");
+    for (var k = 0; k < bars.length; k++) {
+      bars[k].setAttribute("aria-current", String(bars[k].getAttribute("data-episode") === String(state.episode)));
+    }
+    var panel = document.getElementById("episode-panel");
+    if (panel) { fillEpisodePanel(run, panel); }
+    if (ep.first_step !== null && ep.first_step !== undefined) { selectStep(ep.first_step); }
+  }
+
+  if (selectEl) {
+    selectEl.addEventListener("change", function () {
+      state.runId = selectEl.value;
+      render();
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest(".btn[data-verdict]") : null;
+    if (!btn) { return; }
+    var findingId = btn.getAttribute("data-finding-id");
+    var verdict = btn.getAttribute("data-verdict");
+    var card = document.getElementById("finding-" + findingId);
+    var status = document.querySelector('[data-status-for="' + findingId + '"]');
+    btn.disabled = true;
+    fetch("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finding_id: findingId, verdict: verdict })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      btn.disabled = false;
+      if (!result.ok) {
+        if (status) { status.textContent = "could not save: " + (result.body.error || "unknown error"); }
+        return;
+      }
+      if (status) { status.textContent = "status: " + result.body.verdict + " (saved)"; }
+      if (card) {
+        card.setAttribute("data-status", result.body.verdict);
+        var others = card.querySelectorAll(".btn[data-verdict]");
+        for (var i = 0; i < others.length; i++) {
+          others[i].setAttribute("aria-pressed", String(others[i] === btn));
+        }
+      }
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (status) { status.textContent = "could not save: " + err.message; }
+    });
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (!viewEl || !getRun(state.runId)) { return; }
+    var tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return; }
+    if (ev.key === "]" ) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "[") { ev.preventDefault(); selectEpisode(state.episode - 1); }
+    else if (ev.key === "ArrowRight" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "ArrowLeft" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode - 1); }
+  });
+
+  render();
+})();
+"""

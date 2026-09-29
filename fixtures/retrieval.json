@@ -1,0 +1,46 @@
+{
+  "_comment": [
+    "Per-tenant retrieval configuration. This is the product's configuration,",
+    "not the repository's: it says which files implement which screen, which is",
+    "app-specific knowledge a tenant supplies once. Held here rather than inside",
+    "the fixture checkout because a real tenant's repository does not contain",
+    "our routing map.",
+    "Screens with no entry fall back to locating controls by their refs.",
+    "A tenant may also scope the checkout: subpath (monorepo), include/exclude",
+    "globs, both optional. See retrieval_monorepo.json for a worked example."
+  ],
+  "repo_ref": "github.com/northwind/app",
+  "root": "northwind_repo",
+  "route_files": {
+    "buried_control|/": ["web/routes/account.tsx"],
+    "buried_control|/settings": ["web/routes/account.tsx"],
+    "buried_control|/settings/saved": ["web/routes/account.tsx"],
+
+    "mislabelled|/billing": ["web/routes/billing.tsx"],
+    "mislabelled|/billing/sales": ["web/routes/billing.tsx"],
+    "mislabelled|/billing/plans": ["web/routes/billing.tsx"],
+    "mislabelled|/billing/paid": ["web/routes/billing.tsx"],
+    "invite_upgrade|/app/billing": ["web/routes/billing.tsx"],
+    "invite_upgrade|/app/billing/sales": ["web/routes/billing.tsx"],
+    "invite_upgrade|/app/billing/plans": ["web/routes/billing.tsx"],
+    "invite_upgrade|/app/billing/checkout": ["web/routes/billing.tsx"],
+    "invite_upgrade|/app/billing/paid": ["web/routes/billing.tsx"],
+
+    "invite_upgrade|/app/team": ["web/routes/team.tsx"],
+    "invite_upgrade|/app/team/invite": ["web/routes/team.tsx"],
+
+    "unlabelled_icon|/app": ["web/routes/dashboard.tsx"],
+    "unlabelled_icon|/app/upgrade": ["web/routes/dashboard.tsx"],
+    "unlabelled_icon|/signed-out": ["web/routes/dashboard.tsx"],
+
+    "occluded_promo|/pricing": ["web/routes/pricing.tsx"],
+    "occluded_promo|/checkout": ["web/routes/pricing.tsx"],
+
+    "hover_hidden|/libraries": ["web/routes/library.tsx"],
+    "hover_hidden|/libraries/shared": ["web/routes/library.tsx"],
+
+    "dead_end_form|/reset": ["web/routes/reset.tsx"],
+    "dead_end_form|/reset/error": ["web/routes/reset.tsx"],
+    "dead_end_form|/reset/sent": ["web/routes/reset.tsx"]
+  }
+}
