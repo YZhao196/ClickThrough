@@ -68,6 +68,47 @@ class TheCohortNamesWhatRan(unittest.TestCase):
         self.assertIn(version, render_report(blob))
 
 
+class TheLiveViewsScript(unittest.TestCase):
+    def test_the_poll_only_calls_what_the_fallback_defines(self) -> None:
+        """The live view has one silent failure mode, and this closes it.
+
+        `_LIVE_JS_POLL` runs on a timer and its errors are swallowed on purpose
+        — a transient read must not tear the view down — so a call to a
+        function that does not exist freezes the live view with nothing logged
+        in either console. The fallback block is emitted first and defines the
+        helpers; this is what keeps the two in step.
+
+        The helpers were also exercised in a browser rather than only counted:
+        each is called on a real node, on a `<pre>`, and on `null`, and all
+        three return without throwing. `null` matters — the screenshot element
+        is absent whenever a step has only text.
+        """
+        from clickthrough.report.html import _LIVE_JS_FALLBACK, _LIVE_JS_POLL
+
+        for helper in ("ctRestart", "ctLoadScreenText"):
+            if helper in _LIVE_JS_POLL:
+                self.assertIn(
+                    f"function {helper}",
+                    _LIVE_JS_FALLBACK,
+                    f"the poll calls {helper}() and the fallback does not define it",
+                )
+
+    def test_the_fallback_is_emitted_before_the_poll(self) -> None:
+        """Order is the whole mechanism: a definition after its use is no use."""
+        import re
+
+        source = pathlib.Path(
+            "clickthrough/report/html.py"
+        ).read_text(encoding="utf-8")
+        emitted = re.findall(r"script \+= f\"<script>\{_LIVE_JS_(\w+)\}", source)
+        self.assertTrue(emitted, "no live script is emitted anywhere")
+        for i, name in enumerate(emitted):
+            if name == "POLL":
+                self.assertIn(
+                    "FALLBACK", emitted[:i], "the poll is emitted before the fallback"
+                )
+
+
 class ForbiddenVocabulary(unittest.TestCase):
     def test_a_user_claim_in_authored_copy_is_caught(self):
         with self.assertRaises(AssertionError) as ctx:
