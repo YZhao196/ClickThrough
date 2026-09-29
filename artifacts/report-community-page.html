@@ -1,0 +1,1321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-quoted>BuildNexus-design-system — explore-find-the-community-page</title>
+<style>/* BuildNexus — generated from tokens.json */
+:root, [data-theme="light"] {
+  --background: #ffffff; /* Default page background (the base layer). */
+  --background-active: rgba(141, 141, 141, 0.5); /* Active (pressed) state of a row, menu item or ghost control on background. */
+  --background-brand: #0f62fe; /* The BuildNexus blue as a surface: brand moments, the primary button fill. Put text-on-color on it. */
+  --background-hover: rgba(141, 141, 141, 0.12); /* Hover state of rows, menu items and ghost controls sitting on background. */
+  --background-inverse: #393939; /* Inverse surfaces: tooltips, toasts, high-emphasis banners. Put text-inverse on it. */
+  --background-inverse-hover: #474747; /* Hover state of controls on background-inverse. */
+  --background-selected: rgba(141, 141, 141, 0.2); /* Selected row or item on background. */
+  --background-selected-hover: rgba(141, 141, 141, 0.32); /* Hover on a selected row or item on background. */
+  --border-disabled: #c6c6c6; /* Border of a disabled control. */
+  --border-interactive: #0f62fe; /* Border of a selected tile or active input; 3:1 on background, layer-01 and layer-02 in both themes (2.3:1 on Gray 100 layer-03). */
+  --border-inverse: #161616; /* Border on background-inverse surfaces. */
+  --border-strong-01: #8d8d8d; /* Bottom border of fields and strong dividers on layer-01. */
+  --border-strong-02: #8d8d8d; /* Field bottom border on layer-02. */
+  --border-strong-03: #8d8d8d; /* Field bottom border on layer-03. */
+  --border-subtle-00: #e0e0e0; /* Subtle divider on background (list rows, section rules). */
+  --border-subtle-01: #c6c6c6; /* Subtle divider on layer-01. */
+  --border-subtle-02: #e0e0e0; /* Subtle divider on layer-02. */
+  --border-subtle-03: #c6c6c6; /* Subtle divider on layer-03. */
+  --border-subtle-selected-01: #c6c6c6; /* Divider beside a selected item on layer-01. */
+  --border-subtle-selected-02: #c6c6c6; /* Divider beside a selected item on layer-02. */
+  --border-subtle-selected-03: #c6c6c6; /* Divider beside a selected item on layer-03. */
+  --border-tile-01: #c6c6c6; /* Border of a tile on layer-01. */
+  --border-tile-02: #a8a8a8; /* Border of a tile on layer-02. */
+  --border-tile-03: #c6c6c6; /* Border of a tile on layer-03. */
+  --field-01: #f4f4f4; /* Input fill (text input, select, search) placed on background. */
+  --field-02: #ffffff; /* Input fill placed on layer-01. */
+  --field-03: #f4f4f4; /* Input fill placed on layer-02. */
+  --field-hover-01: #e8e8e8; /* Hover state of field-01. */
+  --field-hover-02: #e8e8e8; /* Hover state of field-02. */
+  --field-hover-03: #e8e8e8; /* Hover state of field-03. */
+  --focus: #0f62fe; /* The 2px focus ring on every interactive element; 3:1 on every layer in both themes. */
+  --focus-inset: #ffffff; /* Inner 1px contrast ring inside focus on filled controls (e.g. primary button). */
+  --focus-inverse: #ffffff; /* Focus ring on background-inverse surfaces. */
+  --highlight: #d0e2ff; /* Highlighted text or matched search terms; text-primary reads on it. */
+  --icon-disabled: rgba(22, 22, 22, 0.25); /* Icons in disabled controls (intentionally low contrast). */
+  --icon-interactive: #0f62fe; /* Icons that are themselves the action (icon-only buttons, links). */
+  --icon-inverse: #ffffff; /* Icons on background-inverse. */
+  --icon-on-color: #ffffff; /* Icons on background-brand, support colours and other saturated fills. */
+  --icon-on-color-disabled: #8d8d8d; /* Icons on a disabled saturated fill. */
+  --icon-primary: #161616; /* Default icon colour on background and every layer. */
+  --icon-secondary: #525252; /* Secondary, decorative icons on background and every layer. */
+  --interactive: #0f62fe; /* Generic interactive colour: selected indicators, checkbox and radio fills, progress. */
+  --layer-01: #f4f4f4; /* First layer above background: tiles, panels, data-table rows. */
+  --layer-02: #ffffff; /* Second layer: content on top of layer-01 (e.g. a tile inside a panel). */
+  --layer-03: #f4f4f4; /* Third layer: content on top of layer-02. */
+  --layer-accent-01: #e0e0e0; /* Accent fill on layer-01: table headers, tag backgrounds, progress tracks. */
+  --layer-accent-02: #e0e0e0; /* Accent fill on layer-02. */
+  --layer-accent-03: #e0e0e0; /* Accent fill on layer-03. */
+  --layer-accent-active-01: #a8a8a8; /* Active state of layer-accent-01. */
+  --layer-accent-active-02: #a8a8a8; /* Active state of layer-accent-02. */
+  --layer-accent-active-03: #a8a8a8; /* Active state of layer-accent-03. */
+  --layer-accent-hover-01: #d1d1d1; /* Hover state of layer-accent-01. */
+  --layer-accent-hover-02: #d1d1d1; /* Hover state of layer-accent-02. */
+  --layer-accent-hover-03: #d1d1d1; /* Hover state of layer-accent-03. */
+  --layer-active-01: #c6c6c6; /* Active (pressed) state of layer-01. */
+  --layer-active-02: #c6c6c6; /* Active state of layer-02. */
+  --layer-active-03: #c6c6c6; /* Active state of layer-03. */
+  --layer-background-01: #ffffff; /* Background of a component sitting on layer-01 that must match background (e.g. a modal body). */
+  --layer-background-02: #f4f4f4; /* Background of a component sitting on layer-02. */
+  --layer-background-03: #ffffff; /* Background of a component sitting on layer-03. */
+  --layer-hover-01: #e8e8e8; /* Hover state of layer-01. */
+  --layer-hover-02: #e8e8e8; /* Hover state of layer-02. */
+  --layer-hover-03: #e8e8e8; /* Hover state of layer-03. */
+  --layer-selected-01: #e0e0e0; /* Selected item on layer-01. */
+  --layer-selected-02: #e0e0e0; /* Selected item on layer-02. */
+  --layer-selected-03: #e0e0e0; /* Selected item on layer-03. */
+  --layer-selected-disabled: #8d8d8d; /* Selected but disabled item on any layer. */
+  --layer-selected-hover-01: #d1d1d1; /* Hover on a selected item on layer-01. */
+  --layer-selected-hover-02: #d1d1d1; /* Hover on a selected item on layer-02. */
+  --layer-selected-hover-03: #d1d1d1; /* Hover on a selected item on layer-03. */
+  --layer-selected-inverse: #161616; /* High-contrast selected state (e.g. selected content-switcher segment). */
+  --link-inverse: #78a9ff; /* Links on background-inverse. */
+  --link-inverse-active: #f4f4f4; /* Active link on background-inverse. */
+  --link-inverse-hover: #a6c8ff; /* Hovered link on background-inverse. */
+  --link-inverse-visited: #be95ff; /* Visited link on background-inverse. */
+  --link-primary: #0f62fe; /* Default link text on background, layer-01 and layer-02 (4.5:1 in both themes; 3.3:1 on Gray 100 layer-03, avoid there). */
+  --link-primary-hover: #0043ce; /* Hovered link on background and every layer. */
+  --link-secondary: #0043ce; /* Links set in helper or secondary text. */
+  --link-visited: #8a3ffc; /* Visited link on background, layer-01 and layer-02 (4.5:1 in both themes). */
+  --overlay: rgba(0, 0, 0, 0.6); /* Scrim behind modals and side panels. */
+  --shadow: rgba(0, 0, 0, 0.3); /* Shadow colour for raised overlays (menus, popovers, modals). */
+  --skeleton-background: #e8e8e8; /* Skeleton loader base. */
+  --skeleton-element: #c6c6c6; /* Skeleton loader shapes on skeleton-background. */
+  --support-caution-major: #ff832b; /* Major-caution status (orange) in data viz and status indicators; pair with an icon and a word. */
+  --support-caution-minor: #f1c21b; /* Minor-caution status (yellow); pair with an icon and a word; never as text. */
+  --support-caution-undefined: #8a3ffc; /* Undefined or unknown status (purple); pair with an icon and a word. */
+  --support-error: #da1e28; /* Error status: invalid field border, error icon, danger button fill (text-on-color reads at 5:1). Differs from support-success by hue only: always pair with the error icon and message text. */
+  --support-error-inverse: #fa4d56; /* Error status on background-inverse. */
+  --support-info: #0043ce; /* Informational status: info icon and notification accent. */
+  --support-info-inverse: #4589ff; /* Informational status on background-inverse. */
+  --support-success: #24a148; /* Success status icon and accent. Success and error differ by hue only (about 1.5:1 in lightness), so always pair with the checkmark icon and a word, never colour alone. */
+  --support-success-inverse: #42be65; /* Success status on background-inverse. */
+  --support-warning: #f1c21b; /* Warning status fill (yellow); under 3:1 on light grounds, so the warning icon keeps its dark inner glyph and a word. */
+  --support-warning-inverse: #f1c21b; /* Warning status on background-inverse. */
+  --text-disabled: rgba(22, 22, 22, 0.25); /* Text in disabled controls (intentionally below 4.5:1; WCAG exempts disabled UI). */
+  --text-error: #da1e28; /* Error message text under an invalid field, on background, layer-01 and layer-02 (4.5:1 in both themes; 3.3:1 on Gray 100 layer-03, avoid there). */
+  --text-helper: #6f6f6f; /* Helper text under fields, captions, timestamps on background, layer-01 and layer-02 (4.5:1 in both themes). In Gray 100 it falls to 3.3:1 on layer-03: avoid there. */
+  --text-inverse: #ffffff; /* Text on background-inverse. */
+  --text-on-color: #ffffff; /* Text on background-brand, support colours and other saturated fills. */
+  --text-on-color-disabled: #8d8d8d; /* Text on a disabled saturated fill. */
+  --text-placeholder: rgba(22, 22, 22, 0.4); /* Placeholder text in fields. Under 4.5:1 by design (as in Carbon): never put information only in a placeholder. */
+  --text-primary: #161616; /* Body copy, headings and labels on background and every layer. */
+  --text-secondary: #525252; /* Secondary text (labels, descriptions) on background and every layer (4.5:1 in both themes). */
+  --toggle-off: #8d8d8d; /* Track of a toggle in its off position; 3:1 on background. */
+  --button-danger-active: #750e13; /* Danger button pressed. */
+  --button-danger-hover: #b81921; /* Danger button hover. */
+  --button-danger-primary: #da1e28; /* Danger button fill for destructive actions; text-on-color on it. */
+  --button-danger-secondary: #da1e28; /* Danger tertiary/ghost button border and text. */
+  --button-disabled: #c6c6c6; /* Disabled button fill. */
+  --button-primary: #0f62fe; /* Primary button fill (one per view; Primer Button variant="primary"); text-on-color on it. */
+  --button-primary-active: #002d9c; /* Primary button pressed. */
+  --button-primary-hover: #0050e6; /* Primary button hover. */
+  --button-secondary: #393939; /* Secondary button fill; text-on-color on it. */
+  --button-secondary-active: #6f6f6f; /* Secondary button pressed. */
+  --button-secondary-hover: #474747; /* Secondary button hover. */
+  --button-separator: #e0e0e0; /* Divider between buttons in a button set. */
+  --button-tertiary: #0f62fe; /* Tertiary button border and text (outline button). */
+  --button-tertiary-active: #002d9c; /* Tertiary button pressed fill. */
+  --button-tertiary-hover: #0050e6; /* Tertiary button hover fill. */
+  --shadow-overlay: 0 2px 6px rgba(0, 0, 0, 0.3); /* Menus, dropdowns, popovers and modals: the only raised elements. */
+}
+[data-theme="dark"] {
+  --background: #161616;
+  --background-active: rgba(141, 141, 141, 0.4);
+  --background-brand: #0f62fe;
+  --background-hover: rgba(141, 141, 141, 0.16);
+  --background-inverse: #f4f4f4;
+  --background-inverse-hover: #e8e8e8;
+  --background-selected: rgba(141, 141, 141, 0.24);
+  --background-selected-hover: rgba(141, 141, 141, 0.32);
+  --border-disabled: rgba(141, 141, 141, 0.5);
+  --border-interactive: #4589ff;
+  --border-inverse: #f4f4f4;
+  --border-strong-01: #6f6f6f;
+  --border-strong-02: #8d8d8d;
+  --border-strong-03: #a8a8a8;
+  --border-subtle-00: #393939;
+  --border-subtle-01: #525252;
+  --border-subtle-02: #6f6f6f;
+  --border-subtle-03: #6f6f6f;
+  --border-subtle-selected-01: #6f6f6f;
+  --border-subtle-selected-02: #8d8d8d;
+  --border-subtle-selected-03: #8d8d8d;
+  --border-tile-01: #525252;
+  --border-tile-02: #6f6f6f;
+  --border-tile-03: #8d8d8d;
+  --field-01: #262626;
+  --field-02: #393939;
+  --field-03: #525252;
+  --field-hover-01: #333333;
+  --field-hover-02: #474747;
+  --field-hover-03: #636363;
+  --focus: #ffffff;
+  --focus-inset: #161616;
+  --focus-inverse: #0f62fe;
+  --highlight: #001d6c;
+  --icon-disabled: rgba(244, 244, 244, 0.25);
+  --icon-interactive: #ffffff;
+  --icon-inverse: #161616;
+  --icon-on-color: #ffffff;
+  --icon-on-color-disabled: rgba(255, 255, 255, 0.25);
+  --icon-primary: #f4f4f4;
+  --icon-secondary: #c6c6c6;
+  --interactive: #4589ff;
+  --layer-01: #262626;
+  --layer-02: #393939;
+  --layer-03: #525252;
+  --layer-accent-01: #393939;
+  --layer-accent-02: #525252;
+  --layer-accent-03: #6f6f6f;
+  --layer-accent-active-01: #6f6f6f;
+  --layer-accent-active-02: #8d8d8d;
+  --layer-accent-active-03: #393939;
+  --layer-accent-hover-01: #474747;
+  --layer-accent-hover-02: #636363;
+  --layer-accent-hover-03: #5e5e5e;
+  --layer-active-01: #525252;
+  --layer-active-02: #6f6f6f;
+  --layer-active-03: #8d8d8d;
+  --layer-background-01: #161616;
+  --layer-background-02: #262626;
+  --layer-background-03: #393939;
+  --layer-hover-01: #333333;
+  --layer-hover-02: #474747;
+  --layer-hover-03: #636363;
+  --layer-selected-01: #393939;
+  --layer-selected-02: #525252;
+  --layer-selected-03: #6f6f6f;
+  --layer-selected-disabled: #a8a8a8;
+  --layer-selected-hover-01: #474747;
+  --layer-selected-hover-02: #636363;
+  --layer-selected-hover-03: #5e5e5e;
+  --layer-selected-inverse: #f4f4f4;
+  --link-inverse: #0f62fe;
+  --link-inverse-active: #161616;
+  --link-inverse-hover: #0043ce;
+  --link-inverse-visited: #8a3ffc;
+  --link-primary: #78a9ff;
+  --link-primary-hover: #a6c8ff;
+  --link-secondary: #a6c8ff;
+  --link-visited: #be95ff;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --shadow: rgba(0, 0, 0, 0.8);
+  --skeleton-background: #292929;
+  --skeleton-element: #393939;
+  --support-caution-major: #ff832b;
+  --support-caution-minor: #f1c21b;
+  --support-caution-undefined: #a56eff;
+  --support-error: #fa4d56;
+  --support-error-inverse: #da1e28;
+  --support-info: #4589ff;
+  --support-info-inverse: #0043ce;
+  --support-success: #42be65;
+  --support-success-inverse: #24a148;
+  --support-warning: #f1c21b;
+  --support-warning-inverse: #f1c21b;
+  --text-disabled: rgba(244, 244, 244, 0.25);
+  --text-error: #ff8389;
+  --text-helper: #a8a8a8;
+  --text-inverse: #161616;
+  --text-on-color: #ffffff;
+  --text-on-color-disabled: rgba(255, 255, 255, 0.25);
+  --text-placeholder: rgba(244, 244, 244, 0.4);
+  --text-primary: #f4f4f4;
+  --text-secondary: #c6c6c6;
+  --toggle-off: #6f6f6f;
+  --button-danger-active: #750e13;
+  --button-danger-hover: #b81921;
+  --button-danger-primary: #da1e28;
+  --button-danger-secondary: #fa4d56;
+  --button-disabled: rgba(141, 141, 141, 0.3);
+  --button-primary: #0f62fe;
+  --button-primary-active: #002d9c;
+  --button-primary-hover: #0050e6;
+  --button-secondary: #6f6f6f;
+  --button-secondary-active: #393939;
+  --button-secondary-hover: #5e5e5e;
+  --button-separator: #161616;
+  --button-tertiary: #ffffff;
+  --button-tertiary-active: #c6c6c6;
+  --button-tertiary-hover: #f4f4f4;
+  --shadow-overlay: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+:root {
+  --spacing-01: 2px; /* Gap between an icon and a tight label; hairline offsets. */
+  --spacing-02: 4px; /* Inline gaps inside small controls; tag padding. */
+  --spacing-03: 8px; /* Gap between label and field; small component padding. */
+  --spacing-04: 12px; /* Gap between related controls; compact button padding. */
+  --spacing-05: 16px; /* Default component padding (tiles, buttons, fields). */
+  --spacing-06: 24px; /* Gap between groups of controls. */
+  --spacing-07: 32px; /* Space between form sections and cards. */
+  --spacing-08: 40px; /* Space between content blocks. */
+  --spacing-09: 48px; /* Page section padding on small screens. */
+  --spacing-10: 64px; /* Space between page sections. */
+  --spacing-11: 80px; /* Large section spacing. */
+  --spacing-12: 96px; /* Hero and marketing section spacing. */
+  --spacing-13: 160px; /* Largest layout spacing (hero top/bottom). */
+  --border-radius-small: 3px; /* Small elements: counters, keyboard hints, checkboxes, small labels. */
+  --border-radius-medium: 6px; /* Default for buttons, inputs, selects, menus items, flashes and cards. */
+  --border-radius-large: 12px; /* Dialogs, popovers, overlays and menus. */
+  --border-radius-full: 9999px; /* Pills and circles: labels, tokens, toggle tracks, avatars. */
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', Menlo, 'DejaVu Sans Mono', Courier, monospace;
+  --text-label-01: 400 12px/1.333 var(--font-sans); /* Field labels, tags, table headers, small UI labels. */
+  --text-label-02: 400 14px/1.286 var(--font-sans); /* Larger labels in spacious layouts. */
+  --text-helper-text-01: 400 12px/1.333 var(--font-sans); /* Helper and error text under fields; use text-helper or text-error. */
+  --text-helper-text-02: 400 14px/1.286 var(--font-sans); /* Helper text in larger layouts. */
+  --text-legal-01: 400 12px/1.333 var(--font-sans); /* Legal copy, footnotes, fine print. */
+  --text-legal-02: 400 14px/1.286 var(--font-sans); /* Larger legal copy. */
+  --text-body-compact-01: 400 14px/1.286 var(--font-sans); /* Default UI text in controls, menus, data tables: one to three lines. */
+  --text-body-compact-02: 400 16px/1.375 var(--font-sans); /* Short UI text in larger, spacious layouts. */
+  --text-body-01: 400 14px/1.429 var(--font-sans); /* Paragraphs inside the product: descriptions, notifications, modal bodies. */
+  --text-body-02: 400 16px/1.5 var(--font-sans); /* Long-form reading: docs, articles, onboarding copy. */
+  --text-code-01: 400 12px/1.333 var(--font-mono); /* Inline code and short identifiers in UI. */
+  --text-code-02: 400 14px/1.429 var(--font-mono); /* Code blocks and logs. */
+  --text-heading-compact-01: 600 14px/1.286 var(--font-sans); /* Headings inside compact components: tile titles, table titles. */
+  --text-heading-compact-02: 600 16px/1.375 var(--font-sans); /* Section headings inside cards and panels. */
+  --text-heading-03: 400 20px/1.4 var(--font-sans); /* Page sub-sections, modal titles. */
+  --text-heading-04: 400 28px/1.286 var(--font-sans); /* Page titles in the product. */
+  --text-heading-05: 400 32px/1.25 var(--font-sans); /* Large page titles and dashboards. */
+  --text-heading-06: 300 42px/1.199 var(--font-sans); /* Marketing and landing headings (light). */
+  --text-heading-07: 300 54px/1.199 var(--font-sans); /* The largest non-display heading (light). */
+  --text-display-01: 300 42px/1.19 var(--font-sans); /* Hero headline, light. 42px base; grows to 54 / 60 / 76px at lg / xlg / max breakpoints. */
+  --text-display-02: 600 42px/1.19 var(--font-sans); /* Hero headline, semibold. 42px base; grows like display-01. */
+  --text-display-03: 300 42px/1.19 var(--font-sans); /* Large hero, light. 42px base; up to 84px at max. */
+  --text-display-04: 300 42px/1.19 var(--font-sans); /* Largest hero, light. 42px base; up to 156px at max. */
+}
+.label-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.label-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.helper-text-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.helper-text-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.legal-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.legal-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-compact-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-compact-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.375;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.body-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.429;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.code-01 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.code-02 {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.429;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.heading-compact-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 600;
+  letter-spacing: 0.16px;
+}
+.heading-compact-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.375;
+  font-weight: 600;
+  letter-spacing: 0px;
+}
+.heading-03 {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-04 {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-05 {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 1.25;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-06 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.199;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.heading-07 {
+  font-family: var(--font-sans);
+  font-size: 54px;
+  line-height: 1.199;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-01 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-02 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 600;
+  letter-spacing: 0px;
+}
+.display-03 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-04 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+
+
+
+
+
+
+:root{
+  --accent:var(--background-brand);
+  --accent-ink:var(--background-brand);
+  --accent-soft:var(--highlight);
+  --ink:var(--text-primary);
+  --ink-2:var(--text-secondary);
+  --muted:var(--text-helper);
+  --faint:var(--text-placeholder);
+  --line:var(--border-subtle-00);
+  --panel:var(--layer-01);
+  --warn:var(--text-primary);
+  --warn-bg:var(--layer-01);
+  --warn-line:var(--border-strong-01);
+  --ok:var(--text-primary);
+  --ok-bg:var(--layer-01);
+  --space-3:var(--spacing-03);
+  --space-5:var(--spacing-05);
+  --space-6:var(--spacing-06);
+  --space-7:var(--spacing-07);
+  /* Motion, from the design system. The durations are Carbon's and the
+     easings are the *productive* set, which `motion.md` prescribes for product
+     UI — the expressive curves are for marketing and onboarding. Named exactly
+     as BuildNexus names them, so every rule below can be read against
+     `motion.md` rather than against a number somebody picked here. */
+  --motion-duration-fast-01:70ms;
+  --motion-duration-fast-02:110ms;
+  --motion-duration-moderate-01:150ms;
+  --motion-duration-moderate-02:240ms;
+  --motion-duration-slow-01:400ms;
+  --motion-duration-slow-02:700ms;
+  --motion-easing-productive-standard:cubic-bezier(0.2,0,0.38,0.9);
+  --motion-easing-productive-entrance:cubic-bezier(0,0,0.38,0.9);
+  --motion-easing-productive-exit:cubic-bezier(0.2,0,1,0.9);
+  --motion-transition-hover:var(--motion-duration-fast-01) var(--motion-easing-productive-standard);
+  --motion-transition-press:var(--motion-duration-fast-02) var(--motion-easing-productive-standard);
+  --motion-transition-enter:var(--motion-duration-moderate-02) var(--motion-easing-productive-entrance);
+  --motion-transition-exit:var(--motion-duration-moderate-02) var(--motion-easing-productive-exit);
+}
+*{box-sizing:border-box}
+/* The live view toggles `hidden` on the screenshot and text panels. An author
+   rule like `.step-shot{display:block}` outranks the UA `[hidden]` rule, which
+   left a hidden image showing its alt text as a broken placeholder. */
+[hidden]{display:none !important}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  font:var(--text-body-01);
+  color:var(--text-primary);
+  background:var(--background);
+  /* An application, not a document: dragging across a dashboard should not
+     trail a highlight through every label. */
+  -webkit-user-select:none;
+  user-select:none;
+}
+/* Everything that exists to be *taken somewhere* stays selectable: a code
+   reference a reviewer wants to open, the screen text a finding quotes, a run
+   id, a field. Making those uncopyable would make the report harder to act on,
+   which is the opposite of the point. */
+pre,code,kbd,.mono,.screen-text,
+input,textarea,select,button,
+[data-selectable]{
+  -webkit-user-select:text;
+  user-select:text;
+}
+code,kbd,pre,.mono{font-family:var(--font-mono)}
+main{max-width:1060px;margin:0 auto;padding:0 24px 96px}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-0.01em}
+h2{font-size:18px;margin:40px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:0 0 8px}
+h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-2)}
+.hint{font-weight:400;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
+.empty{color:var(--text-secondary);font-size:14px;font-style:normal;padding:var(--spacing-05) 0;max-width:60ch}
+.num{font-variant-numeric:tabular-nums}
+.page-head{max-width:1060px;margin:0 auto;padding:32px 24px 8px}
+.subtitle{color:var(--muted);font-size:13px;margin:0 0 12px}
+.goal,.success{margin:0 0 6px;font-size:14px}
+.meta-k{display:inline-block;min-width:0;margin-right:6px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--faint)}
+/* Banner (BuildNexus §Feedback): reports important information about the page.
+   Variant ‘info’ — this states what the figures are, not that anything is wrong. */
+.caveat{
+  margin:var(--spacing-05) 0 0;padding:var(--spacing-05);
+  border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-info);
+  background:var(--layer-01);color:var(--text-primary);
+  border-radius:var(--border-radius-medium);font:var(--text-body-01);
+}
+.caveat strong{color:var(--text-primary)}
+/* Banner, variant ‘warning’. The token notes say a warning must pair its colour
+   with a word, never stand alone on hue — hence the strong kicker in the markup. */
+.drift-note{
+  margin:var(--spacing-05) 0 0;padding:var(--spacing-05);
+  border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-warning);
+  background:var(--layer-01);color:var(--text-primary);
+  border-radius:var(--border-radius-medium);font:var(--text-body-01);
+}
+.drift-note strong{color:var(--text-primary)}
+.drift-note ul{margin:6px 0 0 18px;padding:0}
+/* B. module strip */
+.module-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:12px}
+.module{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);background:var(--layer-01);min-width:0}
+.module-value{font-size:32px;font-weight:600;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.module-label{font-size:13px;color:var(--muted);margin-top:2px}
+.module-delta{font-size:12px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.module-delta .arrow{margin-right:3px}
+.module-delta .delta-val{color:var(--ink-2);font-weight:600;margin-right:4px}
+.module-delta.empty{font-style:italic;color:var(--faint)}
+.spark{display:block;margin:8px 0 6px}
+.module-denom{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tag{display:inline-block;margin-top:6px;font-size:11px;letter-spacing:0.03em;text-transform:uppercase;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.tag-deterministic{color:var(--text-secondary);background:var(--layer-accent-01)}
+.tag-reviewer{color:var(--accent-ink);background:var(--accent-soft)}
+.tag-judge{color:var(--text-primary);background:var(--layer-accent-01)}
+.module-also{font-size:12px;color:var(--muted);margin-top:6px}
+.module-desc{font-size:12px;color:var(--muted);margin:6px 0 0}
+.per-screen{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}
+.per-screen caption{caption-side:top;text-align:left;font-size:12px;color:var(--muted);padding-bottom:4px}
+.per-screen th,.per-screen td{border-top:1px solid var(--line);padding:4px 6px;text-align:left}
+.per-screen th{color:var(--muted);font-weight:500}
+.per-screen td.num,.per-screen th:nth-child(n+2){text-align:right}
+/* C. findings */
+.finding{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);margin-bottom:var(--spacing-04);background:var(--layer-01)}
+.finding[data-status="confirmed"]{border-left:4px solid var(--ok)}
+.finding[data-status="dismissed"]{border-left:4px solid var(--muted)}
+.finding-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
+.rank{color:var(--faint);font-variant-numeric:tabular-nums}
+.sev{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.sev-label{text-transform:uppercase;font-size:11px;letter-spacing:0.05em;color:var(--accent-ink);background:var(--accent-soft);border-radius:3px;padding:1px 6px}
+.kind-l{font-weight:600;color:var(--ink-2)}
+.screen-l{color:var(--muted)}
+.recurrence{margin-left:auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
+.finding-summary{margin:10px 0 0;font-size:15px}
+.breakdown{margin:12px 0 0;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.breakdown ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px}
+.breakdown li{display:flex;justify-content:space-between;font-size:12px;border-bottom:1px dotted var(--line);padding:2px 0;break-inside:avoid}
+.breakdown .bk{color:var(--muted)}
+.breakdown .bv{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.finding-meta{margin:12px 0 0;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:12px}
+.finding-meta code{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:1px 5px;color:var(--ink-2)}
+.conf{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-variant-numeric:tabular-nums}
+.evidence{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+@media(max-width:760px){.evidence{grid-template-columns:1fr}.breakdown ul{columns:1}}
+.kind-block{border-top:1px solid var(--line);padding-top:10px}
+.notes{list-style:none;margin:0;padding:0}
+.marker-note{position:relative;padding:5px 0 5px 20px;border-bottom:1px solid var(--line);font-size:13px}
+.marker-note:last-child{border-bottom:0}
+.marker-note .swatch{position:absolute;left:2px;top:10px;width:9px;height:9px;border-radius:50%}
+.marker-note.observed .swatch{background:var(--ink-2);border:1px solid var(--ink-2)}
+.marker-note.inferred .swatch{background:var(--background);border:2px dashed var(--border-interactive)}
+.marker-note .k{font-weight:600;color:var(--ink-2)}
+.marker-note.inferred .k{color:var(--accent-ink)}
+.marker-note.weak{opacity:.5}
+.marker-note .d{display:block;color:var(--ink-2)}
+.marker-note .v{font-weight:600;color:var(--accent-ink)}
+.marker-note .sub{display:block;font-size:11px;color:var(--muted)}
+.marker-note .sub.data{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word}
+.marker-note .reasoning{font-style:italic}
+.finding-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.btn{font:inherit;font-size:13px;padding:5px var(--spacing-05);border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);background:var(--layer-01);color:var(--text-primary);cursor:pointer}
+.btn.confirm{border-color:var(--ok);color:var(--ok)}
+.btn.confirm:hover{background:var(--ok-bg)}
+.btn.dismiss{border-color:var(--line);color:var(--muted)}
+.btn.dismiss:hover{background:var(--background-hover)}
+.btn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.status{font-size:12px;color:var(--muted)}
+.status-note{font-size:11px;color:var(--faint);margin-left:auto}
+.suppressed{margin-top:18px;border:1px dashed var(--line);border-radius:8px;padding:10px 14px}
+.suppressed summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
+.suppressed .count{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px}
+.sup-list{list-style:none;margin:10px 0 0;padding:0;font-size:12px}
+.sup-list li{padding:5px 0;border-top:1px solid var(--line)}
+.sup-id{font-family:ui-monospace,monospace;color:var(--faint)}
+.sup-kind{font-weight:600;color:var(--ink-2);margin:0 6px}
+.sup-sev{color:var(--muted);margin-right:6px}
+.sup-summary{color:var(--ink-2)}
+.sup-list .sub{display:block;color:var(--muted)}
+/* D. playback */
+.playback-bar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:10px}
+.run-picker{font-size:13px;color:var(--muted)}
+.run-picker select{font:inherit;font-size:13px;padding:4px var(--spacing-03);border:1px solid var(--border-strong-01);border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary)}
+.kbd-hint{font-size:12px;color:var(--muted)}
+kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:11px;background:var(--panel)}
+.legend{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:18px;font-size:12px}
+.legend li{display:flex;align-items:center;gap:6px;max-width:520px}
+.legend-d{color:var(--muted)}
+.legend-k{font-weight:600;color:var(--ink-2)}
+.swatch{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.swatch.observed,.swatch.fact{background:var(--ink-2)}
+.swatch.inferred,.swatch.judgment{background:var(--background);border:2px dashed var(--border-interactive)}
+.run-view{border:1px solid var(--line);border-radius:8px;padding:16px}
+.run-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;font-size:13px;color:var(--muted)}
+.run-head .rid{font-weight:600;color:var(--ink)}
+.player-wrap{margin:12px 0}
+video.player{width:100%;max-height:420px;background:#000;border-radius:6px;display:block}
+.no-video{border:1px dashed var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.no-video .mode{font-size:12px;color:var(--warn);margin:0 0 8px}
+.screen-text{margin:0;max-height:280px;overflow:auto;font-size:12px;white-space:pre-wrap;color:var(--ink-2)}
+.step-shot{display:block;margin:10px 0 0;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.timeline{margin:16px 0 6px}
+.tl-track{position:relative;height:30px;border-left:1px solid var(--line);border-right:1px solid var(--line);background:var(--panel);border-radius:4px}
+.tl-episodes{position:relative;height:16px;margin-top:4px}
+.tl-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:2px}
+.tl-marker{position:absolute;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;padding:0;border-radius:50%;background:var(--background);border:2px solid var(--icon-secondary);cursor:pointer}
+.tl-marker.fact{background:var(--ink-2);border-color:var(--ink-2)}
+.tl-marker.judgment{background:var(--background);border:2px dashed var(--border-interactive)}
+.tl-marker.weak{opacity:.45;width:11px;height:11px}
+.tl-marker[aria-current="true"]{outline:2px solid var(--accent-ink);outline-offset:2px}
+.ep-bar{position:absolute;top:0;height:14px;border-radius:3px;cursor:pointer}
+.ep-bar.structural{background:var(--accent);opacity:.85}
+.ep-bar.idiosyncratic{background:var(--layer-accent-01)}
+.ep-bar[aria-current="true"]{outline:2px solid var(--ink)}
+.swim-ep{position:absolute;top:0;height:14px;border-radius:3px}
+.swim-ep.structural{background:var(--accent);opacity:.85}
+.swim-ep.idiosyncratic{background:var(--layer-accent-01)}
+.episode-panel,.step-panel{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:3px 12px;margin:0}
+.kv dt{color:var(--muted);font-size:12px}
+.kv dd{margin:0;color:var(--ink-2);font-variant-numeric:tabular-nums;word-break:break-word}
+.trace-panel{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.trace-list{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+.trace-step{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}
+.trace-step:hover{background:var(--panel)}
+.trace-step[aria-current="true"]{background:var(--accent-soft)}
+.trace-step .idx{color:var(--faint);font-variant-numeric:tabular-nums;width:32px;flex:none}
+.trace-step .act{font-weight:600;color:var(--ink-2);width:72px;flex:none}
+.trace-step .tgt{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trace-step .dots{display:flex;gap:3px;flex:none}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.dot.fact{background:var(--ink-2)}
+.dot.judgment{background:var(--background);border:2px dashed var(--border-interactive);width:9px;height:9px}
+.dot.weak{opacity:.45}
+.dom-delta{font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.infra{margin-top:18px;border:1px dashed var(--warn-line);background:var(--warn-bg);border-radius:8px;padding:12px 14px}
+.infra ul{list-style:none;margin:0;padding:0;font-size:12px}
+.infra li{padding:3px 0}
+.infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
+/* E. swimlane */
+.swimlane{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.lane-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px}
+.lane-row{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+.lane-label{font-size:12px;min-width:0}
+.lane-run{display:block;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane-sub{display:block;color:var(--muted);font-size:11px}
+.lane-track{position:relative;height:22px;background:var(--panel);border-radius:4px}
+.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
+.lane-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.legend-item{display:flex;align-items:center;gap:6px}
+.swatch.structural{background:var(--accent);border-radius:2px;width:14px;height:10px}
+.swatch.idiosyncratic{background:var(--layer-accent-01);border-radius:2px;width:14px;height:10px}
+.swatch.np{background:var(--warn);width:3px;height:12px;border-radius:0}
+.lane-note{font-size:12px;color:var(--muted);margin:10px 0 0}
+.visits{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.visits ul{list-style:none;margin:0;padding:0;font-size:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 16px}
+.visits li{display:flex;justify-content:space-between;border-bottom:1px dotted var(--line);padding:2px 0}
+.visits .num{color:var(--muted)}
+/* F. routes */
+.routes-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:760px){.routes-grid{grid-template-columns:1fr}}
+.chain{list-style:none;margin:0;padding:0}
+.chain li{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:6px;background:var(--panel)}
+.chain-title{display:block;font-weight:600;color:var(--ink-2)}
+.chain-ref{display:block;font-size:11px;color:var(--faint);font-family:ui-monospace,monospace}
+.callout{margin:16px 0 0;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--accent-soft);font-size:13px;color:var(--ink-2)}
+.callout.diverges{border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)}
+.frictions{margin-top:16px;border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.frictions ul{list-style:none;margin:0;padding:0;font-size:13px}
+.frictions li{padding:5px 0;border-top:1px solid var(--line)}
+.sf-screen{font-weight:600;color:var(--ink-2);margin-right:8px;font-family:ui-monospace,monospace;font-size:12px}
+.sf-desc{color:var(--ink-2)}
+/* index */
+.scenario-list{list-style:none;margin:0;padding:0}
+.scenario{display:grid;grid-template-columns:220px 160px 1fr auto auto;gap:14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+@media(max-width:820px){.scenario{grid-template-columns:1fr}}
+.scenario-link{font-weight:600;color:var(--accent-ink);text-decoration:none}
+.scenario-link:hover{text-decoration:underline}
+.scenario-app,.scenario-runs{color:var(--muted)}
+.scenario-goal{color:var(--ink-2)}
+.scenario-links a{color:var(--muted);font-size:12px}
+a{color:var(--accent-ink)}
+/* live view */
+/* Banner, variant ‘success’: something is happening and it is going well. */
+.watch-banner{margin-top:var(--spacing-03);padding:var(--spacing-05);border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-success);border-radius:var(--border-radius-medium);background:var(--layer-01)}
+.watch-banner h2{margin:0 0 6px;border:0;padding:0;font-size:15px}
+.watch-banner p{margin:0;font-size:14px}
+.watch-list{list-style:none;margin:0;padding:0}
+.watch-row{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
+.watch-meta{color:var(--muted);font-size:12px}
+.watch-live{width:8px;height:8px;border-radius:50%;background:var(--support-success);display:inline-block;flex:none}
+.live-status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--panel);font-size:13px;color:var(--ink-2)}
+.live-report{margin:12px 0 0;font-size:13px}
+/* app chrome: the same header and nav on every served page */
+.app-head{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:20px;
+  max-width:1060px;margin:0 auto;padding:18px 24px 14px;
+  border-bottom:1px solid var(--line);
+}
+.brand{font-size:16px;font-weight:600;letter-spacing:-0.01em;color:var(--text-primary);text-decoration:none}
+.brand:hover{color:var(--accent-ink)}
+.app-nav{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+.nav-link{
+  font-size:13px;color:var(--ink-2);text-decoration:none;
+  padding:5px 10px;border-radius:var(--border-radius-medium);border:1px solid transparent;
+}
+.nav-link:hover{background:var(--background-hover);color:var(--text-primary)}
+.nav-link.is-active{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00)}
+.crumbs{font-size:12px;color:var(--muted);margin:0 0 10px}
+.crumbs a{color:var(--muted);text-decoration:none}
+.crumbs a:hover{color:var(--accent-ink);text-decoration:underline}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}
+.btn-primary{
+  background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
+  text-decoration:none;display:inline-block;
+}
+.btn-primary:hover{filter:brightness(1.08)}
+.blankslate{
+  border:1px dashed var(--line);border-radius:var(--border-radius-medium);
+  padding:var(--spacing-06);background:var(--layer-01);
+}
+.blankslate h2{margin:0 0 8px;border:0;padding:0;font-size:16px}
+/* runs list */
+.run-list{list-style:none;margin:0;padding:0}
+.run-row{
+  display:grid;grid-template-columns:1fr auto;gap:4px 14px;
+  padding:12px 0;border-top:1px solid var(--line);font-size:13px;
+}
+.run-goal{grid-column:1;font-weight:600;color:var(--accent-ink);text-decoration:none;font-size:15px}
+.run-goal:hover{text-decoration:underline}
+.run-state{grid-column:2;grid-row:1;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted)}
+.run-row[data-state="running"] .run-state{color:var(--text-primary);background:var(--layer-accent-01);border-radius:3px;padding:1px 6px}
+.run-row[data-state="failed"] .run-state{color:var(--text-primary);background:var(--warn-bg);border:1px dashed var(--border-strong-01);border-radius:3px;padding:1px 6px}
+.run-folder{grid-column:1;font-family:var(--font-mono);font-size:12px;color:var(--ink-2);word-break:break-all}
+.run-when{grid-column:2;grid-row:2;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.run-facts{grid-column:1 / -1;font-size:12px;color:var(--muted)}
+/* new-run form */
+.run-form{max-width:720px;display:flex;flex-direction:column;gap:var(--spacing-05)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field-k{font-size:13px;font-weight:600;color:var(--ink-2)}
+.field-opt{font-weight:400;text-transform:uppercase;font-size:10px;letter-spacing:0.05em;color:var(--faint)}
+.field-h{font-size:12px;color:var(--muted);max-width:64ch}
+.field-narrow{max-width:200px}
+.field input[type="text"],.field input[type="number"]{
+  font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--border-strong-01);
+  border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary);
+}
+.field-check{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:8px}
+.field-check .field-k{margin-left:2px}
+.field-check .field-h{flex-basis:100%;margin-left:24px}
+.form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:var(--spacing-03)}
+/* setup */
+.setup-kv{margin-top:var(--spacing-03)}
+.ok-line{font-size:13px;color:var(--ink-2);margin:0 0 var(--spacing-03)}
+.cmd{
+  font:var(--text-code-01);font-size:12.5px;background:var(--layer-01);
+  border:1px solid var(--line);border-radius:var(--border-radius-medium);
+  padding:12px 14px;overflow:auto;color:var(--ink-2);max-width:100%;
+}
+/* Banner variants used by the workspace pages */
+.notice-warning{border-left-color:var(--support-warning)}
+/* G. motion, following the design system's `motion.md`.
+   Short distances, productive curves, one region per action, and nothing that
+   loops — `motion.md` allows a loop only for a spinner or a progress bar, so
+   the live dot stays still rather than pulsing. Every rule here is undone
+   under `prefers-reduced-motion`, which the system requires of every one of
+   its components; a hand-written rule has to do it by hand.
+
+   One thing this deliberately does not copy is CountUp, which `motion.md`
+   sanctions for headline numbers. The numbers on these pages are measurements:
+   a figure caught mid-count is a wrong figure, and a screenshot of one is a
+   citation. So nothing here animates a value. */
+@keyframes ct-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes ct-fade{from{opacity:0}to{opacity:1}}
+/* PageTransition, the product variant: fade-up over moderate-02. */
+.ct-enter{animation:ct-enter var(--motion-transition-enter) both}
+/* Small moves fast: hover and focus, over fast-01. */
+a,.brand,.nav-link,.btn,.btn-primary,.scenario-link,.run-goal,.trace-step,
+.crumbs a,.live-report a,summary,input,select,textarea,.tl-marker,.ep-bar{
+  transition:color var(--motion-transition-hover),
+             background-color var(--motion-transition-hover),
+             border-color var(--motion-transition-hover),
+             opacity var(--motion-transition-hover);
+}
+/* Pressable: a 0.97 press-in over fast-02. A click registers straight away —
+   nothing here delays input. */
+.btn,.btn-primary,.nav-link{
+  transition:color var(--motion-transition-hover),
+             background-color var(--motion-transition-hover),
+             border-color var(--motion-transition-hover),
+             transform var(--motion-transition-press),
+             filter var(--motion-transition-hover);
+}
+.btn:active,.btn-primary:active,.nav-link:active{transform:scale(0.97)}
+/* Focus is visible, on the same curve as hover. */
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--border-interactive);outline-offset:2px;
+}
+/* HoverLift, on the one card that opens something: a run row. 4px and the
+   overlay shadow, on hover and on keyboard focus alike. */
+.run-row{
+  transition:transform var(--motion-transition-hover),
+             box-shadow var(--motion-transition-hover),
+             background-color var(--motion-transition-hover);
+}
+.run-row:hover,.run-row:focus-within{
+  transform:translateY(-4px);
+  box-shadow:0 6px 16px rgba(22,22,22,0.12);
+}
+/* Collapse: a panel's content eases in when it is opened, rather than jumping
+   the content below it. */
+.suppressed[open] .sup-list{animation:ct-enter var(--motion-transition-enter) both}
+/* The live screen arrives rather than snapping in; the poll restarts this on
+   each new step. */
+#live-shot,#live-screen-text{animation:ct-fade var(--motion-transition-enter) both}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:0.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:0.01ms !important;
+  }
+  .run-row:hover,.run-row:focus-within{transform:none}
+}
+</style>
+</head>
+<body>
+<header class="page-head">
+<h1><span data-quoted>BuildNexus-design-system</span></h1>
+<p class="subtitle">scenario explore-find-the-community-page · tenant local · cohort claude-computer-use (<span data-quoted>deepseek-flash</span>) on chromium · repo <span data-quoted>C:\Users\yongz\OneDrive - Deakin University\Career\Startup\BuildNexus-design-system</span></p>
+<p class="goal"><span class="meta-k">goal</span> <span data-quoted>find the community page</span></p>
+<p class="success"><span class="meta-k">success condition</span> <span data-quoted>The goal is accomplished: find the community page</span></p>
+<div class="caveat" role="note"><strong>What these figures are.</strong> These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.</div>
+<div class="caveat notice-info" role="note"><strong>What this run is.</strong> This run has no model of the application, which is the point of a folder-and-goal run: a model that was told nothing about your files tried to reach the goal, and what it did is recorded here step by step. Nothing on this page was shown to it.</div>
+<div class="caveat notice-info" role="note"><strong>Where the necessary path comes from.</strong> There is no statistics strip because a necessary route is derived from a model of the application, and this run has none. Read your own source against this trace with <code>python -m clickthrough review --folder <span data-quoted>C:\Users\yongz\OneDrive - Deakin University\Career\Startup\BuildNexus-design-system</span> --scenario explore-find-the-community-page</code> — that is the other half of the folder's job (§4.1), and it runs strictly downstream of the trace.</div>
+</header>
+<main>
+<section id="findings"><h2>Ranked findings <span class="hint">ordered by severity, composed from facts and decomposed judgments — never a single model score (§8.2)</span></h2>
+<p class="empty">No source review has been run for this batch yet, so there are no findings. The command under the notice above reads your source against this trace (§4.1).</p><details class="suppressed"><summary>Show suppressed <span class="count">0</span> <span class="hint">retained for calibration training, not surfaced as findings; shown so nothing is hidden</span></summary><ul class="sup-list"><li class="empty">none</li></ul></details>
+</section>
+<section id="playback"><h2>Annotated playback <span class="hint">what the model did, step by step</span></h2>
+<div class="playback-bar"><label class="run-picker">Run <select id="run-select"><option value="explore-find-the-community-page-claude-computer-use-chromium-00">explore-find-the-community-page-claude-computer-use-chromium-00 · claude-computer-use · goal_reached · 3 steps</option></select></label><span class="kbd-hint">Press <kbd>[</kbd> and <kbd>]</kbd> to move between episodes</span></div><ul class="legend"><li><span class="swatch observed" aria-hidden="true"></span><span class="legend-k">observed</span> <span class="legend-d">Observed. Derived deterministically from the trace and recomputable from it; take it as observed.</span></li><li><span class="swatch inferred" aria-hidden="true"></span><span class="legend-k">inferred</span> <span class="legend-d">Inferred. Produced by a model, shown with its confidence; you are taking this on trust.</span></li></ul><div id="run-view" class="run-view ct-enter"><p class="empty">Select a run to review what the model did.</p></div>
+</section>
+<section id="swimlane"><h2>Recurrence swimlane <span class="hint">structural versus idiosyncratic, one lane per run</span></h2>
+<div class="swimlane"><div class="lane-axis"><span>step 0</span><span>step 3</span></div><div class="lane-row"><div class="lane-label"><span class="lane-run">explore-find-the-community-page-claude-computer-use-chromium-00</span><span class="lane-sub">goal_reached · 3 steps</span></div><div class="lane-track" style="--steps:3"><span class="swim-ep structural" style="left:0.00%;width:100.00%" title="49da4791b73a7999 · steps 0–2 · severity 0 · structural"></span><span class="np" style="left:0.00%" title="step 0: the agent acted and made no progress"></span><span class="np" style="left:33.33%" title="step 1: the agent acted and made no progress"></span><span class="np" style="left:66.67%" title="step 2: the agent acted and made no progress"></span></div></div><div class="lane-legend"><span class="legend-item"><span class="swatch structural" aria-hidden="true"></span>structural — recurs in at least 60% of lanes, attributable to the application</span><span class="legend-item"><span class="swatch idiosyncratic" aria-hidden="true"></span>idiosyncratic — one lane, most likely agent error</span><span class="legend-item"><span class="swatch np" aria-hidden="true"></span>a step that made no progress</span></div><p class="lane-note">Computed from deterministic clustering of the traces. No model participates in this view, which is what makes it the most defensible component in the report (§8.4).</p><div class="visits"><h4>Screen visits</h4><ul><li><span>BuildNexus — Kits you build, software that runs the build</span><span class="num">1 of 1 runs</span></li><li><span>Community · BuildNexus</span><span class="num">1 of 1 runs</span></li></ul></div></div>
+</section>
+<section id="routes"><h2>Routes <span class="hint">the necessary path against the attempted path</span></h2>
+<div class="routes-grid"><div class="route-col"><h3>Necessary route <span class="hint">from source and routing — what is possible and minimal</span></h3><p class="empty">not available</p></div><div class="route-col"><h3>Modal route <span class="hint">what agents actually attempted, unprompted</span></h3><ol class="chain"><li><span class="chain-title">BuildNexus — Kits you build, software that runs the build</span><span class="chain-ref">/</span></li><li><span class="chain-title">Community · BuildNexus</span><span class="chain-ref">/community</span></li></ol></div></div><div class="callout">The modal route matches the necessary route so far. That is a discoverability observation, not proof of clarity (§4.1).</div><div class="frictions"><h4>Declared intentional friction</h4><p class="empty">None declared for this scenario.</p></div>
+</section>
+</main>
+<script type="application/json" id="report-data">{"scenario":{"id":"explore-find-the-community-page","tenant_id":"local","goal":"find the community page","success_condition":"The goal is accomplished: find the community page","app":"explore-find-the-community-page","app_name":"BuildNexus-design-system","agent_model":"claude-computer-use","agent_version":"deepseek-flash","substrate":"chromium","repo_ref":"C:\\Users\\yongz\\OneDrive - Deakin University\\Career\\Startup\\BuildNexus-design-system","sanctioned_frictions":[]},"caveat":"These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.","modules":[],"findings":[],"suppressed":[],"routes":{"necessary":[],"necessary_screens":[],"modal":["/","/community"],"modal_screens":[{"screen":"/","title":"BuildNexus \u2014 Kits you build, software that runs the build"},{"screen":"/community","title":"Community \u00b7 BuildNexus"}],"diverges":false},"runs":[{"id":"explore-find-the-community-page-claude-computer-use-chromium-00","agent_model":"claude-computer-use","outcome":"goal_reached","failure_class":null,"steps":3,"wall_clock":0.0,"video_ref":"explore-find-the-community-page-claude-computer-use-chromium-00/video/explore-find-the-community-page-claude-computer-use-chromium-00.webm","final_screen":"/community","screen_sequence":["/","/community"],"route":[],"divergence_step":null,"counts":{"dead_ends":3,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":3,"no_progress_steps":3},"episodes":[{"id":"0453df8308","first_step":0,"last_step":2,"screen_ref":"49da4791b73a7999","summary":"steps 0\u20132 on 49da4791b73a7999: clicks that did nothing","severity":0.0,"fact_kinds":["dead_end","goal_reached"],"judgment_kinds":[]}],"trace":[{"index":0,"action":"click","target":null,"believed_label":"Community nav link","text":null,"timestamp":0.0,"video_offset":9.381,"screen_ref":"/","screen_title":"BuildNexus \u2014 Kits you build, software that runs the build","screen_text":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0000.screen.txt","screenshot_png":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0000.png","dom_delta":{"added":0,"removed":0,"changed":0,"changed_nodes":[],"url_changed":false},"error":null,"hit_target_missed":false,"facts":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true}]},{"index":1,"action":"click","target":null,"believed_label":"Community nav link","text":null,"timestamp":0.0,"video_offset":10.81,"screen_ref":"/","screen_title":"BuildNexus \u2014 Kits you build, software that runs the build","screen_text":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0001.screen.txt","screenshot_png":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0001.png","dom_delta":{"added":0,"removed":0,"changed":0,"changed_nodes":[],"url_changed":false},"error":null,"hit_target_missed":false,"facts":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true}]},{"index":2,"action":"done","target":null,"believed_label":null,"text":null,"timestamp":0.0,"video_offset":12.505,"screen_ref":"/community","screen_title":"Community \u00b7 BuildNexus","screen_text":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0002.screen.txt","screenshot_png":"explore-find-the-community-page-claude-computer-use-chromium-00/steps/0002.png","dom_delta":{"added":0,"removed":0,"changed":0,"changed_nodes":[],"url_changed":false},"error":null,"hit_target_missed":false,"facts":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true},{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"dead_end","detail":"action produced no DOM delta and no navigation","weak":false,"marker":"fact","observed":true},{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]}],"swimlane":{"lanes":[{"run_id":"explore-find-the-community-page-claude-computer-use-chromium-00","outcome":"goal_reached","steps":3,"no_progress":[true,true,true],"screens":["/","/","/community"],"episodes":[{"id":"0453df8308","first_step":0,"last_step":2,"screen_ref":"49da4791b73a7999","severity":0.0,"fact_kinds":["dead_end","goal_reached"]}]}],"structural_threshold":0.6,"screen_visits":{"/":1,"/community":1},"n_runs":1},"screen_titles":{"/":"BuildNexus \u2014 Kits you build, software that runs the build","/community":"Community \u00b7 BuildNexus"},"legend":{"fact":"Observed. Derived deterministically from the trace and recomputable from it; take it as observed.","judgment":"Inferred. Produced by a model, shown with its confidence; you are taking this on trust."},"notices":[{"kind":"info","title":"What this run is.","body":"This run has no model of the application, which is the point of a folder-and-goal run: a model that was told nothing about your files tried to reach the goal, and what it did is recorded here step by step. Nothing on this page was shown to it."},{"kind":"info","title":"Where the necessary path comes from.","body_html":"There is no statistics strip because a necessary route is derived from a model of the application, and this run has none. Read your own source against this trace with \u003ccode\u003epython -m clickthrough review --folder \u003cspan data-quoted\u003eC:\\Users\\yongz\\OneDrive - Deakin University\\Career\\Startup\\BuildNexus-design-system\u003c/span\u003e --scenario explore-find-the-community-page\u003c/code\u003e \u2014 that is the other half of the folder's job (\u00a74.1), and it runs strictly downstream of the trace."}],"trace_only":true}</script>
+<script>
+(function () {
+  "use strict";
+
+  var dataEl = document.getElementById("report-data");
+  if (!dataEl) { return; }
+  var blob;
+  try { blob = JSON.parse(dataEl.textContent); } catch (err) { return; }
+
+  var runs = blob.runs || [];
+  var appRuns = runs.filter(function (r) { return !r.excluded; });
+  var stepCaches = {};
+  var screenCache = {};
+
+  var state = {
+    runId: appRuns.length ? appRuns[0].id : null,
+    step: null,
+    episode: 0
+  };
+
+  var selectEl = document.getElementById("run-select");
+  var viewEl = document.getElementById("run-view");
+  if (!viewEl) { return; }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function numText(v) {
+    if (typeof v !== "number" || !isFinite(v)) { return v === undefined || v === null ? "not available" : String(v); }
+    if (Math.abs(v - Math.round(v)) < 1e-9) { return String(Math.round(v)); }
+    return String(Math.round(v * 10000) / 10000);
+  }
+
+  function getRun(id) {
+    for (var i = 0; i < runs.length; i++) { if (runs[i].id === id) { return runs[i]; } }
+    return null;
+  }
+  function stepAt(run, index) {
+    var trace = run.trace || [];
+    for (var i = 0; i < trace.length; i++) { if (trace[i].index === index) { return trace[i]; } }
+    return null;
+  }
+  function markerKind(step) {
+    var hasJ = (step.judgments || []).length > 0;
+    var hasF = (step.facts || []).length > 0;
+    var weak = hasF && (step.facts || []).every(function (f) { return f.weak; }) && !hasJ;
+    return { cls: hasJ ? "judgment" : (hasF ? "fact" : "plain"), weak: weak };
+  }
+
+  function render() {
+    var run = getRun(state.runId);
+    clear(viewEl);
+    // Switching runs is a view switch, so it fades up like one (motion.md,
+    // PageTransition). Restarted rather than re-classed: the class is already
+    // on from the last switch, and a class that never leaves animates once.
+    viewEl.style.animation = "none";
+    void viewEl.offsetWidth;
+    viewEl.style.animation = "";
+    if (!run) {
+      viewEl.appendChild(el("p", "empty", "No run selected."));
+      return;
+    }
+    state.step = null;
+    state.episode = 0;
+
+    var head = el("div", "run-head");
+    head.appendChild(el("span", "rid", run.id));
+    head.appendChild(el("span", null, run.agent_model || "model not recorded"));
+    head.appendChild(el("span", null, "outcome: " + (run.outcome || "not available")));
+    head.appendChild(el("span", null, (run.steps || 0) + " steps"));
+    head.appendChild(el("span", null, "wall clock " + numText(run.wall_clock) + "s"));
+    if (run.final_screen) { head.appendChild(el("span", null, "ended on " + run.final_screen)); }
+    viewEl.appendChild(head);
+
+    viewEl.appendChild(buildPlayer(run));
+    viewEl.appendChild(buildTimeline(run));
+    viewEl.appendChild(buildEpisodePanel(run));
+    var stepPanel = el("div", "step-panel");
+    stepPanel.id = "step-panel";
+    viewEl.appendChild(stepPanel);
+    viewEl.appendChild(buildTrace(run));
+
+    if ((run.trace || []).length) { selectStep(run.trace[0].index); }
+  }
+
+  function buildPlayer(run) {
+    var wrap = el("div", "player-wrap");
+    if (run.video_ref) {
+      var video = el("video", "player");
+      video.controls = true;
+      video.preload = "metadata";
+      video.src = "/artifact?ref=" + encodeURIComponent(run.video_ref);
+      wrap.appendChild(video);
+      wrap._video = video;
+    } else {
+      var box = el("div", "no-video");
+      box.appendChild(el("p", "mode", "rendered screen text (no video captured)"));
+      box.appendChild(el("p", "empty", "This substrate produced no video for this run. What is shown below is the screen text the model was given, fetched from the trace store — it is not a video, and it is labelled as what it is."));
+      var pre = el("pre", "screen-text", "Select a step to load its rendered screen text.");
+      box.appendChild(pre);
+      wrap.appendChild(box);
+      wrap._pre = pre;
+    }
+    // Pixels, when a real browser produced them. Kept separate from the video
+    // and the screen text so the three are never confused for one another: the
+    // video shows what the model did, the image shows what it was shown, and
+    // the text is the substrate that has neither (§8.3).
+    var shot = el("img", "step-shot");
+    shot.alt = "The screen the model was shown at the selected step.";
+    shot.hidden = true;
+    wrap.appendChild(shot);
+    wrap._shot = shot;
+    return wrap;
+  }
+
+  function buildTimeline(run) {
+    var wrap = el("div", "timeline");
+    var trace = run.trace || [];
+    var maxStep = 1;
+    trace.forEach(function (s) { if (s.index + 1 > maxStep) { maxStep = s.index + 1; } });
+
+    var track = el("div", "tl-track");
+    track.id = "tl-track";
+    trace.forEach(function (step) {
+      var kind = markerKind(step);
+      var cls = "tl-marker " + kind.cls + (kind.weak ? " weak" : "");
+      var b = el("button", cls);
+      b.type = "button";
+      b.setAttribute("data-step", String(step.index));
+      var label = "Step " + step.index + ", " + (step.action || "action") + ", " + kind.cls + " marker";
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.style.left = ((step.index + 0.5) / maxStep * 100) + "%";
+      b.addEventListener("click", function () { selectStep(step.index); });
+      track.appendChild(b);
+    });
+    wrap.appendChild(track);
+
+    var eps = el("div", "tl-episodes");
+    eps.id = "tl-episodes";
+    (run.episodes || []).forEach(function (ep, i) {
+      if (ep.first_step === null || ep.last_step === null) { return; }
+      var bar = el("button", "ep-bar structural");
+      bar.type = "button";
+      bar.setAttribute("data-episode", String(i));
+      var left = ep.first_step / maxStep * 100;
+      var width = Math.max(1.5, (ep.last_step - ep.first_step + 1) / maxStep * 100);
+      bar.style.left = left + "%";
+      bar.style.width = width + "%";
+      var title = "Episode " + (i + 1) + ": " + (ep.summary || "friction episode");
+      bar.title = title;
+      bar.setAttribute("aria-label", title);
+      bar.addEventListener("click", function () { selectEpisode(i); });
+      eps.appendChild(bar);
+    });
+    wrap.appendChild(eps);
+
+    var axis = el("div", "tl-axis");
+    axis.appendChild(el("span", null, "step 0"));
+    axis.appendChild(el("span", null, "step " + (maxStep - 1)));
+    wrap.appendChild(axis);
+    return wrap;
+  }
+
+  function buildEpisodePanel(run) {
+    var panel = el("div", "episode-panel");
+    panel.id = "episode-panel";
+    fillEpisodePanel(run, panel);
+    return panel;
+  }
+
+  function fillEpisodePanel(run, panel) {
+    clear(panel);
+    var episodes = run.episodes || [];
+    if (!episodes.length) {
+      panel.appendChild(el("p", "empty", "No friction episodes segmented for this run."));
+      return;
+    }
+    var i = state.episode;
+    if (i < 0 || i >= episodes.length) { i = 0; state.episode = 0; }
+    var ep = episodes[i];
+    var h = el("h4", null, "Episode " + (i + 1) + " of " + episodes.length);
+    panel.appendChild(h);
+    panel.appendChild(el("p", "finding-summary", ep.summary || "not available"));
+    var dl = el("dl", "kv");
+    [["steps", ep.first_step + "–" + ep.last_step],
+     ["severity", numText(ep.severity)],
+     ["fact kinds", (ep.fact_kinds || []).join(", ") || "none"],
+     ["judgment kinds", (ep.judgment_kinds || []).join(", ") || "none"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(el("p", "hint", "Press [ and ] to move between episodes."));
+  }
+
+  function buildTrace(run) {
+    var wrap = el("div", "trace-panel");
+    wrap.appendChild(el("h4", null, "Trace"));
+    var list = el("ul", "trace-list");
+    (run.trace || []).forEach(function (step) {
+      var li = el("li", "trace-step");
+      li.setAttribute("data-step", String(step.index));
+      li.appendChild(el("span", "idx", step.index));
+      li.appendChild(el("span", "act", step.action || ""));
+      var target = step.believed_label || step.target || step.text || "";
+      li.appendChild(el("span", "tgt", target));
+      var dots = el("span", "dots");
+      var kind = markerKind(step);
+      if ((step.facts || []).length) {
+        dots.appendChild(el("span", "dot fact" + (kind.weak ? " weak" : "")));
+      }
+      if ((step.judgments || []).length) { dots.appendChild(el("span", "dot judgment")); }
+      li.appendChild(dots);
+      li.addEventListener("click", function () { selectStep(step.index); });
+      list.appendChild(li);
+    });
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function selectStep(index) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var step = stepAt(run, index);
+    if (!step) { return; }
+    state.step = index;
+
+    var markers = document.querySelectorAll(".tl-marker");
+    for (var i = 0; i < markers.length; i++) {
+      markers[i].setAttribute("aria-current", String(markers[i].getAttribute("data-step") === String(index)));
+    }
+    var rows = document.querySelectorAll(".trace-step");
+    for (var j = 0; j < rows.length; j++) {
+      rows[j].setAttribute("aria-current", String(rows[j].getAttribute("data-step") === String(index)));
+    }
+
+    var panel = document.getElementById("step-panel");
+    if (panel) { fillStepPanel(step, panel); }
+
+    var wrap = viewEl.querySelector(".player-wrap");
+    if (wrap && wrap._video && step.video_offset !== null && step.video_offset !== undefined) {
+      try { wrap._video.currentTime = step.video_offset; } catch (err) { /* seeking may not be ready yet */ }
+    }
+    if (wrap && wrap._pre) {
+      loadScreenText(step, wrap._pre);
+    }
+    if (wrap && wrap._shot) {
+      if (step.screenshot_png) {
+        wrap._shot.hidden = false;
+        wrap._shot.src = "/artifact?ref=" + encodeURIComponent(step.screenshot_png);
+      } else {
+        wrap._shot.hidden = true;
+        wrap._shot.removeAttribute("src");
+      }
+    }
+  }
+
+  function fillStepPanel(step, panel) {
+    clear(panel);
+    panel.appendChild(el("h4", null, "Step " + step.index));
+    var delta = step.dom_delta || {};
+    var deltaText = "added " + numText(delta.added) + ", removed " + numText(delta.removed) +
+      ", changed " + numText(delta.changed) + (delta.url_changed ? ", url changed" : "");
+    var dl = el("dl", "kv");
+    [["action", step.action || "not available"],
+     ["target", step.target || "not available"],
+     ["believed label", step.believed_label || "not available"],
+     ["typed text", step.text || "not available"],
+     ["screen", step.screen_title || step.screen_ref || "not available"],
+     ["dom delta", deltaText],
+     ["error", step.error || "none"],
+     ["hit target missed", step.hit_target_missed ? "yes" : "no"]
+    ].forEach(function (pair) {
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    panel.appendChild(dl);
+    panel.appendChild(notesBlock("Observed", "facts", step.facts || []));
+    panel.appendChild(notesBlock("Inferred", "judgments", step.judgments || []));
+  }
+
+  function notesBlock(title, kind, items) {
+    var block = el("div", "kind-block " + kind);
+    block.appendChild(el("h4", null, title + (kind === "facts"
+      ? " — deterministic, no confidence"
+      : " — model output, confidence shown")));
+    if (!items.length) {
+      block.appendChild(el("p", "empty", "none on this step"));
+      return block;
+    }
+    var ul = el("ul", "notes");
+    items.forEach(function (item) {
+      var weak = !!item.weak;
+      var cls = "marker-note " + (kind === "facts" ? "observed" : "inferred") + (weak ? " weak" : "");
+      var li = el("li", cls);
+      li.appendChild(el("span", "swatch"));
+      li.appendChild(el("span", "k", item.kind || ""));
+      if (item.value !== undefined && item.value !== null) {
+        li.appendChild(el("span", "v", " " + item.value));
+      }
+      if (typeof item.confidence === "number") {
+        li.appendChild(el("span", "conf", "confidence " + item.confidence.toFixed(2)));
+      }
+      li.appendChild(el("span", "sub",
+        item.detail || item.model_identity || (weak ? "weak signal — demoted" : "")));
+      ul.appendChild(li);
+    });
+    block.appendChild(ul);
+    return block;
+  }
+
+  function loadScreenText(step, pre) {
+    var ref = step.screen_text || "";
+    if (!ref) {
+      pre.textContent = "No rendered screen text was recorded for this step.";
+      return;
+    }
+    if (screenCache[ref] !== undefined) { pre.textContent = screenCache[ref]; return; }
+    pre.textContent = "Loading " + ref + " …";
+    fetch("/artifact?ref=" + encodeURIComponent(ref))
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.text();
+      })
+      .then(function (text) {
+        screenCache[ref] = text;
+        pre.textContent = text;
+      })
+      .catch(function (err) {
+        pre.textContent = "Could not load " + ref + " (" + err.message + ").";
+      });
+  }
+
+  function selectEpisode(i) {
+    var run = getRun(state.runId);
+    if (!run) { return; }
+    var episodes = run.episodes || [];
+    if (!episodes.length) { return; }
+    state.episode = Math.max(0, Math.min(i, episodes.length - 1));
+    var ep = episodes[state.episode];
+
+    var bars = viewEl.querySelectorAll(".ep-bar");
+    for (var k = 0; k < bars.length; k++) {
+      bars[k].setAttribute("aria-current", String(bars[k].getAttribute("data-episode") === String(state.episode)));
+    }
+    var panel = document.getElementById("episode-panel");
+    if (panel) { fillEpisodePanel(run, panel); }
+    if (ep.first_step !== null && ep.first_step !== undefined) { selectStep(ep.first_step); }
+  }
+
+  if (selectEl) {
+    selectEl.addEventListener("change", function () {
+      state.runId = selectEl.value;
+      render();
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest(".btn[data-verdict]") : null;
+    if (!btn) { return; }
+    var findingId = btn.getAttribute("data-finding-id");
+    var verdict = btn.getAttribute("data-verdict");
+    var card = document.getElementById("finding-" + findingId);
+    var status = document.querySelector('[data-status-for="' + findingId + '"]');
+    btn.disabled = true;
+    fetch("/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finding_id: findingId, verdict: verdict })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      btn.disabled = false;
+      if (!result.ok) {
+        if (status) { status.textContent = "could not save: " + (result.body.error || "unknown error"); }
+        return;
+      }
+      if (status) { status.textContent = "status: " + result.body.verdict + " (saved)"; }
+      if (card) {
+        card.setAttribute("data-status", result.body.verdict);
+        var others = card.querySelectorAll(".btn[data-verdict]");
+        for (var i = 0; i < others.length; i++) {
+          others[i].setAttribute("aria-pressed", String(others[i] === btn));
+        }
+      }
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (status) { status.textContent = "could not save: " + err.message; }
+    });
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (!viewEl || !getRun(state.runId)) { return; }
+    var tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return; }
+    if (ev.key === "]" ) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "[") { ev.preventDefault(); selectEpisode(state.episode - 1); }
+    else if (ev.key === "ArrowRight" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode + 1); }
+    else if (ev.key === "ArrowLeft" && ev.altKey) { ev.preventDefault(); selectEpisode(state.episode - 1); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
