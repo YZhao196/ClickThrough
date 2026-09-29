@@ -88,6 +88,38 @@ class TestThePolicy(unittest.TestCase):
                 else:
                     self.assertFalse(verdict.refused, verdict.reason)
 
+    def test_a_form_submission_is_refused(self) -> None:
+        """Found by aiming a run at a live support page, on a real site.
+
+        Submitting a form creates state on somebody else's system — a ticket, a
+        message, a request — and it is the one thing a folder-and-goal run can
+        do that is neither reversible from here nor visible to the person
+        afterwards. The run typed into a live contact form; it stopped short of
+        the button, but nothing in the list would have stopped it.
+        """
+        for label in (
+            "Send message",
+            "Submit a ticket",
+            "Submit ticket",
+            "Create ticket",
+            "Submit request",
+            "Post comment",
+        ):
+            with self.subTest(label=label):
+                verdict = SafetyPolicy().verdict(label)
+                self.assertTrue(verdict.refused, f"{label!r} would have been clicked")
+
+    def test_a_goal_that_ends_in_a_submission_can_say_so(self) -> None:
+        """The two lists exist so an application can be told about an exception.
+
+        The phrase has to be one the label actually contains — matching is
+        substring, so `--allow "submit ticket"` does not catch "Submit a
+        ticket". `explore` prints the refusal verbatim when it happens, which is
+        how a person discovers the wording to allow.
+        """
+        policy = SafetyPolicy(allow=("submit a ticket",))
+        self.assertFalse(policy.verdict("Submit a ticket").refused)
+
     def test_an_explicit_allow_overrides_the_deny_list(self) -> None:
         # Somebody whose goal legitimately needs the action has to be able to
         # say so, or the guard becomes something to switch off.

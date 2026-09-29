@@ -78,6 +78,26 @@ DEFAULT_DENY: tuple[str, ...] = (
     "deploy",
     "discard",
     "clear all",
+    # Submitting a form creates state on somebody else's system — a ticket, a
+    # message, a request — and it is the one thing a folder-and-goal run can do
+    # that is neither reversible from here nor visible to the person afterwards.
+    # Found by aiming a run at a live support page: nothing above covered "Send
+    # message" or "Submit a ticket", so the guard would have let an agent file a
+    # real ticket on a production site. Phrases rather than bare words, for the
+    # reason above — "Send reset link" is a goal's own path, and the bare "send"
+    # would refuse it. A goal that genuinely ends in a submission says so with
+    # `--allow`, which is the point of having the two lists.
+    "send message",
+    "send a note",
+    "send feedback",
+    "send enquiry",
+    "submit ticket",
+    "submit a ticket",
+    "create ticket",
+    "submit request",
+    "submit application",
+    "submit form",
+    "post comment",
 )
 
 

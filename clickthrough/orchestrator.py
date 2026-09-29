@@ -103,10 +103,18 @@ class Orchestrator:
                 try:
                     run = runner.run(browser, run_id)
                 except Exception as exc:  # noqa: BLE001 — harness faults are data
-                    run = self._infra_run(
-                        plan, run_id, model, substrate, type(exc).__name__, str(exc)
-                    )
-                    self.store.save_run(run)
+                    # The runner saves a run that failed part-way, carrying the
+                    # steps it had already taken. Overwriting that with a fresh
+                    # empty run is how thirty-four steps of real navigation
+                    # became "0 steps, crashed". Only a run that never got far
+                    # enough to record anything needs one built here.
+                    if self.store.run_exists(run_id):
+                        run = self.store.load_run(run_id)
+                    else:
+                        run = self._infra_run(
+                            plan, run_id, model, substrate, type(exc).__name__, str(exc)
+                        )
+                        self.store.save_run(run)
                 finally:
                     # The runner closes a browser it finished with, but a run
                     # that raised never reached that line. Leaking one is not

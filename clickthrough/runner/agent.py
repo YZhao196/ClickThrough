@@ -159,7 +159,11 @@ class AgentRunner:
             refs_before = list(before.refs)
             self._save_evidence(run_id, index, before)
 
-            action = self.policy.decide(observation)
+            try:
+                action = self.policy.decide(observation)
+            except Exception as exc:  # noqa: BLE001 — saved as partial, then re-raised
+                self._finish_partial(run, browser, states, run_id, exc)
+                raise
             self._save_probe_record(run_id, index)
             clock += cfg.think_seconds
 
@@ -271,6 +275,47 @@ class AgentRunner:
         self.store.save_run(run)
         self._save_states(run_id, states)
         return run
+
+    def _finish_partial(self, run, browser, states, run_id: str, exc: Exception) -> None:
+        """Save what a run did before it failed, and mark it infrastructure.
+
+        A run that fails at step 34 has already reached thirty-four screens and
+        taken thirty-four actions. Without this it was recorded as "0 steps,
+        crashed" while its step artifacts sat on disk unread — found by aiming
+        a run at a live site whose endpoint returned an empty reply part-way
+        through.
+
+        The failure *class* is still infrastructure, because a probe that could
+        not answer is not evidence about the application. The traversal it made
+        first is evidence about the application, and throwing that away is the
+        same mistake in the opposite direction: the report said nothing had
+        happened when a great deal had.
+        """
+        run.failure_class = FailureClass.INFRA
+        run.outcome = Outcome.CRASHED
+        run.ended_at = utc_now()
+        run.notes.append(
+            f"infrastructure failure ({type(exc).__name__}): {exc}"
+            f" — after {len(run.steps)} step(s), which are kept"
+        )
+        # Everything below is best-effort: the browser may be what failed, and
+        # losing the steps already taken over a failed final observation would
+        # be the same fault again.
+        try:
+            final = browser.observe()
+            run.final_state_ref = final.fingerprint()
+            self._record_state(states, final)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            video = browser.video_bytes()
+            if video:
+                run.video_ref = self.store.save_video(run_id, video)
+        except Exception:  # noqa: BLE001
+            pass
+        browser.close()
+        self.store.save_run(run)
+        self._save_states(run_id, states)
 
     # -- helpers ----------------------------------------------------------
 
