@@ -239,10 +239,12 @@ product make a claim about people rather than about agents.
   a misfire would look exactly like an agent that could not navigate anything.
   See `tests/test_second_app.py`. **Still outstanding:** the half that needs a
   model. No navigation has been measured against either app.
-- **The interface word guard.** The report refuses to emit the word "user".
-  Confirm that survives contact with real content: your application's own text
-  may contain it, and the guard is on the *authored* parts of the report, not on
-  what it quotes back.
+- **The interface word guard.** Checked against real content, and it holds. The
+  report refuses to say one of four words in its own copy, and a goal or a
+  folder path containing one renders fine because both are quoted back inside
+  `data-quoted`, which the guard exempts. The path is the case that would have
+  bitten first and hardest: every Windows home directory contains one of the
+  four. See `test_the_word_survives_contact_with_real_content`.
 
 ---
 

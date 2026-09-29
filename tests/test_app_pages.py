@@ -220,6 +220,43 @@ class ThePagesObeyTheWordGuard(unittest.TestCase):
                     f" {word} ", f" {lowered} ", f"{name} page contains {word!r}"
                 )
 
+    def test_the_word_survives_contact_with_real_content(self):
+        """The guard is on *our* copy, not on the application's or the person's.
+
+        A goal is somebody's own sentence and an application's text is its own,
+        so either can contain one of the four words this report may not say.
+        A guard that refused to render would make the tool unusable against the
+        content it exists to measure — which is the failure worth checking for,
+        because it arrives the first time somebody points this at a real app
+        rather than a fixture whose goals we wrote ourselves.
+
+        Both the goal and the folder path are rendered inside `data-quoted`,
+        which is what the guard exempts. The path matters independently: every
+        Windows home directory contains one of the four words.
+        """
+        row = {
+            "id": "x",
+            "url": "/run/x",
+            "goal": "let the user reset their password and invite a user",
+            "folder": r"C:\Users\me\app",
+            "label": "local",
+            "when": "2026-09-29 10:00",
+            "agents": 1,
+            "finished": 1,
+            "in_progress": 0,
+            "outcomes": [],
+            "difficulty": "1 of 1 reached the goal",
+            "findings": 0,
+            "reviewed": False,
+            "state": "recorded",
+            "job": None,
+            "sort_when": "2026-09-29 10:00",
+            "sort_order": 0,
+        }
+        page = render_runs([row])
+        self.assertIn("reset their password", page)
+        self.assertIn(r"C:\Users\me", page)
+
     def test_the_folder_is_quoted_back_and_marked_so(self):
         store = _store()
         _explore_batch(store, folder=tempfile.mkdtemp())
