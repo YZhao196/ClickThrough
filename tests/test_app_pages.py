@@ -1,0 +1,502 @@
+"""The workspace pages: the run list, a run, the launcher, and setup. §2.1, §8.
+
+The product is one person's tool, so these tests check the things that would
+make it stop being one: that a run is visible whether it is recorded or being
+written or never started, that the launcher cannot be turned into a way to run
+something that is not a run, and that the copy the app authors still obeys §8.1.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from clickthrough import credentials
+
+from clickthrough.apps.defect_suite import get_app, scenarios
+from clickthrough.orchestrator import run_scenario
+from clickthrough.report import app as pages
+from clickthrough.report.html import (
+    FORBIDDEN_UI_WORDS,
+    render_new,
+    render_run,
+    render_runs,
+    render_setup,
+)
+from clickthrough.report.server import make_server
+from clickthrough.runapp import RunJob, RunJobs, scenario_for, slug
+from clickthrough.runner.simulated import SimulatedBrowser
+from clickthrough.schema import Action, ActionKind, Outcome, Run, Step
+from clickthrough.store import TraceStore
+from clickthrough.vlm.scripted import PROFILES, ScriptedPolicy
+
+
+def _store() -> TraceStore:
+    return TraceStore(pathlib.Path(tempfile.mkdtemp()))
+
+
+def _modelled_batch(store: TraceStore, scenario_id: str = "upgrade_workspace", n: int = 3):
+    scenario = scenarios()[scenario_id]
+    run_scenario(
+        store, scenario, get_app(scenario.app_ref), SimulatedBrowser,
+        lambda: ScriptedPolicy(PROFILES["strong"]), n_runs=n,
+    )
+    return scenario
+
+
+def _explore_batch(store: TraceStore, *, folder: str, goal: str = "create a workspace"):
+    scenario = scenario_for(folder=folder, goal=goal)
+    store.save_scenario(scenario)
+    for index in range(2):
+        run_id = f"{scenario.id}-claude-computer-use-chromium-{index:02d}"
+        store.save_run(
+            Run(
+                id=run_id,
+                scenario_id=scenario.id,
+                agent_model="claude-computer-use",
+                substrate="chromium",
+                # A fixed, deliberately late stamp so ordering against a batch
+                # built on the real clock is deterministic.
+                started_at=f"2030-01-01T10:0{index}:00+00:00",
+                outcome=Outcome.GOAL_REACHED,
+                steps=[
+                    Step(
+                        run_id=run_id,
+                        index=0,
+                        action=Action(kind=ActionKind.CLICK, believed_label="New"),
+                        timestamp=1.0,
+                    )
+                ],
+            )
+        )
+    return scenario
+
+
+# --------------------------------------------------------------------------
+# Data assembly
+# --------------------------------------------------------------------------
+
+
+class TheRunsListListsWhatIsThere(unittest.TestCase):
+    def test_a_modelled_batch_is_a_row_with_its_outcome_mix(self):
+        store = _store()
+        _modelled_batch(store, n=3)
+        rows = pages.runs_index(store)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["id"], "upgrade_workspace")
+        self.assertEqual(row["agents"], 3)
+        self.assertEqual(row["finished"], 3)
+        self.assertEqual(row["url"], "/run/upgrade_workspace")
+        self.assertIn("upgrade", row["goal"].lower())
+        self.assertTrue(row["outcomes"])
+
+    def test_an_explore_batch_shows_the_folder_and_is_unreviewed(self):
+        store = _store()
+        folder = tempfile.mkdtemp()
+        _explore_batch(store, folder=folder)
+        row = pages.runs_index(store)[0]
+        self.assertEqual(row["id"], "explore-create-a-workspace")
+        self.assertEqual(row["folder"], str(pathlib.Path(folder).resolve()))
+        self.assertFalse(row["reviewed"])
+        self.assertEqual(row["findings"], 0)
+
+    def test_the_newest_batch_is_first(self):
+        store = _store()
+        _modelled_batch(store)
+        _explore_batch(store, folder=tempfile.mkdtemp())
+        rows = pages.runs_index(store)
+        self.assertEqual(rows[0]["id"], "explore-create-a-workspace")
+
+    def test_a_starting_job_is_a_row_before_any_trace_exists(self):
+        store = _store()
+        jobs = RunJobs()
+        scenario = scenario_for(folder=tempfile.mkdtemp(), goal="a goal")
+        # Registered without a thread: the page must see a run the moment it is
+        # submitted, not once it has written something.
+        jobs._jobs[scenario.id] = RunJob(
+            scenario_id=scenario.id, folder="/tmp/x", goal="a goal"
+        )
+        rows = pages.runs_index(store, jobs)
+        self.assertEqual([r["id"] for r in rows], [scenario.id])
+        self.assertEqual(rows[0]["state"], "starting")
+
+    def test_a_finding_written_by_a_review_is_counted(self):
+        store = _store()
+        scenario = _explore_batch(store, folder=tempfile.mkdtemp())
+        run_id = f"{scenario.id}-claude-computer-use-chromium-00"
+        store.save_findings(run_id, [])
+        rows = pages.runs_index(store)
+        self.assertTrue(rows[0]["reviewed"])
+        self.assertEqual(rows[0]["findings"], 0)
+
+
+class OneRunBlob(unittest.TestCase):
+    def test_a_modelled_run_has_statistics_and_a_route(self):
+        store = _store()
+        _modelled_batch(store)
+        blob = pages.run_blob(store, "upgrade_workspace")
+        self.assertTrue(blob["modules"])
+        self.assertEqual(blob["notices"], [])
+
+    def test_an_explore_run_is_shown_without_an_app_model(self):
+        store = _store()
+        _explore_batch(store, folder=tempfile.mkdtemp())
+        blob = pages.run_blob(store, "explore-create-a-workspace")
+        # No app model means no statistics strip, and the notice says why rather
+        # than the page showing zeroes it cannot stand behind.
+        self.assertEqual(blob["modules"], [])
+        self.assertEqual(len(blob["notices"]), 2)
+        self.assertEqual({r["id"] for r in blob["runs"]}, {
+            "explore-create-a-workspace-claude-computer-use-chromium-00",
+            "explore-create-a-workspace-claude-computer-use-chromium-01",
+        })
+
+    def test_an_unknown_run_raises(self):
+        with self.assertRaises(pages.RunNotFound):
+            pages.run_blob(_store(), "no-such-run")
+
+    def test_an_agent_run_id_resolves_to_its_batch(self):
+        store = _store()
+        _modelled_batch(store)
+        run_id = store.runs_for("upgrade_workspace")[0].id
+        self.assertEqual(pages.resolve_scenario_id(store, run_id), "upgrade_workspace")
+
+    def test_a_run_id_that_escapes_the_store_is_refused(self):
+        with self.assertRaises(pages.RunNotFound):
+            pages.resolve_scenario_id(_store(), "../etc")
+
+
+class LiveWiring(unittest.TestCase):
+    def test_the_in_progress_agent_of_a_batch_is_found(self):
+        store = _store()
+        scenario = _explore_batch(store, folder=tempfile.mkdtemp())
+        live_id = f"{scenario.id}-claude-computer-use-chromium-99"
+        store.save_step_artifact(live_id, 0, "dom.json",
+                                 json.dumps({"screen_id": "home", "route": "/"}))
+        self.assertEqual(pages.live_for_scenario(store, scenario.id), live_id)
+        self.assertIsNotNone(pages.build_live(store, scenario.id))
+
+    def test_a_batch_with_nothing_running_has_no_live_payload(self):
+        store = _store()
+        _modelled_batch(store)
+        self.assertIsNone(pages.build_live(store, "upgrade_workspace"))
+
+
+# --------------------------------------------------------------------------
+# Copy
+# --------------------------------------------------------------------------
+
+
+class ThePagesObeyTheWordGuard(unittest.TestCase):
+    def _pages(self) -> dict[str, str]:
+        store = _store()
+        _explore_batch(store, folder=tempfile.mkdtemp())
+        rows = pages.runs_index(store)
+        blob = pages.run_blob(store, "explore-create-a-workspace")
+        meta = pages.run_meta(store, "explore-create-a-workspace")
+        return {
+            "runs": render_runs(rows, watching=2),
+            "new": render_new(),
+            "setup": render_setup(pages.setup_info()),
+            "run": render_run(blob, meta),
+        }
+
+    def test_no_page_contains_a_forbidden_word_in_its_own_copy(self):
+        # Rendering raises if it does; this asserts the render succeeded and the
+        # word is genuinely absent from the produced documents.
+        for name, document in self._pages().items():
+            lowered = document.lower()
+            for word in FORBIDDEN_UI_WORDS:
+                self.assertNotIn(
+                    f" {word} ", f" {lowered} ", f"{name} page contains {word!r}"
+                )
+
+    def test_the_folder_is_quoted_back_and_marked_so(self):
+        store = _store()
+        _explore_batch(store, folder=tempfile.mkdtemp())
+        page = render_runs(pages.runs_index(store))
+        self.assertIn("data-quoted", page)
+
+    def test_a_run_page_carries_the_shared_navigation(self):
+        store = _store()
+        _modelled_batch(store)
+        blob = pages.run_blob(store, "upgrade_workspace")
+        page = render_run(blob, pages.run_meta(store, "upgrade_workspace"))
+        for href in ('href="/"', 'href="/new"', 'href="/watch"', 'href="/setup"'):
+            self.assertIn(href, page)
+        self.assertIn("ClickThrough", page)
+
+    def test_a_never_started_run_renders_the_reason_not_an_empty_report(self):
+        job = {
+            "scenario_id": "explore-x",
+            "folder": "C:/apps/x",
+            "goal": "do a thing",
+            "state": "failed",
+            "error": "RunUnavailable: no browser extra",
+            "active": False,
+        }
+        page = render_run(None, {"id": "explore-x", "goal": "do a thing",
+                                 "folder": "C:/apps/x"}, job=job)
+        self.assertIn("did not start", page)
+        self.assertIn("no browser extra", page)
+        self.assertIn("No trace was written", page)
+
+
+class TheHelpersAreShared(unittest.TestCase):
+    def test_the_slug_is_the_one_the_cli_used(self):
+        self.assertEqual(slug("Create a Workspace!"), "create-a-workspace")
+
+
+# --------------------------------------------------------------------------
+# Routes
+# --------------------------------------------------------------------------
+
+
+class ServedWorkspace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.store = _store()
+        cls.folder = tempfile.mkdtemp()
+        _explore_batch(cls.store, folder=cls.folder)
+        cls.server = make_server(cls.store, None, port=0)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        # A private home and no key in the environment, so "no key configured"
+        # is a fact of the test rather than of whichever machine runs it.
+        self._home = tempfile.mkdtemp()
+        self._previous = {
+            name: os.environ.get(name)
+            for name in (credentials.ENV_HOME, credentials.ENV_API_KEY,
+                         credentials.ENV_AUTH_TOKEN)
+        }
+        for name in self._previous:
+            os.environ.pop(name, None)
+        os.environ[credentials.ENV_HOME] = self._home
+
+    def tearDown(self):
+        for name, value in self._previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def _save_key(self, key: str = "sk-ant-test-key-value-0000"):
+        status, _, _ = self._post("/setup", {"key": key})
+        self.assertEqual(status, 303)
+        return key
+
+    def _get(self, path):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        try:
+            with urllib.request.urlopen(url) as response:
+                return response.status, response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.read().decode("utf-8")
+
+    def _post(self, path, data):
+        """POST and do not follow the redirect, so the 303 is visible."""
+        body = urllib.parse.urlencode(data).encode()
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=body, method="POST"
+        )
+        opener = urllib.request.build_opener(_NoRedirect)
+        try:
+            with opener.open(request) as response:
+                return (
+                    response.status,
+                    response.headers.get("Location"),
+                    response.read().decode("utf-8"),
+                )
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.headers.get("Location"), exc.read().decode("utf-8")
+
+    def test_the_home_page_lists_the_run(self):
+        status, body = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("explore-create-a-workspace", body)
+        self.assertIn("Start a new run", body)
+
+    def test_the_launcher_form_is_served(self):
+        status, body = self._get("/new")
+        self.assertEqual(status, 200)
+        self.assertIn('action="/new"', body)
+        self.assertIn('method="post"', body)
+
+    def test_setup_reports_the_configuration(self):
+        status, body = self._get("/setup")
+        self.assertEqual(status, 200)
+        self.assertIn("Setup", body)
+
+    def test_a_run_page_is_served_for_an_agent_run_id(self):
+        status, body = self._get(
+            "/run/explore-create-a-workspace-claude-computer-use-chromium-00"
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("Annotated playback", body)
+
+    def test_an_unknown_run_is_not_found(self):
+        self.assertEqual(self._get("/run/no-such-run")[0], 404)
+
+    def test_a_run_id_that_escapes_the_store_is_not_found(self):
+        self.assertEqual(self._get("/run/..%2Fetc")[0], 404)
+
+    def test_a_query_string_command_is_ignored(self):
+        """The launcher reads the body, so a GET carrying a command starts nothing."""
+        status, _ = self._get("/new?folder=/tmp&goal=x&start=rm%20-rf%20/")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.server.jobs.all(), [])
+
+    def test_a_post_with_no_body_fields_is_refused(self):
+        # Query parameters are not the body, so this cannot be a run.
+        status, _, body = self._post("/new?folder=/tmp&goal=x", {})
+        self.assertEqual(status, 400)
+        self.assertIn("Choose the application folder", body)
+        self.assertEqual(self.server.jobs.all(), [])
+
+    def test_a_post_to_a_missing_folder_is_refused_with_the_form(self):
+        status, _, body = self._post("/new", {"folder": "Z:/no/such/place", "goal": "x"})
+        self.assertEqual(status, 400)
+        self.assertIn("not a directory", body)
+
+    def test_a_submitted_run_is_started_in_the_background_and_redirected_to(self):
+        self._save_key()
+        folder = tempfile.mkdtemp()
+        status, location, _ = self._post(
+            "/new",
+            {
+                "folder": folder,
+                "goal": "a goal that will not start",
+                # A command that cannot succeed, so the run fails fast without a
+                # browser or a model and the test stays hermetic.
+                "start": "clickthrough-binary-that-does-not-exist",
+                "agents": "2",
+            },
+        )
+        self.assertEqual(status, 303)
+        self.assertIsNotNone(location)
+        scenario_id = urllib.parse.unquote(location.rsplit("/", 1)[-1])
+        self.assertTrue(scenario_id.startswith("explore-"))
+        # The response came back before the run finished: that is the point.
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            job = self.server.jobs.get(scenario_id)
+            if job is not None and not job.active:
+                break
+            time.sleep(0.1)
+        job = self.server.jobs.get(scenario_id)
+        self.assertIsNotNone(job)
+        self.assertEqual(job.state, "failed")
+        status, body = self._get(location)
+        self.assertEqual(status, 200)
+        self.assertIn("did not start", body)
+
+
+class BringYourOwnKey(ServedWorkspace):
+    """The setup page stores a key, and never renders it back. §2.7."""
+
+    SECRET = "sk-ant-api03-EXAMPLEKEYVALUE-never-render-me-4f2a"
+
+    def test_with_no_key_the_page_says_so_and_points_at_the_run_page(self):
+        _, body = self._get("/setup")
+        self.assertIn("No key is set", body)
+        self.assertIn('href="/new"', body)
+
+    def test_a_saved_key_takes_effect_and_is_never_rendered_back(self):
+        self._save_key(self.SECRET)
+        _, body = self._get("/setup")
+        self.assertNotIn(self.SECRET, body)
+        self.assertNotIn(self.SECRET[6:-4], body)
+        self.assertIn(self.SECRET[:6], body)          # the fingerprint is shown
+        self.assertIn("credentials.json", body)       # and where the file is
+        self.assertEqual(credentials.load().model, "")
+
+    def test_a_model_and_effort_are_stored_and_an_unknown_effort_is_refused(self):
+        status, _, _ = self._post(
+            "/setup", {"key": self.SECRET, "model": "claude-sonnet-5", "effort": "low"}
+        )
+        self.assertEqual(status, 303)
+        stored = credentials.load()
+        self.assertEqual(stored.model, "claude-sonnet-5")
+        self.assertEqual(stored.effort, "low")
+        status, _, body = self._post("/setup", {"effort": "turbo"})
+        self.assertEqual(status, 400)
+        self.assertIn("not one of", body)
+
+    def test_a_blank_key_field_keeps_the_stored_key(self):
+        self._save_key(self.SECRET)
+        self._post("/setup", {"model": "claude-sonnet-5"})
+        stored = credentials.load()
+        self.assertEqual(stored.effort, "")
+        self.assertEqual(stored.model, "claude-sonnet-5")
+        # The key survived the edit without being retyped or shown.
+        self.assertIn(self.SECRET[:6], self._get("/setup")[1])
+
+    def test_the_key_is_never_taken_from_a_query_string(self):
+        status, _ = self._get(f"/setup?key={self.SECRET}")
+        self.assertEqual(status, 200)
+        # A GET does not store anything, and the key is not in the page it returns.
+        self.assertFalse(credentials.load().configured)
+        self.assertNotIn(self.SECRET, self._get("/setup")[1])
+
+    def test_forgetting_the_stored_key_removes_it(self):
+        self._save_key(self.SECRET)
+        status, location, _ = self._post("/setup", {"action": "clear"})
+        self.assertEqual(status, 303)
+        self.assertIn("cleared", location)
+        self.assertFalse(credentials.load().configured)
+        self.assertIn("No key is set", self._get("/setup")[1])
+
+    def test_a_run_cannot_start_without_a_key_and_says_so(self):
+        folder = tempfile.mkdtemp()
+        status, _, body = self._post(
+            "/new", {"folder": folder, "goal": "x", "start": "no-such-binary"}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("No API key is set", body)
+        self.assertEqual(self.server.jobs.all(), [])
+
+    def test_a_run_starts_once_a_key_is_stored(self):
+        self._save_key()
+        folder = tempfile.mkdtemp()
+        status, location, _ = self._post(
+            "/new", {"folder": folder, "goal": "x", "start": "no-such-binary"}
+        )
+        self.assertEqual(status, 303)
+        self.assertIsNotNone(location)
+        self.assertTrue(self.server.jobs.all())
+
+    def test_what_the_page_may_show_carries_no_part_of_the_key(self):
+        # The display surface is fingerprint, source and configured; this is the
+        # mechanical half of the rule the setup page obeys.
+        self._save_key(self.SECRET)
+        document = self._get("/setup")[1]
+        for fragment in (self.SECRET, self.SECRET[:12], self.SECRET[12:24], self.SECRET[-12:]):
+            self.assertNotIn(fragment, document)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # noqa: D102 — a test helper
+        return None
+
+
+if __name__ == "__main__":
+    unittest.main()

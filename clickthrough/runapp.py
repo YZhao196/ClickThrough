@@ -1,0 +1,401 @@
+"""Starting a run, from anywhere that is not exactly one command line. §2.1.
+
+``explore`` is the product's entry point, and the review server offers the same
+one from a form. Both have to do the same thing, so the mechanics live here and
+the CLI calls in rather than the other way round: two implementations of "start
+the application, dispatch N agents at it, stop it" would drift, and the drift
+would show up as the browser measuring something the command line does not.
+
+The second thing this module owns is the piece a form needs and a terminal does
+not. A run takes minutes, so the server cannot wait for it inside a request:
+:class:`RunJobs` starts it on a background thread and keeps the three answers a
+submitted form actually has — not started yet, running, and failed to start —
+so the page can say which one it is rather than showing a spinner over nothing.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .schema import Scenario, utc_now
+
+
+class RunUnavailable(RuntimeError):
+    """A run cannot start here — a missing extra, or no model configured.
+
+    Distinct from a launch failure: nothing was started, and the message is the
+    fix rather than a symptom (``deps.missing_extra`` writes it).
+    """
+
+
+def slug(text: str, limit: int = 40) -> str:
+    """A stable short id from a goal sentence, for run ids and directories."""
+    cleaned = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return (cleaned[:limit].rstrip("-")) or "goal"
+
+
+def scenario_for(
+    *, folder: str | Path, goal: str, success: str | None = None, label: str = "local"
+) -> Scenario:
+    """The scenario a folder-and-goal run is recorded under. §2.1.
+
+    The goal names the run, and the folder is the ``repo_ref`` — the source the
+    reviewer reads later, strictly downstream and never shown to an agent
+    (§2.3). ``label`` is the store's tenant field: one person's workspace, so it
+    defaults to a single label and exists for the labelling loop, not for
+    anybody's account.
+    """
+    goal = goal.strip()
+    return Scenario(
+        id=f"explore-{slug(goal)}",
+        tenant_id=label or "local",
+        goal_text=goal,
+        success_condition=success or f"The goal is accomplished: {goal}",
+        repo_ref=str(Path(folder).expanduser().resolve()),
+        app_ref=None,
+    )
+
+
+@dataclass
+class ExploreResult:
+    """What a finished run batch produced, plus the client that priced it."""
+
+    report: Any
+    client: Any
+    base_url: str
+
+
+def browser_available() -> bool:
+    """Whether the real-browser extra can run here. Reported, never assumed."""
+    try:
+        from .runner.playwright_browser import available
+    except ImportError:  # pragma: no cover — stdlib-only import path
+        return False
+    return available()
+
+
+# --------------------------------------------------------------------------
+# The credentials a run needs
+# --------------------------------------------------------------------------
+
+
+def credential_status() -> dict[str, Any]:
+    """What a page may say about the stored key, and nothing more.
+
+    Deliberately only the display surface ``credentials`` exposes: whether one is
+    configured, which of the two places it came from, a fingerprint too short to
+    reconstruct, and where the file is. The key itself has no accessor here, so a
+    page built from this dict cannot render it even by accident (§2.7).
+    """
+    from . import credentials
+
+    stored = credentials.load()
+    return {
+        "configured": stored.configured,
+        "fingerprint": stored.fingerprint(),
+        "source": stored.source,
+        "path": str(credentials.credentials_path()),
+        "model": stored.model,
+        "effort": stored.effort,
+        "base_url": stored.base_url,
+    }
+
+
+def save_model_settings(
+    *, key: str = "", model: str = "", effort: str = "", base_url: str = ""
+) -> str:
+    """Merge a submitted setup form with what is stored. "" or a readable error.
+
+    A blank key field keeps the stored key, so the model or the effort can be
+    changed without retyping a secret the page never shows back. Everything else
+    is replaced outright, because a field left blank there means "use the
+    default", not "keep the old value".
+    """
+    from . import credentials
+    from .model.config import EFFORT_LEVELS
+
+    current = credentials.load()
+    merged_key = key.strip() or current.api_key
+    chosen_effort = effort.strip()
+    if chosen_effort and chosen_effort not in EFFORT_LEVELS:
+        return f"effort {chosen_effort!r} is not one of {', '.join(EFFORT_LEVELS)}"
+    credentials.save(
+        credentials.StoredCredentials(
+            api_key=merged_key,
+            base_url=base_url.strip(),
+            model=model.strip(),
+            effort=chosen_effort,
+        )
+    )
+    return ""
+
+
+def clear_model_settings() -> None:
+    """Forget the stored key. An exported environment variable is untouched."""
+    from . import credentials
+
+    credentials.clear()
+
+
+def model_configured() -> bool:
+    """Whether a run has a key to reach a model at all.
+
+    Checked before a run is started rather than after: without this a run would
+    launch the application and then fail at its first decision, which reads as
+    the application breaking rather than as a missing credential.
+    """
+    from . import credentials
+
+    return credentials.load().configured
+
+
+def execute_explore(
+    store,
+    scenario: Scenario,
+    *,
+    folder: str | Path,
+    start: str | None = None,
+    url: str | None = None,
+    agents: int = 3,
+    watch: bool = False,
+    no_video: bool = False,
+    ready_timeout: float = 90.0,
+    on_target=None,
+) -> ExploreResult:
+    """Run the folder-and-goal path to completion. Blocking by design.
+
+    Exactly the work ``explore`` does: start the application from its folder,
+    let a model that was told nothing about those files try to reach the goal by
+    coordinate, then stop the application again. The caller decides where it
+    runs — a terminal, or a thread behind the server (:class:`RunJobs`) — because
+    how long it blocks is not this function's business.
+
+    Raises :class:`RunUnavailable` when an extra is missing (nothing started) and
+    ``target.LaunchError`` when the application itself will not come up.
+    """
+    from .model.client import ModelClient
+    from .model.config import explain_unavailable
+    from .orchestrator import Orchestrator, RunPlan
+    from .target import LaunchSpec, launch
+    from .vlm.computer_use import ComputerUsePolicy
+
+    if not browser_available():
+        raise RunUnavailable(
+            "explore needs the browser extra: "
+            "pip install playwright && playwright install chromium"
+        )
+    client = ModelClient.from_env()
+    if client is None:
+        raise RunUnavailable(explain_unavailable())
+
+    from .runner.playwright_browser import PlaywrightBrowser
+
+    target = launch(
+        LaunchSpec(
+            folder=folder, command=start, url=url, ready_timeout=ready_timeout
+        )
+    )
+    if on_target is not None:
+        on_target(target)
+
+    def factory(_app):
+        return PlaywrightBrowser(
+            None,
+            target.base_url,
+            store=store,
+            headless=not watch,
+            record_video=not no_video,
+        )
+
+    try:
+        report = Orchestrator(store, factory).execute(
+            RunPlan(
+                scenario=scenario,
+                app=None,
+                policy_factory=lambda: ComputerUsePolicy(client),
+                n_runs=agents,
+                start_url=target.base_url + "/",
+            )
+        )
+    finally:
+        # A run we started is ours to stop; an application the person already
+        # had running is not, which is why ``started_here`` exists at all.
+        if target.started_here:
+            target.stop()
+
+    return ExploreResult(report=report, client=client, base_url=target.base_url)
+
+
+# --------------------------------------------------------------------------
+# Background runs for the server
+# --------------------------------------------------------------------------
+
+# The two states that mean "the thread is still working". Anything else is a
+# terminal answer the page can render as such.
+ACTIVE_STATES = ("starting", "running")
+TERMINAL_STATES = ("finished", "failed")
+
+
+@dataclass
+class RunJob:
+    """One submitted run, from "not started yet" to its terminal state.
+
+    ``state`` is the whole contract with the page: ``starting`` (the thread is
+    launching the application), ``running`` (the application answered and agents
+    are working), ``finished`` (traces written) or ``failed`` (nothing was
+    measured, and ``error`` says why). ``run_ids`` is empty until ``finished``.
+    """
+
+    scenario_id: str
+    folder: str
+    goal: str
+    label: str = "local"
+    started_at: str = field(default_factory=utc_now)
+    finished_at: str = ""
+    state: str = "starting"
+    detail: str = ""
+    error: str = ""
+    run_ids: list[str] = field(default_factory=list)
+
+    @property
+    def active(self) -> bool:
+        return self.state in ACTIVE_STATES
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "scenario_id": self.scenario_id,
+            "folder": self.folder,
+            "goal": self.goal,
+            "label": self.label,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "state": self.state,
+            "active": self.active,
+            "detail": self.detail,
+            "error": self.error,
+            "run_ids": list(self.run_ids),
+        }
+
+
+class RunJobs:
+    """Background run batches, keyed on the scenario they record. §2.1.
+
+    Keyed on the scenario id rather than a fresh token because that is what the
+    traces are keyed on too: a second run of the same goal writes over the first
+    batch's run ids (the store's own limitation, unchanged here), so pretending
+    the two were distinct jobs would be the lie. Starting one replaces the
+    other's entry, and the page says a run is already going rather than silently
+    doing nothing.
+    """
+
+    def __init__(self) -> None:
+        self._jobs: dict[str, RunJob] = {}
+        self._lock = threading.Lock()
+
+    def get(self, scenario_id: str) -> RunJob | None:
+        with self._lock:
+            return self._jobs.get(scenario_id)
+
+    def active(self) -> list[RunJob]:
+        with self._lock:
+            return [j for j in self._jobs.values() if j.active]
+
+    def all(self) -> list[RunJob]:
+        with self._lock:
+            return list(self._jobs.values())
+
+    def is_active(self, scenario_id: str) -> bool:
+        job = self.get(scenario_id)
+        return bool(job and job.active)
+
+    def submit(
+        self,
+        store,
+        scenario: Scenario,
+        *,
+        folder: str | Path,
+        start: str | None = None,
+        url: str | None = None,
+        agents: int = 3,
+        watch: bool = False,
+        no_video: bool = False,
+        ready_timeout: float = 90.0,
+    ) -> RunJob:
+        """Register a job and start it on a thread. Returns without blocking."""
+        job = RunJob(
+            scenario_id=scenario.id,
+            folder=str(Path(folder).expanduser().resolve()),
+            goal=scenario.goal_text,
+            label=scenario.tenant_id,
+        )
+        with self._lock:
+            self._jobs[scenario.id] = job
+        thread = threading.Thread(
+            target=self._run,
+            args=(job, store, scenario, folder, start, url, agents, watch, no_video,
+                  ready_timeout),
+            name=f"clickthrough-run-{scenario.id}",
+            daemon=True,
+        )
+        thread.start()
+        return job
+
+    # -- the thread -------------------------------------------------------
+
+    def _update(self, job: RunJob, **fields: Any) -> None:
+        with self._lock:
+            for key, value in fields.items():
+                setattr(job, key, value)
+
+    def _run(
+        self,
+        job: RunJob,
+        store,
+        scenario: Scenario,
+        folder: str | Path,
+        start: str | None,
+        url: str | None,
+        agents: int,
+        watch: bool,
+        no_video: bool,
+        ready_timeout: float,
+    ) -> None:
+        def on_target(target) -> None:
+            self._update(
+                job,
+                state="running",
+                detail=f"application is up at {target.base_url}",
+            )
+
+        try:
+            result = execute_explore(
+                store,
+                scenario,
+                folder=folder,
+                start=start,
+                url=url,
+                agents=agents,
+                watch=watch,
+                no_video=no_video,
+                ready_timeout=ready_timeout,
+                on_target=on_target,
+            )
+        except Exception as exc:  # noqa: BLE001 — the reason is the page's content
+            self._update(
+                job,
+                state="failed",
+                finished_at=utc_now(),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return
+        self._update(
+            job,
+            state="finished",
+            finished_at=utc_now(),
+            run_ids=list(result.report.run_ids),
+            detail=f"{len(result.report.run_ids)} agent run(s) written",
+        )

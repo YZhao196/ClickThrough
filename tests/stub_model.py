@@ -100,6 +100,9 @@ class StubModel:
 
     responder: Responder = field(default_factory=lambda: replies("{}"))
     requests: list[dict[str, Any]] = field(default_factory=list)
+    # Headers as well as bodies: a request is built by the SDK, so the only way
+    # to check that a credential reached the wire is to look at what arrived.
+    headers: list[dict[str, str]] = field(default_factory=list)
     _server: Any = None
     _thread: threading.Thread | None = None
 
@@ -120,6 +123,7 @@ class StubModel:
                 except json.JSONDecodeError:
                     payload = {}
                 stub.requests.append(payload)
+                stub.headers.append({k.lower(): v for k, v in self.headers.items()})
                 reply = stub.responder(payload)
                 body = json.dumps(reply.body()).encode("utf-8")
                 self.send_response(reply.status)
@@ -152,6 +156,15 @@ class StubModel:
         self.stop()
 
     # -- inspection -------------------------------------------------------
+
+    def last_key_sent(self) -> str:
+        """The credential the last request carried, whichever header held it."""
+        if not self.headers:
+            return ""
+        sent = self.headers[-1]
+        if sent.get("x-api-key"):
+            return sent["x-api-key"]
+        return sent.get("authorization", "").removeprefix("Bearer ")
 
     def last_prompt_text(self) -> str:
         return _prompt_text(self.requests[-1]) if self.requests else ""

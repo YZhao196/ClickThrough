@@ -69,10 +69,19 @@ class ModelConfig:
 
     @classmethod
     def from_env(cls) -> "ModelConfig":
+        """Environment first, then the stored setup, then the defaults.
+
+        The order matters: an export for one command must beat a saved setting,
+        and a saved setting must beat the built-in default — otherwise choosing
+        a model in the setup page would appear to work and quietly not.
+        """
+        from .. import credentials
+
+        stored = credentials.load()
         raw_tokens = os.environ.get(ENV_MAX_TOKENS)
         return cls(
-            model=os.environ.get(ENV_MODEL) or DEFAULT_MODEL,
-            effort=os.environ.get(ENV_EFFORT) or DEFAULT_EFFORT,
+            model=os.environ.get(ENV_MODEL) or stored.model or DEFAULT_MODEL,
+            effort=os.environ.get(ENV_EFFORT) or stored.effort or DEFAULT_EFFORT,
             max_tokens=int(raw_tokens) if raw_tokens else 16000,
         )
 

@@ -47,8 +47,25 @@ pip install playwright && playwright install chromium
 ```
 
 ```bash
-pip install anthropic && export ANTHROPIC_API_KEY=...
+pip install anthropic
 ```
+
+Then bring your own key. Either export it for the session:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+```
+
+or save it once, in the app's Setup page or from the command line:
+
+```bash
+python -m clickthrough model --set-key
+```
+
+The stored key lives in `~/.clickthrough/credentials.json` — outside this
+project, owner-only where the platform supports it, and never rendered back: the
+Setup page shows `sk-ant-…4f2a` and where the key in use came from, never the key.
+An `ANTHROPIC_API_KEY` in the environment always wins over the stored one.
 
 ```bash
 python -m clickthrough run --scenario turn_off_email --browser playwright
@@ -77,13 +94,28 @@ python -m clickthrough model      # what is configured, and what needs it
 python -m clickthrough explore --folder ~/code/myapp --goal "log in" --start "npm run dev"
 ```
 
-Then, to see what the pipeline makes of a run — and to check it against the
-source you pointed it at:
+Then ask the source what that traversal *should* have done — the other half of
+the folder's job:
+
+```bash
+python -m clickthrough review --folder ~/code/myapp --scenario explore-log-in
+```
 
 ```bash
 python -m clickthrough serve                     # the review UI, and /watch for a run in progress
 python -m clickthrough model                     # the model configuration, and what needs it
 ```
+
+`SHIP.md` lists what stands between this and a release.
+
+The review UI and the report are built on the **BuildNexus design system**: its
+tokens are vendored (`clickthrough/report/design/tokens.css`) and inlined, so the
+report keeps its no-external-assets guarantee, and the components are followed by
+semantics — a Banner with a `warning` variant, a Blankslate for an empty state, a
+Label for provenance — rendered by hand on those tokens. The React components the
+design system ships are not used: this is a zero-dependency, no-build artefact,
+and adopting the design language is a real adoption while claiming to use the
+components would not be.
 
 The rest of the tool is the **regression harness**: purpose-built applications
 with planted defects, which is how the pipeline is checked without pointing it at
@@ -120,6 +152,7 @@ python -m clickthrough test                      # the unit suite
 | `target.py` | §2.1 | Starts your application from its folder, finds the URL it came up on, stops it after |
 | `vlm/computer_use.py` | §2.1, §2.3 | The product's probe: a screenshot and a goal, and a click at a coordinate |
 | `retrieval.py` | §4.2, §4.5 | The reviewer's first input: source for the traversed routes, from a scoped read-only checkout |
+| `reviewer/folder.py` | §2.7, §4.1 | The correctness key for an app nobody has a model of: reads your source and judges the recorded traversal |
 | `model/` | §2.7, §4.5 | The one place a request is made: configuration, cost accounting, refusal handling |
 | `model/client.py` | §4.5 | Priced token accounting, because the reviewer is a cost centre comparable to the agent |
 | `drift.py` | §8.1, §15q5 | Whether the two batches behind a delta were measured by the same instrument |
@@ -227,7 +260,7 @@ checked rather than assumed:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 289 tests, ~2min
+python -m unittest discover -s tests -t .   # 312 tests, ~2min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -306,7 +339,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probe, the fixture probe,
                        and the coordinate probe `explore` uses
-tests/                 289 unit and end-to-end tests
+tests/                 312 unit and end-to-end tests
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

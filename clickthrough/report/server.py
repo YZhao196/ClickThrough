@@ -1,21 +1,29 @@
-"""Local review server for the report UI. Design §8.
+"""Local workspace server for the report UI. Design §8.
 
-Stdlib only: ``http.server`` over ``socketserver``. It exists so a reviewer can
-open the report, scrub the annotated playback, and confirm or dismiss findings;
-those confirmations are the labelling stream the calibration store refits from
-(§7), which is the reason the review UI is not optional.
+Stdlib only: ``http.server`` over ``socketserver``. It is one person's workspace
+for the runs they have made: the list of them, a form that starts a new one, a
+page per run with its playback and findings, the live view of a run being
+written, and the model configuration a run depends on.
 
-It also serves the live view of a run being written (``/watch``), so a run can
-be watched as it happens rather than only read once it is over. That view is
-read-only and polls ``/watch.json``; the poll stops when the run finishes.
+    /            every run, newest first
+    /new         start one (POST-only — see :meth:`_Handler._create_run`)
+    /run/<id>    one run: playback, findings, evidence, and its live state
+    /watch       runs being written now
+    /setup       what the model and browser configuration is, read-only
 
-**Security note.** This is a local review tool. It has no authentication, no
-accounts, and no authorisation: any client that can reach the port can read
-every trace in the store and write labels. It is therefore bound to
-``127.0.0.1`` only and must not be bound to a public interface. The one guard it
-does carry is a path-traversal check on ``/artifact``, because store-relative
-refs are served straight from disk and ``..`` in a ref would otherwise read
-anything the process can read.
+It exists so a reviewer can open a run, scrub the annotated playback, and
+confirm or dismiss findings; those confirmations are the labelling stream the
+calibration store refits from (§7), which is the reason the review UI is not
+optional. The live view is read-only and polls ``/watch.json``; the poll stops
+when the run finishes.
+
+**Security note.** This is a local tool. It has no authentication, no accounts,
+and no authorisation: any client that can reach the port can read every trace in
+the store and write labels. It is therefore bound to ``127.0.0.1`` only and must
+not be bound to a public interface. Two guards matter because one route starts a
+process: ``/new`` runs a shell command, so it is POST-only and never reads that
+command from a query string, and ``/artifact`` refuses path traversal because
+store-relative refs are served straight from disk.
 """
 
 from __future__ import annotations
@@ -29,84 +37,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from ..apps.defect_suite import APPS, scenarios as defect_scenarios
-from ..pipeline import analyze_scenario
+from ..runapp import RunJobs, clear_model_settings, model_configured, save_model_settings
 from ..schema import Label, utc_now
 from ..store import TraceStore
-from .data import report_data
-from .html import esc, render_index, render_live, render_report, render_watch
+from .app import (
+    RunNotFound,
+    build_live,
+    resolve_scenario_id,
+    run_blob,
+    run_meta,
+    runs_index,
+    setup_info,
+)
+from .html import (
+    esc,
+    render_live,
+    render_new,
+    render_report,
+    render_run,
+    render_runs,
+    render_setup,
+    render_watch,
+)
 from .live import live_payload, watch_payload
 
 ALLOWED_VERDICTS = ("confirmed", "dismissed")
 
-
-class _ResolveError(Exception):
-    """A scenario or its app model could not be resolved."""
-
-
-def _resolve_app_and_scenario(store: TraceStore, scenario_id: str):
-    """Find the scenario and its app model, or raise a readable error.
-
-    The defect suite is the registry for the shipped test applications; for a
-    scenario outside it we fall back to the store, which is where a pilot's
-    customer-authored scenario lives.
-    """
-    registry = defect_scenarios()
-    if scenario_id in registry:
-        scenario = registry[scenario_id]
-    else:
-        path = store.root / "scenarios" / f"{scenario_id}.json"
-        if not path.exists():
-            raise _ResolveError(
-                f"unknown scenario {scenario_id!r}: it is neither in the defect-suite "
-                "registry nor saved in the store."
-            )
-        scenario = store.load_scenario(scenario_id)
-
-    app_ref = scenario.app_ref or ""
-    factory = APPS.get(app_ref)
-    if factory is None:
-        raise _ResolveError(
-            f"scenario {scenario_id!r} references app {app_ref!r}, which is not in the "
-            "defect-suite registry. The necessary route is derived from the app model, "
-            "so the report cannot be built without it."
-        )
-    return scenario, factory()
-
-
-def _list_scenarios(store: TraceStore) -> list[dict[str, Any]]:
-    """Every scenario the store knows about, with its run count."""
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for scenario in store.list_scenarios():
-        seen.add(scenario.id)
-        out.append(
-            {
-                "id": scenario.id,
-                "goal": scenario.goal_text,
-                "app": scenario.app_ref,
-                "app_name": scenario.app_ref,
-                "runs": len(store.runs_for(scenario.id)),
-            }
-        )
-    # Scenarios in the shipped registry that have runs but were never saved.
-    for scenario_id, scenario in defect_scenarios().items():
-        if scenario_id in seen:
-            continue
-        runs = len(store.runs_for(scenario_id))
-        if runs == 0:
-            continue
-        out.append(
-            {
-                "id": scenario_id,
-                "goal": scenario.goal_text,
-                "app": scenario.app_ref,
-                "app_name": scenario.app_ref,
-                "runs": runs,
-            }
-        )
-    out.sort(key=lambda s: s["id"])
-    return out
+# A form body larger than this is refused rather than read: the fields are one
+# folder, one goal and a command, and an unbounded read is the only way a
+# request body could exhaust memory here.
+MAX_FORM_BYTES = 64 * 1024
+MAX_AGENTS = 12
 
 
 class _ReviewServer(ThreadingHTTPServer):
@@ -116,6 +77,12 @@ class _ReviewServer(ThreadingHTTPServer):
     def __init__(self, address, handler, store: TraceStore, default_scenario):
         self.store = store
         self.default_scenario = default_scenario
+        # Runs started from the form take minutes, so they run on background
+        # threads behind this registry and never inside a request. It lives on
+        # the server because it is per-process state, and it is the only way the
+        # page can know a run that has not written a trace yet exists at all.
+        self.jobs = RunJobs()
+        self.ready_timeout = 90.0
         # Finding ids the server has actually served, mapped to their tenant.
         # ``store.find_finding`` covers run-level findings; a merged cross-run
         # finding is assembled in memory by the pipeline, so this index is what
@@ -136,11 +103,21 @@ class _Handler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
 
         if path == "/":
-            scenario_id = self.server.default_scenario
-            if scenario_id:
-                self._report(scenario_id)
-            else:
-                self._index()
+            # ``serve --scenario X`` is a convenience for opening one report;
+            # everything else lands on the workspace.
+            if self.server.default_scenario:
+                self._redirect("/run/" + urllib.parse.quote(self.server.default_scenario, safe=""))
+                return
+            self._runs()
+            return
+        if path == "/new":
+            self._new()
+            return
+        if path == "/setup":
+            self._setup(query)
+            return
+        if path.startswith("/run/"):
+            self._run(urllib.parse.unquote(path[len("/run/") :]))
             return
         if path == "/report":
             self._report(self._scenario_arg(query))
@@ -164,10 +141,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 (http.server API)
         parsed = urllib.parse.urlsplit(self.path)
-        if parsed.path.rstrip("/") != "/label":
-            self._json(HTTPStatus.NOT_FOUND, {"error": "no such route"})
+        path = parsed.path.rstrip("/") or "/"
+        if path == "/label":
+            self._label()
             return
-        self._label()
+        if path == "/new":
+            self._create_run()
+            return
+        if path == "/setup":
+            self._save_setup()
+            return
+        self._json(HTTPStatus.NOT_FOUND, {"error": "no such route"})
 
     # -- routes -----------------------------------------------------------
 
@@ -177,10 +161,250 @@ class _Handler(BaseHTTPRequestHandler):
             return values[0]
         return self.server.default_scenario
 
-    def _index(self) -> None:
-        scenarios = _list_scenarios(self.server.store)
+    def _runs(self) -> None:
+        rows = runs_index(self.server.store, self.server.jobs)
         watching = watch_payload(self.server.store)["watching"]
-        self._html(HTTPStatus.OK, render_index(scenarios, watching=watching))
+        self._html(HTTPStatus.OK, render_runs(rows, watching=watching))
+
+    def _new(self) -> None:
+        self._html(HTTPStatus.OK, render_new(extras=self._extras()))
+
+    def _setup(self, query: dict[str, list[str]] | None = None) -> None:
+        query = query or {}
+        notice = ""
+        if query.get("saved"):
+            notice = "Your settings are stored and took effect immediately."
+        elif query.get("cleared"):
+            notice = (
+                "The stored key has been removed. An exported environment "
+                "variable, if there is one, is untouched and still in use."
+            )
+        self._html(HTTPStatus.OK, render_setup(setup_info(), notice=notice))
+
+    def _run(self, run_id: str) -> None:
+        """One run batch: its playback, its findings, and its state right now."""
+        store = self.server.store
+        jobs = self.server.jobs
+        try:
+            scenario_id = run_id if jobs.get(run_id) is not None else resolve_scenario_id(
+                store, run_id, jobs
+            )
+        except RunNotFound:
+            self._error_page(
+                HTTPStatus.NOT_FOUND, "No such run", f"{run_id!r} is not a run in the store."
+            )
+            return
+
+        job = jobs.get(scenario_id)
+        live = build_live(store, scenario_id)
+        try:
+            blob = run_blob(store, scenario_id)
+        except RunNotFound:
+            # A run that failed to start wrote no scenario and no trace. The job
+            # is the only record of it, and it is enough to say what happened.
+            if job is None:
+                self._error_page(
+                    HTTPStatus.NOT_FOUND,
+                    "No such run",
+                    f"{scenario_id!r} is not a run in the store.",
+                )
+                return
+            self._html(
+                HTTPStatus.OK,
+                render_run(
+                    None,
+                    {"id": scenario_id, "goal": job.goal, "folder": job.folder},
+                    live=live,
+                    job=job.snapshot(),
+                ),
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 — surfaced rather than crashing
+            self._error_page(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "This run could not be rendered",
+                f"{type(exc).__name__}: {exc}",
+            )
+            return
+
+        meta = self._row_meta(scenario_id)
+        tenant = (blob.get("scenario") or {}).get("tenant_id", "")
+        for finding in blob.get("findings") or []:
+            self.server.findings_index[str(finding.get("id"))] = tenant
+        try:
+            self._html(
+                HTTPStatus.OK,
+                render_run(
+                    blob, meta, live=live, job=(job.snapshot() if job else None)
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 — a render fault is shown, not fatal
+            self._error_page(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "This run could not be rendered",
+                f"{type(exc).__name__}: {exc}",
+            )
+
+    def _row_meta(self, scenario_id: str) -> dict[str, Any]:
+        try:
+            return run_meta(self.server.store, scenario_id, self.server.jobs)
+        except RunNotFound:
+            return {"id": scenario_id}
+
+    def _extras(self) -> dict[str, bool]:
+        from ..model.config import available as model_available
+        from ..runapp import browser_available
+
+        return {
+            "browser_present": browser_available(),
+            "model_present": model_available(),
+            "key_configured": model_configured(),
+        }
+
+    def _save_setup(self) -> None:
+        """Store a key, or forget the stored one. POST-only, never in a query.
+
+        A key in a URL would end up in a log and in the browser's history, which
+        is the one place a credential must never be, so this is a form body and
+        nothing else. The page never receives the key back: it is re-rendered
+        from the stored settings, which exposes a fingerprint and a source.
+        """
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_FORM_BYTES:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
+            return
+        raw = self.rfile.read(length) if length else b""
+        form = urllib.parse.parse_qs(
+            raw.decode("utf-8", "replace"), keep_blank_values=True
+        )
+
+        def field(name: str) -> str:
+            values = form.get(name)
+            return values[0].strip() if values and values[0].strip() else ""
+
+        if field("action") == "clear":
+            clear_model_settings()
+            self._redirect("/setup?cleared=1")
+            return
+
+        error = save_model_settings(
+            key=field("key"),
+            model=field("model"),
+            effort=field("effort"),
+            base_url=field("base_url"),
+        )
+        if error:
+            self._html(
+                HTTPStatus.BAD_REQUEST,
+                render_setup(setup_info(), error=error),
+            )
+            return
+        self._redirect("/setup?saved=1")
+
+    def _create_run(self) -> None:
+        """Start a run from the launcher form.
+
+        The start command is a shell command run on this machine, so it is read
+        from the request **body** and never from the query string: a GET that
+        started a process could be fired by an image tag or a link on any page
+        the browser loads, and this server has no authentication to stop it. For
+        the same reason there is nothing here that runs anything which is not a
+        run — the only thing this endpoint can start is the folder-and-goal path
+        (§2.1).
+        """
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_FORM_BYTES:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
+            return
+        raw = self.rfile.read(length) if length else b""
+        form = urllib.parse.parse_qs(
+            raw.decode("utf-8", "replace"), keep_blank_values=True
+        )
+
+        def field(name: str, default: str = "") -> str:
+            values = form.get(name)
+            return values[0].strip() if values and values[0].strip() else default
+
+        folder = field("folder")
+        goal = field("goal")
+        start = field("start") or None
+        label = field("label", "local")
+        watch = bool(form.get("watch"))
+        try:
+            agents = int(field("agents", "3"))
+        except ValueError:
+            agents = 3
+        agents = max(1, min(agents, MAX_AGENTS))
+        values = {
+            "folder": folder,
+            "goal": goal,
+            "start": field("start"),
+            "label": label,
+            "agents": agents,
+            "watch": watch,
+        }
+
+        error = self._validate(folder, goal, start)
+        if not error and not model_configured():
+            # Caught here rather than in the run: without a key the application
+            # would start and then every agent would fail at its first decision,
+            # which reads as the application breaking.
+            error = (
+                "No API key is set, so a run cannot start. Add one on Setup; a run "
+                "drives a real model, and the model is what decides where to click."
+            )
+        if error:
+            self._html(
+                HTTPStatus.BAD_REQUEST,
+                render_new(values=values, error=error, extras=self._extras()),
+            )
+            return
+
+        from ..runapp import scenario_for
+
+        scenario = scenario_for(folder=folder, goal=goal, label=label)
+        jobs = self.server.jobs
+        if not jobs.is_active(scenario.id):
+            jobs.submit(
+                self.server.store,
+                scenario,
+                folder=folder,
+                start=start,
+                agents=agents,
+                watch=watch,
+                ready_timeout=self.server.ready_timeout,
+            )
+        # 303 so a reload of the run page does not submit the form again; the run
+        # page follows it as it is written.
+        self._redirect("/run/" + urllib.parse.quote(scenario.id, safe=""))
+
+    def _validate(self, folder: str, goal: str, start: str | None) -> str:
+        # The messages name the field rather than repeat the value: the value is
+        # echoed in the form above, and this text is our copy, which the §8.1
+        # word guard scans (a Windows folder path would otherwise trip it).
+        from pathlib import Path
+
+        if not folder:
+            return "Choose the application folder."
+        path = Path(folder).expanduser()
+        if not path.is_dir():
+            return "That folder is not a directory on this machine."
+        if not goal:
+            return "State a goal for the agents to attempt."
+        if not start and not any(
+            (path / name).is_file() for name in ("index.html", "index.htm")
+        ):
+            return (
+                "That folder has no index.html, so give a start command — how to "
+                "bring the application up."
+            )
+        return ""
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _watch(self, run_id: str) -> None:
         """The live listing, or one run's live view when ``?run=`` is given."""
@@ -236,11 +460,14 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return None
         try:
-            scenario, app = _resolve_app_and_scenario(self.server.store, scenario_id)
-            analysis = analyze_scenario(self.server.store, scenario, app)
-            blob = report_data(self.server.store, analysis)
-        except _ResolveError as exc:
-            self._error_page(HTTPStatus.NOT_FOUND, "Scenario not available", str(exc))
+            blob = run_blob(self.server.store, scenario_id)
+        except RunNotFound as exc:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "Run not available",
+                f"{exc}: it is neither a scenario in the store nor one this server "
+                "started.",
+            )
             return None
         except Exception as exc:  # noqa: BLE001 — surfaced rather than crashing
             self._error_page(
@@ -419,7 +646,7 @@ class _Handler(BaseHTTPRequestHandler):
             "a{color:#3730a3}</style></head><body>"
             f"<h1>{esc(title)}</h1>"
             f'<p class="detail">{esc(detail)}</p>'
-            '<p><a href="/">Back to the scenario list</a></p>'
+            '<p><a href="/">Back to all runs</a></p>'
             "</body></html>",
         )
 
@@ -450,10 +677,11 @@ def serve(
     httpd = make_server(store, scenario_id, port)
     host, bound_port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{bound_port}/"
-    print(f"Agentic UX Tester review UI: {url}")
-    print("Local review tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
+    print(f"ClickThrough workspace: {url}")
+    print("Local tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
+    print("Routes: / runs · /new start one · /run/<id> one run · /watch live · /setup config")
     if scenario_id:
-        print(f"Scenario: {scenario_id}")
+        print(f"Opening on: {scenario_id}")
     if open_browser:
         try:
             webbrowser.open(url)

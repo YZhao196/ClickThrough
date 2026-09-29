@@ -36,6 +36,9 @@ from .config import (
 )
 
 ENV_FALLBACKS = "CLICKTHROUGH_FALLBACKS"
+ENV_API_KEY = "ANTHROPIC_API_KEY"
+ENV_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
+ENV_BASE_URL = "ANTHROPIC_BASE_URL"
 
 # Models that predate the effort parameter and still take a fixed thinking
 # budget. Kept as a list rather than a version comparison because the SDK has no
@@ -133,13 +136,25 @@ class ModelClient:
         else:
             import anthropic
 
+            from .. import credentials
+
+            stored = credentials.load()
             # Credentials resolve from the environment, per the SDK's own
             # order: ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN, then a
-            # logged-in profile. Passed through rather than read here, so a
-            # tenant's own auth setup keeps working.
-            self._sdk = anthropic.Anthropic(
-                timeout=self.config.timeout, max_retries=self.config.max_retries
-            )
+            # logged-in profile. The stored key is passed only when the
+            # environment is silent, so an export for one command still wins and
+            # the SDK's own lookup is left to do its job otherwise.
+            kwargs: dict[str, Any] = {
+                "timeout": self.config.timeout,
+                "max_retries": self.config.max_retries,
+            }
+            if stored.api_key and not (
+                os.environ.get(ENV_API_KEY) or os.environ.get(ENV_AUTH_TOKEN)
+            ):
+                kwargs["api_key"] = stored.api_key
+            if stored.base_url and not os.environ.get(ENV_BASE_URL):
+                kwargs["base_url"] = stored.base_url
+            self._sdk = anthropic.Anthropic(**kwargs)
 
     @classmethod
     def from_env(cls) -> "ModelClient | None":

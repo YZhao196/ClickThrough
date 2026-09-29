@@ -27,8 +27,8 @@ from clickthrough.report.html import (
     _delta_parts,
     _fmt_delta,
     _module_html,
-    render_index,
     render_report,
+    render_runs,
 )
 from clickthrough.reviewer.deterministic import DeterministicReviewer
 from clickthrough.runner.simulated import SimulatedBrowser
@@ -119,6 +119,27 @@ class ForbiddenVocabulary(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _assert_no_forbidden_words(
                 "<style>p{color:red}</style><style>q::before{content:'a user'}</style>"
+            )
+
+    def test_the_quoted_text_exemption_is_not_a_general_escape_hatch(self):
+        # `data-quoted` marks text quoted back from the store — a goal, an
+        # application folder — which the guard has always exempted. It must not
+        # become a way to hide copy this module authored, so the marker only
+        # covers the element it is on.
+        from clickthrough.report.html import _assert_no_forbidden_words
+
+        _assert_no_forbidden_words("<p><span data-quoted>C:\\Users\\me</span></p>")
+        with self.assertRaises(AssertionError):
+            _assert_no_forbidden_words("<p>the user could not find it</p>")
+        with self.assertRaises(AssertionError):
+            # Marked, but the authored sentence around it is still scanned.
+            _assert_no_forbidden_words(
+                "<p>the user could not find it <span data-quoted>C:\\Users\\me</span></p>"
+            )
+        with self.assertRaises(AssertionError):
+            # A marker on a container does not cover its children's own markup.
+            _assert_no_forbidden_words(
+                "<div data-quoted><p>the user could not find it</p></div>"
             )
 
     def test_the_caveat_is_present_and_states_the_limit(self):
@@ -312,17 +333,43 @@ class ReportRenders(unittest.TestCase):
         self.assertIn("<!DOCTYPE html", html)
 
 
-class TheIndexOffersTheLiveViewOnlyWhenThereIsOne(unittest.TestCase):
-    """§2.4: the picker links to a run being written, and is otherwise unchanged."""
+class TheRunsPageOffersTheLiveViewOnlyWhenThereIsOne(unittest.TestCase):
+    """§2.4: the workspace links to a run being written, and is otherwise quiet."""
 
-    def test_a_run_in_progress_adds_a_link(self):
-        html = render_index([{"id": "s", "runs": 1}], watching=1)
+    def test_a_run_in_progress_adds_a_banner(self):
+        html = render_runs([], watching=1)
         self.assertIn('href="/watch"', html)
+        self.assertIn("Happening now", html)
 
-    def test_nothing_in_progress_leaves_the_page_as_it_was(self):
-        scenarios = [{"id": "s", "goal": "g", "app_name": "a", "runs": 2}]
-        self.assertEqual(render_index(scenarios), render_index(scenarios, watching=0))
-        self.assertNotIn('href="/watch"', render_index(scenarios))
+    def test_nothing_in_progress_shows_no_banner(self):
+        self.assertEqual(render_runs([]), render_runs([], watching=0))
+        self.assertNotIn("Happening now", render_runs([]))
+
+    def test_an_empty_workspace_says_what_a_run_is(self):
+        self.assertIn("No runs yet", render_runs([]))
+
+    def test_a_row_shows_the_goal_the_folder_and_what_came_back(self):
+        row = {
+            "id": "explore-log-in",
+            "url": "/run/explore-log-in",
+            "goal": "log in",
+            "folder": "C:/apps/myapp",
+            "when": "2026-09-29T10:00:00+00:00",
+            "agents": 3,
+            "finished": 2,
+            "in_progress": 1,
+            "outcomes": [{"outcome": "goal_reached", "label": "reached the goal", "count": 2}],
+            "findings": 1,
+            "reviewed": True,
+            "state": "running",
+        }
+        html = render_runs([row], watching=1)
+        self.assertIn("log in", html)
+        self.assertIn("C:/apps/myapp", html)
+        self.assertIn("3 agent(s) · 2 finished", html)
+        self.assertIn("2 reached the goal", html)
+        self.assertIn("1 finding(s)", html)
+        self.assertIn('href="/run/explore-log-in"', html)
 
 
 if __name__ == "__main__":

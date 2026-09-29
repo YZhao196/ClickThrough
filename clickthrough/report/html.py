@@ -475,10 +475,14 @@ def _suppressed_html(items: list[dict[str, Any]]) -> str:
     )
 
 
-def _findings_html(findings: list[dict[str, Any]], suppressed: list[dict[str, Any]]) -> str:
+def _findings_html(
+    findings: list[dict[str, Any]],
+    suppressed: list[dict[str, Any]],
+    empty_text: str = "No findings crossed the surface floor for this scenario.",
+) -> str:
     cards = "".join(_finding_html(f, i) for i, f in enumerate(findings))
     if not cards:
-        cards = '<p class="empty">No findings crossed the surface floor for this scenario.</p>'
+        cards = f'<p class="empty">{esc(empty_text)}</p>'
     return cards + _suppressed_html(suppressed)
 
 
@@ -716,23 +720,24 @@ def _playback_html(
 # --------------------------------------------------------------------------
 
 
-def render_report(blob: dict[str, Any]) -> str:
-    """Render one self-contained HTML report from the frozen data contract."""
+def _report_header(blob: dict[str, Any]) -> list[str]:
+    """The report's title block: what was asked, of which cohort, and its limit."""
     scenario = blob.get("scenario") or {}
-    runs = blob.get("runs") or []
     app_title = scenario.get("app_name") or scenario.get("app") or "Scenario"
-    title = f"{app_title} — {scenario.get('id', 'report')}"
 
     head_bits = []
     if scenario.get("goal"):
         head_bits.append(
-            f'<p class="goal"><span class="meta-k">goal</span> {esc(scenario["goal"])}</p>'
+            f'<p class="goal"><span class="meta-k">goal</span> '
+            f'<span data-quoted>{esc(scenario["goal"])}</span></p>'
         )
     if scenario.get("success_condition"):
         head_bits.append(
             f'<p class="success"><span class="meta-k">success condition</span> '
-            f'{esc(scenario["success_condition"])}</p>'
+            f'<span data-quoted>{esc(scenario["success_condition"])}</span></p>'
         )
+    # Each part is escaped here rather than joined-then-escaped, because the
+    # folder is quoted back and needs its marker to survive into the markup.
     sub = []
     if scenario.get("id"):
         sub.append(f"scenario {esc(scenario['id'])}")
@@ -744,35 +749,59 @@ def render_report(blob: dict[str, Any]) -> str:
             cohort += f" on {esc(scenario['substrate'])}"
         sub.append(f"cohort {cohort}")
     if scenario.get("repo_ref"):
-        sub.append(f"repo {esc(scenario['repo_ref'])}")
+        sub.append(f'repo <span data-quoted>{esc(scenario["repo_ref"])}</span>')
 
-    html = [
-        "<!DOCTYPE html>",
-        '<html lang="en">',
-        "<head>",
-        '<meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>{esc(title)}</title>",
-        f"<style>{_TOKENS}{_CSS}</style>",
-        "</head>",
-        "<body>",
+    return [
         '<header class="page-head">',
-        f'<h1>{esc(app_title)}</h1>',
-        f'<p class="subtitle">{esc(" · ".join(sub))}</p>',
+        f'<h1><span data-quoted>{esc(app_title)}</span></h1>',
+        f'<p class="subtitle">{" · ".join(sub)}</p>',
         *head_bits,
         '<div class="caveat" role="note"><strong>What these figures are.</strong> '
         f'{esc(blob.get("caveat", ""))}</div>',
+        *_notices_html(blob.get("notices") or []),
         "</header>",
-        "<main>",
-        '<section id="modules"><h2>Statistics <span class="hint">every figure shows its '
-        "denominator and its provenance</span></h2>",
-        _drift_html(blob.get("drift") or {}),
-        _modules_html(blob.get("modules") or []),
-        "</section>",
+    ]
+
+
+def _report_sections(blob: dict[str, Any]) -> list[str]:
+    """The report's body sections, in the order a reader should meet them.
+
+    A section with nothing in it is left out rather than shown empty: a heading
+    over a blank strip reads as a figure that failed to load, which is worse than
+    a page that never offered it. A folder-and-goal run has no statistics at all
+    — there is no model of the application to take a denominator from — and the
+    notice above says so.
+    """
+    runs = blob.get("runs") or []
+    scenario = blob.get("scenario") or {}
+    modules = blob.get("modules") or []
+    trace_only = bool(blob.get("trace_only"))
+
+    sections: list[str] = []
+    if modules:
+        sections += [
+            '<section id="modules"><h2>Statistics <span class="hint">every figure '
+            "shows its denominator and its provenance</span></h2>",
+            _drift_html(blob.get("drift") or {}),
+            _modules_html(modules),
+            "</section>",
+        ]
+    findings_empty = (
+        "No source review has been run for this batch yet, so there are no "
+        "findings. The command under the notice above reads your source against "
+        "this trace (§4.1)."
+        if trace_only
+        else "No findings crossed the surface floor for this scenario."
+    )
+    sections += [
         '<section id="findings"><h2>Ranked findings '
         '<span class="hint">ordered by severity, composed from facts and decomposed '
         "judgments — never a single model score (§8.2)</span></h2>",
-        _findings_html(blob.get("findings") or [], blob.get("suppressed") or []),
+        _findings_html(
+            blob.get("findings") or [],
+            blob.get("suppressed") or [],
+            empty_text=findings_empty,
+        ),
         "</section>",
         '<section id="playback"><h2>Annotated playback '
         '<span class="hint">what the model did, step by step</span></h2>',
@@ -786,6 +815,34 @@ def render_report(blob: dict[str, Any]) -> str:
         '<span class="hint">the necessary path against the attempted path</span></h2>',
         _routes_html(blob.get("routes") or {}, scenario),
         "</section>",
+    ]
+    return sections
+
+
+def render_report(blob: dict[str, Any]) -> str:
+    """Render one self-contained HTML report from the frozen data contract.
+
+    Standalone on purpose: no navigation, no server, no external asset, so the
+    file can be emailed to a customer and still open. The served run page shares
+    this exact body (:func:`render_run`), so the page and the file cannot
+    disagree about a finding.
+    """
+    scenario = blob.get("scenario") or {}
+    app_title = scenario.get("app_name") or scenario.get("app") or "Scenario"
+    title = f"{app_title} — {scenario.get('id', 'report')}"
+    html = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title data-quoted>{esc(title)}</title>",
+        f"<style>{_TOKENS}{_CSS}</style>",
+        "</head>",
+        "<body>",
+        *_report_header(blob),
+        "<main>",
+        *_report_sections(blob),
         "</main>",
         _json_script(blob),
         f"<script>{_JS}</script>",
@@ -797,75 +854,638 @@ def render_report(blob: dict[str, Any]) -> str:
     return document
 
 
-def render_index(scenarios: list[dict[str, Any]], watching: int = 0) -> str:
-    """A scenario picker for the local review server.
+# --------------------------------------------------------------------------
+# The shared shell
+# --------------------------------------------------------------------------
 
-    ``watching`` is the number of runs currently being written. When there are
-    any, the page links to the live view. With none, the page is exactly as it
-    was before a live view existed.
+PRODUCT_NAME = "ClickThrough"
+NAV = (("/", "Runs"), ("/new", "New run"), ("/watch", "Watch"), ("/setup", "Setup"))
+
+STATE_LABELS = {
+    "starting": "starting",
+    "running": "running",
+    "failed": "failed to start",
+    "recorded": "recorded",
+}
+
+
+def _notice_html(notice: dict[str, Any]) -> str:
+    """A Banner (BuildNexus §Feedback), variant chosen by kind.
+
+    The warning variant pairs its colour with a word, never standing on hue
+    alone, which is the rule the tokens state.
+
+    ``body`` is escaped; ``body_html`` is trusted markup for a notice that must
+    quote something back (a folder path) and keep its ``data-quoted`` marker.
+    Only this module supplies ``body_html``.
     """
-    rows = []
-    for s in scenarios:
-        sid = str(s.get("id", ""))
-        runs = s.get("runs")
-        runs_txt = f"{_fmt_num(runs)} runs" if runs is not None else "no runs"
-        rows.append(
-            '<li class="scenario">'
-            f'<a class="scenario-link" href="/report?scenario={esc(sid)}">{esc(sid)}</a>'
-            f'<span class="scenario-app">{esc(s.get("app_name") or s.get("app") or "")}</span>'
-            f'<span class="scenario-goal">{esc(s.get("goal", ""))}</span>'
-            f'<span class="scenario-runs">{esc(runs_txt)}</span>'
-            f'<span class="scenario-links"><a href="/data.json?scenario={esc(sid)}">data.json</a></span>'
-            "</li>"
-        )
-    body = "".join(rows) if rows else '<li class="empty">No scenarios in the store.</li>'
-    # A live run is the one thing on this page that changes while it is open, so
-    # the link is offered only when there is something to watch.
-    watch_section = []
-    if watching:
-        noun = "run" if watching == 1 else "runs"
-        watch_section = [
-            '<section class="watch-banner">',
-            '<h2>Watch</h2>',
-            f'<p><a class="scenario-link" href="/watch">Live view</a> '
-            f'<span class="scenario-goal">{esc(watching)} {noun} being written to the '
-            "trace store right now — open "
-            + ("it" if watching == 1 else "them")
-            + " and watch the steps arrive.</span></p>",
-            "</section>",
+    variant = "warning" if notice.get("kind") == "warning" else "info"
+    body = notice.get("body_html")
+    if body is None:
+        body = esc(notice.get("body", ""))
+    return (
+        f'<div class="caveat notice-{variant}" role="note">'
+        f'<strong>{esc(notice.get("title", ""))}</strong> {body}</div>'
+    )
+
+
+def _notices_html(notices: list[dict[str, Any]]) -> list[str]:
+    return [_notice_html(n) for n in notices]
+
+
+def _nav_html(active: str | None) -> str:
+    links = []
+    for path, label in NAV:
+        current = ' aria-current="page"' if path == active else ""
+        cls = "nav-link" + (" is-active" if path == active else "")
+        links.append(f'<a class="{cls}" href="{path}"{current}>{esc(label)}</a>')
+    return '<nav class="app-nav" aria-label="Primary">' + "".join(links) + "</nav>"
+
+
+def _crumb_html(crumbs: list[tuple[str, str]]) -> str:
+    if not crumbs:
+        return ""
+    links = " · ".join(
+        f'<a href="{esc(href)}">{esc(text)}</a>' for text, href in crumbs
+    )
+    return f'<p class="crumbs">{links}</p>'
+
+
+def _page_head(title: str, subtitle: str = "", *, crumbs=(), note: str = "") -> str:
+    out = ['<header class="page-head">']
+    if crumbs:
+        out.append(_crumb_html(list(crumbs)))
+    out.append(f"<h1>{esc(title)}</h1>")
+    if subtitle:
+        out.append(f'<p class="subtitle">{esc(subtitle)}</p>')
+    if note:
+        out.append(f'<div class="caveat" role="note">{note}</div>')
+    out.append("</header>")
+    return "".join(out)
+
+
+def _shell(
+    title: str,
+    head: str,
+    body: str,
+    *,
+    active: str | None = None,
+    script: str = "",
+    body_attrs: str = "",
+) -> str:
+    """One document around every served page.
+
+    The chrome is the same everywhere — the product name, the four things you
+    can do, and the page's own header — so a reader always knows where they are
+    and how to get back. Nothing here links out, and the stylesheet is inlined,
+    so a page served here keeps the report's no-external-assets guarantee (§8).
+    """
+    return "\n".join(
+        [
+            "<!DOCTYPE html>",
+            '<html lang="en">',
+            "<head>",
+            '<meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            f"<title data-quoted>{esc(title)}</title>",
+            f"<style>{_TOKENS}{_CSS}</style>",
+            "</head>",
+            f"<body{body_attrs}>",
+            '<header class="app-head">',
+            f'<a class="brand" href="/">{esc(PRODUCT_NAME)}</a>',
+            _nav_html(active),
+            "</header>",
+            head,
+            body,
+            script,
+            "</body>",
+            "</html>",
         ]
-    html = [
-        "<!DOCTYPE html>",
-        '<html lang="en">',
-        "<head>",
-        '<meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        "<title>Agentic UX Tester — scenario picker</title>",
-        f"<style>{_TOKENS}{_CSS}</style>",
-        "</head>",
-        "<body>",
-        '<header class="page-head">',
-        "<h1>Agentic UX Tester</h1>",
-        '<p class="subtitle">Scenario picker · local review tool</p>',
-        '<div class="caveat" role="note"><strong>What these reports contain.</strong> '
-        "Every figure describes agents, never people. An agent that fails shows that a "
-        "capable reasoner given only the goal and a screen could not infer a productive "
-        "next action; it is evidence about the interface, not about how any person would "
-        "behave.</div>",
-        "</header>",
-        "<main>",
-        *watch_section,
-        "<section>",
-        "<h2>Scenarios</h2>",
-        f'<ul class="scenario-list">{body}</ul>',
-        "</section>",
-        "</main>",
-        "</body>",
-        "</html>",
-    ]
-    document = "\n".join(html)
+    )
+
+
+def _finish(document: str) -> str:
     _assert_no_forbidden_words(document)
     return document
+
+
+def _when(stamp: str) -> str:
+    """A recorded start time, short enough for a list row."""
+    text = str(stamp or "")
+    if "T" in text:
+        return text[:16].replace("T", " ")
+    return text
+
+
+# --------------------------------------------------------------------------
+# Runs: the workspace home page
+# --------------------------------------------------------------------------
+
+
+def render_runs(rows: list[dict[str, Any]], watching: int = 0) -> str:
+    """Every run batch, newest first — the page the tool opens on.
+
+    A batch is one goal against one folder, dispatched to several agents; the
+    row says what came back without making a reader open it. A run being written
+    right now is a row too, so a run you started is never invisible.
+    """
+    listed = "".join(_run_row(row) for row in rows)
+    if listed:
+        listing = f'<ul class="run-list">{listed}</ul>'
+    else:
+        # Blankslate (BuildNexus §Feedback): an empty state that says what to do.
+        listing = (
+            '<div class="blankslate">'
+            "<h2>No runs yet</h2>"
+            '<p class="empty">A run is one goal and one application folder. A model '
+            "that has been told nothing about your files tries to get there, reading "
+            "the screen and clicking, the way somebody using your product for the "
+            "first time would. What it could not find is the report.</p>"
+            '<p><a class="btn btn-primary" href="/new">Start your first run</a></p>'
+            "</div>"
+        )
+
+    toolbar = (
+        '<div class="toolbar">'
+        '<a class="btn btn-primary" href="/new">Start a new run</a>'
+        '<span class="hint">one goal, one folder, several independent agents</span>'
+        "</div>"
+    )
+    watch = ""
+    if watching:
+        noun = "run" if watching == 1 else "runs"
+        watch = (
+            '<div class="watch-banner" role="note"><strong>Happening now.</strong> '
+            f'{esc(str(watching))} {noun} being written to the trace store. '
+            '<a href="/watch">Watch the live view</a>.</div>'
+        )
+    head = _page_head(
+        "Runs",
+        "Every run you have made, most recent first",
+        note=(
+            "<strong>What these figures are.</strong> Every number describes agents, "
+            "never people. A run that fails shows that a capable reasoner given only "
+            "the goal and a screen could not infer a productive next action — it is "
+            "evidence about the interface, not about how any person would behave."
+        ),
+    )
+    body = "<main>" + toolbar + watch + listing + "</main>"
+    return _finish(_shell("Runs — ClickThrough", head, body, active="/"))
+
+
+def _run_row(row: dict[str, Any]) -> str:
+    state = str(row.get("state", "recorded"))
+    agents = row.get("agents") or 0
+    finished = row.get("finished") or 0
+    seeds: list[str] = []
+    if agents:
+        seeds.append(f"{_fmt_num(agents)} agent(s) · {_fmt_num(finished)} finished")
+    mix = row.get("outcomes") or []
+    if mix:
+        seeds.append(" · ".join(f'{o["count"]} {o["label"]}' for o in mix[:3]))
+    if row.get("in_progress"):
+        seeds.append(f"{_fmt_num(row['in_progress'])} in progress")
+    if row.get("reviewed"):
+        seeds.append(f"{_fmt_num(row.get('findings') or 0)} finding(s)")
+    else:
+        seeds.append("not yet reviewed against source")
+    return (
+        f'<li class="run-row" data-state="{esc(state)}">'
+        f'<a class="run-goal" href="{esc(row.get("url", ""))}">'
+        f'<span data-quoted>{esc(row.get("goal") or row.get("id") or "")}</span></a>'
+        f'<span class="run-state state-{esc(state)}">'
+        f'{esc(STATE_LABELS.get(state, state))}</span>'
+        f'<span class="run-folder" title="application folder">'
+        f'<span data-quoted>{esc(row.get("folder") or "")}</span></span>'
+        f'<span class="run-when">{esc(_when(row.get("when") or ""))}</span>'
+        f'<span class="run-facts">{esc(" · ".join(seeds))}</span>'
+        "</li>"
+    )
+
+
+# --------------------------------------------------------------------------
+# New run
+# --------------------------------------------------------------------------
+
+
+def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -> str:
+    """The launcher form. POST-only, and the reason lives in the server.
+
+    This page runs a shell command on your machine, so the submit is a POST with
+    a body and never a link: a GET that starts a process could be fired by an
+    image tag on any page the browser loads, and this tool has no authentication
+    to fall back on.
+    """
+    values = values or {}
+    extras = extras or {}
+
+    def val(key: str, default: str = "") -> str:
+        return esc(values.get(key, default))
+
+    def checked(key: str) -> str:
+        return " checked" if values.get(key) else ""
+
+    warning = ""
+    missing = []
+    if not extras.get("browser_present", True):
+        missing.append(
+            "the browser substrate — <code>pip install playwright &amp;&amp; "
+            "playwright install chromium</code>"
+        )
+    if not extras.get("model_present", True):
+        missing.append(
+            "the model library — <code>pip install anthropic</code>"
+        )
+    if not extras.get("key_configured", True):
+        missing.append("an API key — add one on <a href=\"/setup\">Setup</a>")
+    if missing:
+        # body_html because the commands are markup, not prose; nothing here is
+        # quoted back from the store, so it is all escaped as authored copy.
+        warning = _notice_html(
+            {
+                "kind": "warning",
+                "title": "A run cannot start yet.",
+                "body_html": "This machine is missing "
+                + "; and ".join(missing)
+                + ". See Setup for the current state.",
+            }
+        )
+
+    banners = ""
+    if error:
+        banners += _notice_html({"kind": "warning", "title": "Not started.", "body": error})
+    if notice:
+        banners += _notice_html({"kind": "info", "title": "Note.", "body": notice})
+
+    form = (
+        '<form class="run-form" method="post" action="/new">'
+        '<label class="field"><span class="field-k">Application folder</span>'
+        '<input name="folder" type="text" required autocomplete="off" data-quoted '
+        f'placeholder="~/code/myapp" value="{val("folder")}">'
+        '<span class="field-h">The folder that starts your application. It is read '
+        "only to launch the app and, later, to say what was necessary — the model "
+        "doing the navigating is never shown it.</span></label>"
+        '<label class="field"><span class="field-k">Goal</span>'
+        '<input name="goal" type="text" required autocomplete="off" data-quoted '
+        f'placeholder="create a workspace and invite a teammate" value="{val("goal")}">'
+        '<span class="field-h">What the agents should try to accomplish, stated the '
+        "way a newcomer would say it.</span></label>"
+        '<label class="field"><span class="field-k">Start command '
+        '<span class="field-opt">optional</span></span>'
+        '<input name="start" type="text" autocomplete="off" data-quoted '
+        f'placeholder="npm run dev" value="{val("start")}">'
+        '<span class="field-h">How to start the application. Leave it blank for a '
+        "folder of static HTML, or if it is already running.</span></label>"
+        '<label class="field field-narrow"><span class="field-k">Agents</span>'
+        f'<input name="agents" type="number" min="1" max="12" value="{val("agents", "3")}">'
+        '<span class="field-h">Independent attempts. Each is a separate agent that '
+        "knows nothing about the others.</span></label>"
+        '<label class="field field-check"><input name="watch" type="checkbox" '
+        f'value="1"{checked("watch")}>'
+        '<span class="field-k">Watch it happen</span>'
+        '<span class="field-h">Opens the browser window on your screen so you can '
+        "follow along. A watched run is not a different measurement — the trace is "
+        "the same either way.</span></label>"
+        '<label class="field field-narrow"><span class="field-k">Label</span>'
+        f'<input name="label" type="text" autocomplete="off" data-quoted '
+        f'value="{val("label", "local")}">'
+        '<span class="field-h">A name for this batch, for the labels you leave on '
+        "findings and the calibration that reads them.</span></label>"
+        '<div class="form-actions"><button class="btn btn-primary" type="submit">'
+        "Start the run</button>"
+        '<a class="btn" href="/">Cancel</a>'
+        '<span class="hint">the run is started on this machine, then you are taken '
+        "to its live view</span></div>"
+        "</form>"
+    )
+
+    head = _page_head(
+        "New run",
+        "Point the agents at a folder, with a goal",
+        crumbs=[("All runs", "/")],
+    )
+    body = "<main>" + banners + warning + form + "</main>"
+    return _finish(_shell("New run — ClickThrough", head, body, active="/new"))
+
+
+# --------------------------------------------------------------------------
+# Setup
+# --------------------------------------------------------------------------
+
+
+def render_setup(
+    info: dict[str, Any], *, error: str = "", notice: str = ""
+) -> str:
+    """Bring your own key: what is in effect, and where the key is kept. §2.7.
+
+    The key is entered here and never shown back — the page reports a
+    fingerprint, which is enough to recognise a key and too little to use one,
+    and says which of the two places the key in force came from. The
+    environment still wins over the stored file, so exporting a key for one
+    command behaves exactly as it always has.
+    """
+
+    def pair(k: str, v: str, quoted: bool = False) -> str:
+        mark = " data-quoted" if quoted else ""
+        return f'<dt>{esc(k)}</dt><dd{mark}>{esc(v)}</dd>'
+
+    banners = ""
+    if error:
+        banners += _notice_html({"kind": "warning", "title": "Nothing was saved.", "body": error})
+    if notice:
+        banners += _notice_html({"kind": "info", "title": "Saved.", "body": notice})
+    if not info.get("key_configured"):
+        banners += _notice_html(
+            {
+                "kind": "warning",
+                "title": "No key is set.",
+                "body": "A run cannot start without one: it drives a real model, and "
+                "the model is what decides where to click. Add a key below, or "
+                "export ANTHROPIC_API_KEY in the shell that starts the server. "
+                "Then go to New run.",
+            }
+        )
+    elif info.get("browser_present") and not info.get("sdk_present"):
+        banners += _notice_html(
+            {
+                "kind": "warning",
+                "title": "The model library is absent.",
+                "body": "A key is set, but the optional library that sends it is not "
+                "installed in this interpreter, so a run still cannot start.",
+            }
+        )
+
+    # What is in effect right now — resolved by ModelConfig, not by this page.
+    effective = [
+        pair("key in use", str(info.get("key_fingerprint", "")), quoted=True),
+        pair("key source", str(info.get("key_source", "")), quoted=True),
+        pair("model", str(info.get("model", "")), quoted=True),
+        pair("effort", f'{info.get("effort", "")} (one of '
+             f'{", ".join(info.get("effort_levels") or [])})'),
+        pair("base url", info.get("base_url") or "(the SDK default)", quoted=True),
+        pair("max tokens", str(info.get("max_tokens", ""))),
+        pair("timeouts", f'{info.get("timeout", 0):.0f}s, '
+             f'{info.get("max_retries", 0)} retries'),
+        pair("price", info.get("price") or "unknown — tokens are reported and dollars are not"),
+    ]
+
+    stored = [
+        pair("model", info.get("stored_model") or "(not set here)", quoted=True),
+        pair("effort", info.get("stored_effort") or "(not set here)", quoted=True),
+        pair("base url", info.get("stored_base_url") or "(not set here)", quoted=True),
+    ]
+
+    where = esc(info.get("key_path", ""))
+    form = (
+        '<form class="run-form" method="post" action="/setup">'
+        '<label class="field"><span class="field-k">API key</span>'
+        '<input name="key" type="password" autocomplete="off" data-quoted '
+        'placeholder="sk-ant-…">'
+        '<span class="field-h">Pasted here, stored, and never shown back. Leave it '
+        "blank to keep the key already in use.</span></label>"
+        '<label class="field"><span class="field-k">Model '
+        '<span class="field-opt">optional</span></span>'
+        f'<input name="model" type="text" autocomplete="off" data-quoted '
+        f'placeholder="{esc(info.get("model", ""))}" value="{esc(info.get("stored_model") or "")}">'
+        '<span class="field-h">Leave blank to use the default. Set it to point at a '
+        "self-hosted endpoint or a proxy model.</span></label>"
+        '<label class="field field-narrow"><span class="field-k">Effort '
+        '<span class="field-opt">optional</span></span>'
+        f'<input name="effort" type="text" autocomplete="off" data-quoted '
+        f'placeholder="{esc(info.get("effort", ""))}" '
+        f'value="{esc(info.get("stored_effort") or "")}">'
+        f'<span class="field-h">One of {esc(", ".join(info.get("effort_levels") or []))}.</span></label>'
+        '<label class="field"><span class="field-k">Base URL '
+        '<span class="field-opt">optional</span></span>'
+        f'<input name="base_url" type="text" autocomplete="off" data-quoted '
+        f'placeholder="{esc(info.get("base_url") or "(the SDK default)")}" '
+        f'value="{esc(info.get("stored_base_url") or "")}">'
+        '<span class="field-h">Only for an endpoint that is not the SDK default. '
+        "This machine's ANTHROPIC_BASE_URL, if set, wins over this.</span></label>"
+        '<div class="form-actions">'
+        '<button class="btn btn-primary" type="submit">Save</button>'
+        f'<button class="btn" type="submit" name="action" value="clear" '
+        'formnovalidate>Forget the stored key</button>'
+        '<a class="btn" href="/new">Go to New run</a>'
+        "</div>"
+        "</form>"
+    )
+
+    storage = (
+        f'<p class="hint">The key is written as plain text to '
+        f'<code data-quoted>{where}</code> — outside your project, so it cannot be '
+        "committed with it, and not in the trace store, so it is not copied into "
+        "any report. Where the platform supports it the file is owner-only; on "
+        "Windows it inherits the permissions your account profile already has, "
+        "which is the closest equivalent and not a stronger promise than that.</p>"
+    )
+
+    browser_body = (
+        '<p class="ok-line">The browser substrate is available.</p>'
+        if info.get("browser_present")
+        else _notice_html(
+            {
+                "kind": "warning",
+                "title": "The browser substrate is absent.",
+                "body": "A run drives a real Chromium; without it a run cannot "
+                "start. Everything else in the tool still runs, and the browser "
+                "check reports SKIP rather than passing.",
+            }
+        )
+        + '<pre class="cmd">pip install playwright\nplaywright install chromium</pre>'
+    )
+    interpreter = (
+        f'<p class="hint">An extra is installed per interpreter. A project-local one '
+        f'is present at <code data-quoted>{esc(info["interpreter"])}</code>; run the '
+        "tool with that interpreter if it is the one holding the extras.</p>"
+        if info.get("interpreter")
+        else ""
+    )
+
+    commands = (
+        "<p>These use the same configuration, verbatim:</p>"
+        '<pre class="cmd">python -m clickthrough model'
+        "\npython -m clickthrough explore --folder &lt;your app&gt; --goal &lt;a goal&gt;"
+        "\npython -m clickthrough run --policy claude --browser playwright"
+        "\npython -m clickthrough analyze --reviewer claude --repo-config fixtures/retrieval.json"
+        "\npython -m clickthrough analyze --judge --engine claude</pre>"
+        '<p class="hint">Environment: CLICKTHROUGH_MODEL, CLICKTHROUGH_EFFORT, '
+        "CLICKTHROUGH_MAX_TOKENS, CLICKTHROUGH_FALLBACKS, ANTHROPIC_BASE_URL.</p>"
+    )
+
+    head = _page_head(
+        "Setup",
+        "Bring your own key, and see what a run will use",
+    )
+    body = (
+        "<main>"
+        + banners
+        + '<section><h2>Your key</h2>' + form + storage + "</section>"
+        + '<section><h2>In effect now</h2>'
+        + f'<dl class="kv setup-kv">{"".join(effective)}</dl>'
+        + f'<h3>Stored settings</h3><dl class="kv setup-kv">{"".join(stored)}</dl>'
+        + "</section>"
+        + '<section><h2>Browser</h2>' + browser_body + interpreter + "</section>"
+        + '<section><h2>Commands</h2>' + commands + "</section>"
+        + "</main>"
+    )
+    return _finish(_shell("Setup — ClickThrough", head, body, active="/setup"))
+
+
+# --------------------------------------------------------------------------
+# One run
+# --------------------------------------------------------------------------
+
+
+def render_run(
+    blob: dict[str, Any] | None,
+    meta: dict[str, Any],
+    *,
+    live: dict[str, Any] | None = None,
+    job: dict[str, Any] | None = None,
+) -> str:
+    """One run: what it did, what it found, and its state right now.
+
+    The definition of the run batch and the live view meet here rather than in
+    two pages, so watching a run and reviewing it are the same place. The report
+    body is the served artifact's (:func:`_report_sections`); only the chrome and
+    the live panel are added.
+
+    ``blob`` is None for a batch that never produced a trace — a run that failed
+    to start before writing anything. That page is the job's own state and an
+    honest account of the absence, not an empty report.
+    """
+    if blob is None:
+        goal = meta.get("goal") or meta.get("id") or "Run"
+        head = (
+            _crumb_html([("All runs", "/")])
+            + '<header class="page-head">'
+            + f'<h1><span data-quoted>{esc(goal)}</span></h1>'
+            + f'<p class="subtitle data-quoted">{esc(meta.get("folder") or "")}</p>'
+            + "</header>"
+        )
+        body = "<main>" + _job_banner(job) + _no_trace_notice(job) + "</main>"
+        return _finish(
+            _shell(f"{goal} — ClickThrough", head, body, active="/")
+        )
+
+    scenario = blob.get("scenario") or {}
+    goal = scenario.get("goal") or meta.get("goal") or meta.get("id") or "Run"
+    head = _crumb_html([("All runs", "/")]) + "".join(_report_header(blob))
+
+    main = [_job_banner(job), _live_section(live, job), *_report_sections(blob)]
+    body = "<main>" + "".join(main) + "</main>"
+
+    script = _json_script(blob) + f"<script>{_JS}</script>"
+    body_attrs = ""
+    if live is not None:
+        script += f"<script>{_LIVE_JS_FALLBACK}</script>"
+        if live.get("in_progress"):
+            body_attrs = (
+                f' data-run-id="{esc(live.get("run_id", ""))}" data-polling="1"'
+            )
+            script += f"<script>{_LIVE_JS_POLL}</script>"
+
+    title = f"{goal} — ClickThrough"
+    return _finish(
+        _shell(
+            title,
+            head,
+            body,
+            active="/",
+            script=script,
+            body_attrs=body_attrs,
+        )
+    )
+
+
+def _job_banner(job: dict[str, Any] | None) -> str:
+    """The launcher's own state, said plainly. §2.1.
+
+    A run started from the form is not in the store yet when the page is first
+    fetched, so the page has to be able to say "starting", "running" and "could
+    not start" without a trace to read.
+    """
+    if not job:
+        return ""
+    state = job.get("state")
+    # The folder and the failure are quoted back, so each carries the marker
+    # that keeps our own copy — and only our own copy — under the §8.1 guard.
+    def quoted(value: Any) -> str:
+        return f"<span data-quoted>{esc(value)}</span>"
+
+    if state == "starting":
+        return _notice_html(
+            {
+                "kind": "info",
+                "title": "Starting.",
+                "body_html": f'Launching your application from {quoted(job.get("folder", ""))}. '
+                "The first step appears below as soon as an agent takes one.",
+            }
+        )
+    if state == "running":
+        detail = job.get("detail") or "the application is up"
+        return _notice_html(
+            {
+                "kind": "info",
+                "title": "Running.",
+                "body_html": f"{esc(detail)}. Steps are written to the trace store as "
+                "they happen; the panel below follows the newest one.",
+            }
+        )
+    if state == "failed":
+        return _notice_html(
+            {
+                "kind": "warning",
+                "title": "This run did not start.",
+                "body_html": quoted(job.get("error") or "the reason was not recorded"),
+            }
+        )
+    return ""
+
+
+def _no_trace_notice(job: dict[str, Any] | None) -> str:
+    """Said only when there is genuinely nothing to show, and why."""
+    if job is not None and job.get("active"):
+        return (
+            '<p class="empty">No trace yet. This run is still starting, so nothing '
+            "has been written to the store. Reload in a moment, or open the live "
+            "view to follow it.</p>"
+        )
+    return (
+        '<p class="empty">No trace was written. Nothing was measured for this run, '
+        "so there is nothing to review — the reason is above rather than an empty "
+        "report pretending otherwise.</p>"
+    )
+
+
+def _live_section(live: dict[str, Any] | None, job: dict[str, Any] | None) -> str:
+    if live is None:
+        if job is not None and job.get("active"):
+            return (
+                '<section id="live"><h2>Live</h2>'
+                '<p class="empty">Waiting for the first step. Nothing has been '
+                "written to the trace store for this run yet.</p></section>"
+            )
+        return ""
+    step = live.get("step")
+    in_progress = bool(live.get("in_progress"))
+    poll_note = (
+        "Refreshing every 1.5s; the poll stops when the run finishes."
+        if in_progress
+        else "This run has finished; it is not being polled."
+    )
+    return (
+        '<section id="live"><h2>Live <span class="hint">the newest step of '
+        f'<span class="mono">{esc(live.get("run_id", ""))}</span>, read from the '
+        "trace store as it is written</span></h2>"
+        f'<p class="live-status" id="live-status">{esc(_live_status_text(live))}</p>'
+        + _live_screen_html(step)
+        + _live_meta_html(step, in_progress)
+        + _live_report_html(live.get("report_url"), in_progress)
+        + f'<p class="hint" id="live-poll-note">{esc(poll_note)}</p>'
+        "</section>"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -915,82 +1535,57 @@ def render_watch(payload: dict[str, Any]) -> str:
         else ""
     )
 
-    html = [
-        "<!DOCTYPE html>",
-        '<html lang="en">',
-        "<head>",
-        '<meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        "<title>Agentic UX Tester — live runs</title>",
-        f"<style>{_TOKENS}{_CSS}</style>",
-        "</head>",
-        "<body>",
-        '<header class="page-head">',
-        "<h1>Live runs</h1>",
-        '<p class="subtitle">Watching the trace store as it is written · '
-        '<a href="/">scenario picker</a></p>',
-        '<div class="caveat" role="note"><strong>What this shows.</strong> The newest '
-        "screen a model was given, read from the trace store as the run writes it. It "
-        "describes what a model did, never a person; a run with no screenshots shows its "
-        "rendered text instead, labelled as text.</div>",
-        "</header>",
-        "<main>",
-        live,
-        finished,
-        "</main>",
-        refresh,
-        "</body>",
-        "</html>",
-    ]
-    document = "\n".join(html)
-    _assert_no_forbidden_words(document)
-    return document
+    head = _page_head(
+        "Live runs",
+        "Watching the trace store as it is written",
+        crumbs=[("All runs", "/")],
+        note="<strong>What this shows.</strong> The newest screen a model was given, "
+        "read from the trace store as the run writes it. It describes what a model "
+        "did, never a person; a run with no screenshots shows its rendered text "
+        "instead, labelled as text.",
+    )
+    body = "<main>" + live + finished + "</main>"
+    return _finish(
+        _shell("Watch — ClickThrough", head, body, active="/watch", script=refresh)
+    )
 
 
 def render_live(payload: dict[str, Any]) -> str:
-    """One run's newest step, refreshed while the run is being written. §2.4."""
+    """One run's newest step, refreshed while the run is being written. §2.4.
+
+    The dedicated live page, for a run whose batch page a reader is not on. A
+    batch's own page embeds the same panel (:func:`_live_section`), so the two
+    cannot drift.
+    """
     run_id = str(payload.get("run_id") or "")
     in_progress = bool(payload.get("in_progress"))
-    step = payload.get("step")
-    report_url = payload.get("report_url")
 
-    poll_note = (
-        "Refreshing every 1.5s; the poll stops when the run finishes."
-        if in_progress
-        else "This run has finished; it is not being polled."
+    script = f"<script>{_LIVE_JS_FALLBACK}</script>"
+    if in_progress:
+        script += f"<script>{_LIVE_JS_POLL}</script>"
+    body_attrs = (
+        f' data-run-id="{esc(run_id)}" data-polling="{"1" if in_progress else "0"}"'
     )
-    html = [
-        "<!DOCTYPE html>",
-        '<html lang="en">',
-        "<head>",
-        '<meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>Live — {esc(run_id)}</title>",
-        f"<style>{_TOKENS}{_CSS}</style>",
-        "</head>",
-        f'<body data-run-id="{esc(run_id)}" data-polling="{"1" if in_progress else "0"}">',
-        '<header class="page-head">',
-        "<h1>Live run</h1>",
-        f'<p class="subtitle">run <span class="mono">{esc(run_id)}</span> · '
-        '<a href="/watch">all watched runs</a></p>',
-        "</header>",
-        "<main>",
-        "<section>",
-        f'<p class="live-status" id="live-status">{esc(_live_status_text(payload))}</p>',
-        _live_screen_html(step),
-        _live_meta_html(step, in_progress),
-        _live_report_html(report_url, in_progress),
-        f'<p class="hint" id="live-poll-note">{esc(poll_note)}</p>',
-        "</section>",
-        "</main>",
-        f"<script>{_LIVE_JS_FALLBACK}</script>",
-        f"<script>{_LIVE_JS_POLL}</script>" if in_progress else "",
-        "</body>",
-        "</html>",
-    ]
-    document = "\n".join(html)
-    _assert_no_forbidden_words(document)
-    return document
+
+    head = _page_head(
+        "Live run",
+        f"run {run_id}",
+        crumbs=[("All runs", "/"), ("Watch", "/watch")],
+        note="<strong>What this shows.</strong> The newest screen the model was "
+        "given, read from the trace store as the run writes it. It describes what a "
+        "model did, never a person.",
+    )
+    body = "<main>" + _live_section(payload, None) + "</main>"
+    return _finish(
+        _shell(
+            f"Live — {run_id}",
+            head,
+            body,
+            active="/watch",
+            script=script,
+            body_attrs=body_attrs,
+        )
+    )
 
 
 def _watch_row(entry: dict[str, Any]) -> str:
@@ -1308,12 +1903,23 @@ def _assert_no_forbidden_words(document: str) -> None:
     about anybody. Stripping the block wholesale would open a hole, so the
     ``content:`` declarations inside it — the only way a stylesheet can put
     words on a screen — are scanned in its place.
+
+    Text quoted back from the store is exempt the same way, and for the same
+    reason: an application folder displayed on this machine reads
+    ``C:\\Users\\…``, and a goal is the person's own sentence. Neither is a
+    claim about people, and the guard is not the place to rewrite either. A
+    handler marks such text with ``data-quoted`` on the element around it; the
+    escaped text inside carries no markup of its own, so the region is exact.
     """
     import re
 
     authored = re.sub(r'<script type="application/json".*?</script>', " ", document, flags=re.S)
     styles = re.findall(r"<style[^>]*>(.*?)</style>", authored, flags=re.S)
     authored = re.sub(r"<style[^>]*>.*?</style>", " ", authored, flags=re.S)
+    authored = re.sub(
+        r"<([a-z]+)[^>]*\sdata-quoted[^>]*>[^<]*</\1>", " ", authored, flags=re.S
+    )
+    authored = re.sub(r"<[a-z]+[^>]*\sdata-quoted[^>]*>", " ", authored)
     # `content:"…"` renders words on the screen, so it is copy like any other
     # and stays in scope while the rest of the stylesheet drops out.
     rendered_by_css = re.findall(r"content\s*:\s*(['\"])(.*?)\1", "\n".join(styles), flags=re.S)
@@ -1378,6 +1984,10 @@ _CSS = """
   --space-7:var(--spacing-07);
 }
 *{box-sizing:border-box}
+/* The live view toggles `hidden` on the screenshot and text panels. An author
+   rule like `.step-shot{display:block}` outranks the UA `[hidden]` rule, which
+   left a hidden image showing its alt text as a broken placeholder. */
+[hidden]{display:none !important}
 html{-webkit-text-size-adjust:100%}
 body{
   margin:0;
@@ -1624,6 +2234,74 @@ a{color:var(--accent-ink)}
 .watch-live{width:8px;height:8px;border-radius:50%;background:var(--support-success);display:inline-block;flex:none}
 .live-status{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--panel);font-size:13px;color:var(--ink-2)}
 .live-report{margin:12px 0 0;font-size:13px}
+/* app chrome: the same header and nav on every served page */
+.app-head{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:20px;
+  max-width:1060px;margin:0 auto;padding:18px 24px 14px;
+  border-bottom:1px solid var(--line);
+}
+.brand{font-size:16px;font-weight:600;letter-spacing:-0.01em;color:var(--text-primary);text-decoration:none}
+.brand:hover{color:var(--accent-ink)}
+.app-nav{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+.nav-link{
+  font-size:13px;color:var(--ink-2);text-decoration:none;
+  padding:5px 10px;border-radius:var(--border-radius-medium);border:1px solid transparent;
+}
+.nav-link:hover{background:var(--background-hover);color:var(--text-primary)}
+.nav-link.is-active{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00)}
+.crumbs{font-size:12px;color:var(--muted);margin:0 0 10px}
+.crumbs a{color:var(--muted);text-decoration:none}
+.crumbs a:hover{color:var(--accent-ink);text-decoration:underline}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}
+.btn-primary{
+  background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
+  text-decoration:none;display:inline-block;
+}
+.btn-primary:hover{filter:brightness(1.08)}
+.blankslate{
+  border:1px dashed var(--line);border-radius:var(--border-radius-medium);
+  padding:var(--spacing-06);background:var(--layer-01);
+}
+.blankslate h2{margin:0 0 8px;border:0;padding:0;font-size:16px}
+/* runs list */
+.run-list{list-style:none;margin:0;padding:0}
+.run-row{
+  display:grid;grid-template-columns:1fr auto;gap:4px 14px;
+  padding:12px 0;border-top:1px solid var(--line);font-size:13px;
+}
+.run-goal{grid-column:1;font-weight:600;color:var(--accent-ink);text-decoration:none;font-size:15px}
+.run-goal:hover{text-decoration:underline}
+.run-state{grid-column:2;grid-row:1;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted)}
+.run-row[data-state="running"] .run-state{color:var(--text-primary);background:var(--layer-accent-01);border-radius:3px;padding:1px 6px}
+.run-row[data-state="failed"] .run-state{color:var(--text-primary);background:var(--warn-bg);border:1px dashed var(--border-strong-01);border-radius:3px;padding:1px 6px}
+.run-folder{grid-column:1;font-family:var(--font-mono);font-size:12px;color:var(--ink-2);word-break:break-all}
+.run-when{grid-column:2;grid-row:2;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.run-facts{grid-column:1 / -1;font-size:12px;color:var(--muted)}
+/* new-run form */
+.run-form{max-width:720px;display:flex;flex-direction:column;gap:var(--spacing-05)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field-k{font-size:13px;font-weight:600;color:var(--ink-2)}
+.field-opt{font-weight:400;text-transform:uppercase;font-size:10px;letter-spacing:0.05em;color:var(--faint)}
+.field-h{font-size:12px;color:var(--muted);max-width:64ch}
+.field-narrow{max-width:200px}
+.field input[type="text"],.field input[type="number"]{
+  font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--border-strong-01);
+  border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary);
+}
+.field-check{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:8px}
+.field-check .field-k{margin-left:2px}
+.field-check .field-h{flex-basis:100%;margin-left:24px}
+.form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:var(--spacing-03)}
+/* setup */
+.setup-kv{margin-top:var(--spacing-03)}
+.ok-line{font-size:13px;color:var(--ink-2);margin:0 0 var(--spacing-03)}
+.cmd{
+  font:var(--text-code-01);font-size:12.5px;background:var(--layer-01);
+  border:1px solid var(--line);border-radius:var(--border-radius-medium);
+  padding:12px 14px;overflow:auto;color:var(--ink-2);max-width:100%;
+}
+/* Banner variants used by the workspace pages */
+.notice-warning{border-left-color:var(--support-warning)}
 """
 
 

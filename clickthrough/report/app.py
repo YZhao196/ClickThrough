@@ -1,0 +1,508 @@
+"""Data for the workspace pages: the run list, one run, and setup. §2.1, §8.
+
+The report's frozen blob (``report.data``) describes one cohort, and the
+renderer is a pure function of it. The pages a single person actually works in
+need two more shapes: a list of every run they have made, and the state of a run
+being written right now. Both are assembled here so the server stays a router
+and the templates stay pure.
+
+Two things about a folder-and-goal run shape everything below. It has **no app
+model** — that is the point of it (§2.1) — so there is no necessary route to
+compare against until someone reads the source later (§4.1); and the correctness
+key is therefore the *trace*, not a cohort statistic. Rather than invent the
+missing half, the run page says which half it has.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from ..apps.defect_suite import APPS, scenarios as defect_scenarios
+from ..model.config import EFFORT_LEVELS
+from ..pipeline import (
+    ScenarioAnalysis,
+    analyze_scenario,
+    load_probe_records,
+    load_states,
+)
+from ..store import TraceStore
+from .data import report_data
+from .html import esc
+from .live import in_progress_run_ids, live_payload
+
+# Names an outcome for the list. Kept here rather than in the template so the
+# same words describe the same state on every page.
+OUTCOME_LABELS = {
+    "goal_reached": "reached the goal",
+    "abandoned": "gave up",
+    "crashed": "crashed",
+    "timed_out": "timed out",
+    "declared_done": "declared done",
+}
+
+
+class RunNotFound(LookupError):
+    """No run or scenario in the store answers to this id."""
+
+
+# --------------------------------------------------------------------------
+# The run list
+# --------------------------------------------------------------------------
+
+
+def _has_run_json(store: TraceStore, run_id: str) -> bool:
+    try:
+        return (store.root / run_id / "run.json").exists()
+    except OSError:
+        return False
+
+
+def _has_steps(store: TraceStore, run_id: str) -> bool:
+    try:
+        return (store.root / run_id / "steps").is_dir()
+    except OSError:
+        return False
+
+
+def runs_index(store: TraceStore, jobs: Any = None) -> list[dict[str, Any]]:
+    """Every run batch, newest first. §8.1.
+
+    One row per scenario: a goal, the folder it ran against, when, and what came
+    back — how many agents were dispatched, how many finished, the outcome mix,
+    and how many findings the review produced. A batch being written right now,
+    or one that failed to start before it wrote anything, is a row too, because
+    a run you started and cannot see is worse than a run that failed visibly.
+    """
+    registry = defect_scenarios()
+    stored = {s.id: s for s in store.list_scenarios()}
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    order: dict[str, int] = {}
+    for position, entry in enumerate(store.history()):
+        scenario_id = entry.get("scenario_id")
+        if not scenario_id:
+            continue
+        grouped.setdefault(str(scenario_id), []).append(entry)
+        order.setdefault(str(scenario_id), position)
+
+    rows: list[dict[str, Any]] = []
+    for scenario_id, entries in grouped.items():
+        scenario = stored.get(scenario_id) or registry.get(scenario_id)
+        rows.append(_row_for(scenario_id, entries, scenario, store, jobs, order[scenario_id]))
+
+    # A batch that has not written a trace yet — still launching, or failed
+    # before the first step — is only known from its job. A finished job is not
+    # added: it has traces, and the traces are the durable row.
+    if jobs is not None:
+        for job in jobs.all():
+            if job.scenario_id in grouped:
+                continue
+            rows.append(_job_row(job))
+
+    rows.sort(key=lambda r: (r["sort_when"], r["sort_order"]), reverse=True)
+    return rows
+
+
+def _row_for(
+    scenario_id: str,
+    entries: list[dict[str, Any]],
+    scenario: Any,
+    store: TraceStore,
+    jobs: Any,
+    position: int,
+) -> dict[str, Any]:
+    outcomes: Counter[str] = Counter()
+    finished = 0
+    in_progress = 0
+    newest = ""
+    for entry in entries:
+        run_id = str(entry.get("run_id", ""))
+        outcomes[str(entry.get("outcome") or "unknown")] += 1
+        if _has_run_json(store, run_id):
+            finished += 1
+        elif _has_steps(store, run_id):
+            in_progress += 1
+        started = str(entry.get("started_at") or "")
+        if started > newest:
+            newest = started
+
+    findings = 0
+    reviewed = False
+    for entry in entries:
+        run_id = str(entry.get("run_id", ""))
+        path = store.root / run_id / "findings.json"
+        if path.exists():
+            reviewed = True
+            findings += len(store.load_findings(run_id))
+
+    job = jobs.get(scenario_id) if jobs is not None else None
+    goal = _goal_of(scenario)
+    folder = _folder_of(scenario)
+    label = _label_of(scenario)
+    return {
+        "id": scenario_id,
+        "url": "/run/" + _quote(scenario_id),
+        "goal": goal,
+        "folder": folder,
+        "label": label,
+        "when": newest or (job.snapshot()["started_at"] if job else ""),
+        "agents": len(entries),
+        "finished": finished,
+        "in_progress": in_progress,
+        "outcomes": _outcome_mix(outcomes),
+        "difficulty": _difficulty(outcomes, finished),
+        "findings": findings,
+        "reviewed": reviewed,
+        "state": _state_of(job, in_progress),
+        "job": job.snapshot() if job else None,
+        "sort_when": newest or (job.started_at if job else ""),
+        "sort_order": position,
+    }
+
+
+def _job_row(job: Any) -> dict[str, Any]:
+    return {
+        "id": job.scenario_id,
+        "url": "/run/" + _quote(job.scenario_id),
+        "goal": job.goal,
+        "folder": job.folder,
+        "label": job.label,
+        "when": job.started_at,
+        "agents": 0,
+        "finished": 0,
+        "in_progress": 0,
+        "outcomes": [],
+        "difficulty": "",
+        "findings": 0,
+        "reviewed": False,
+        "state": job.state,
+        "job": job.snapshot(),
+        "sort_when": job.started_at,
+        "sort_order": 1 << 30,  # a starting job sorts above the traces it lacks
+    }
+
+
+def _goal_of(scenario: Any) -> str:
+    if scenario is None:
+        return ""
+    return getattr(scenario, "goal_text", "") or ""
+
+
+def _folder_of(scenario: Any) -> str:
+    if scenario is None:
+        return ""
+    ref = getattr(scenario, "repo_ref", None) or ""
+    if not ref:
+        return ""
+    return str(ref)
+
+
+def _label_of(scenario: Any) -> str:
+    if scenario is None:
+        return ""
+    return getattr(scenario, "tenant_id", "") or ""
+
+
+def _outcome_mix(outcomes: Counter[str]) -> list[dict[str, Any]]:
+    return [
+        {"outcome": name, "label": OUTCOME_LABELS.get(name, name), "count": count}
+        for name, count in sorted(outcomes.items(), key=lambda p: (-p[1], p[0]))
+        if count
+    ]
+
+
+def _difficulty(outcomes: Counter[str], finished: int) -> str:
+    """A one-line reading of the batch, and never a claim about a person."""
+    if not finished:
+        return ""
+    reached = outcomes.get("goal_reached", 0)
+    return f"{reached} of {finished} finished runs reached the goal"
+
+
+def _state_of(job: Any, in_progress: int) -> str:
+    if job is not None and job.active:
+        return job.state  # "starting" or "running"
+    if job is not None and job.state == "failed":
+        return "failed"
+    if in_progress:
+        return "running"
+    return "recorded"
+
+
+def _quote(value: str) -> str:
+    from urllib.parse import quote
+
+    return quote(str(value), safe="")
+
+
+# --------------------------------------------------------------------------
+# One run
+# --------------------------------------------------------------------------
+
+
+def resolve_scenario_id(store: TraceStore, run_id: str, jobs: Any = None) -> str:
+    """The scenario a URL's run id names.
+
+    Three things can arrive here: a scenario a job is recording, a scenario id,
+    or one agent run's id (the store keys a run on
+    ``<scenario>-<model>-<substrate>-<index>``). All three should land a reader
+    on the same page — the batch the run belongs to — so the id is resolved to
+    its scenario before anything is rendered.
+    """
+    from .live import _is_simple_name  # the same refusal the artifact guard uses
+
+    if not _is_simple_name(run_id):
+        raise RunNotFound(run_id)
+    if jobs is not None and jobs.get(run_id) is not None:
+        return run_id
+    if any(s.id == run_id for s in store.list_scenarios()) or run_id in defect_scenarios():
+        return run_id
+    for entry in store.history():
+        if str(entry.get("run_id")) == run_id:
+            return str(entry.get("scenario_id"))
+    raise RunNotFound(run_id)
+
+
+def run_meta(store: TraceStore, scenario_id: str, jobs: Any = None) -> dict[str, Any]:
+    """The same row the list shows, for the detail page's header."""
+    for row in runs_index(store, jobs):
+        if row["id"] == scenario_id:
+            return row
+    raise RunNotFound(scenario_id)
+
+
+def run_blob(store: TraceStore, scenario_id: str) -> dict[str, Any]:
+    """A report-shaped blob for one run batch, with or without an app model.
+
+    Two cohorts share the page. A modelled one — a defect-suite scenario, or a
+    pilot's saved scenario with an ``app_ref`` — comes straight from
+    ``analyze_scenario`` and ``report_data``, exactly as ``/report`` renders it.
+    A folder-and-goal run has no app model, so the cohort is assembled from the
+    trace alone (``_trace_only_analysis``) and the blob carries a notice naming
+    what could not be computed and why, rather than a statistics strip of
+    zeroes.
+    """
+    scenario, app = _resolve_app_and_scenario(store, scenario_id)
+    if app is not None:
+        analysis = analyze_scenario(store, scenario, app)
+        blob = report_data(store, analysis)
+        blob["notices"] = []
+        blob["trace_only"] = False
+        return blob
+
+    analysis = _trace_only_analysis(store, scenario)
+    blob = report_data(store, analysis)
+    blob["notices"] = _trace_only_notices(scenario)
+    # Signalled to the renderer so an empty findings section says "not reviewed
+    # yet" rather than "nothing crossed the floor", which would read as a clean
+    # bill of health for a batch nobody has read the source against.
+    blob["trace_only"] = True
+    return blob
+
+
+def _resolve_app_and_scenario(store: TraceStore, scenario_id: str) -> tuple[Any, Any]:
+    """The scenario and its app model, or the scenario and None.
+
+    A scenario with an ``app_ref`` the registry does not know is treated as
+    unmodelled rather than refused: the run happened, its trace is real, and a
+    missing route table is a smaller loss than a page that will not open.
+    """
+    registry = defect_scenarios()
+    if scenario_id in registry:
+        scenario = registry[scenario_id]
+    else:
+        path = store.root / "scenarios" / f"{scenario_id}.json"
+        if not path.exists():
+            raise RunNotFound(scenario_id)
+        scenario = store.load_scenario(scenario_id)
+    factory = APPS.get(scenario.app_ref or "")
+    return scenario, (factory() if factory else None)
+
+
+class _StandInApp:
+    """The two fields ``report_data`` reads when there is no application model.
+
+    A folder-and-goal run deliberately has no declarative model of the app, so
+    there is no necessary route, no screen table and no minimum action count.
+    Inventing any of them would fabricate the comparison the product exists to
+    make, so this supplies only the display name and leaves the route empty —
+    the honest value, and the reason the page shows a notice instead of a
+    statistics strip (§4.1).
+    """
+
+    def __init__(self, scenario: Any) -> None:
+        self.id = scenario.id
+        folder = getattr(scenario, "repo_ref", "") or ""
+        self.name = Path(folder).name if folder else scenario.id
+
+
+def _trace_only_analysis(store: TraceStore, scenario: Any) -> ScenarioAnalysis:
+    """Facts, episodes and the modal route, from the trace and nothing else.
+
+    Every input here is read back from the store, so the run page is honest with
+    no app model, no reviewer and no second chance at the run. The findings are
+    whatever a source review already wrote (``findings.json``), because that is
+    the only correctness key a folder-and-goal run has (§2.1, §4.1).
+    """
+    from ..analyzer import analyze_run, segment_episodes
+    from ..consensus import compute
+
+    analysis = ScenarioAnalysis(scenario=scenario, app=_StandInApp(scenario))
+    runs = store.runs_for(scenario.id)
+    for run in runs:
+        if run.is_app_failure:
+            analysis.runs.append(run)
+        else:
+            analysis.infra_runs.append(run)
+
+    ordered = sorted(
+        (r for r in runs if r.started_at),
+        key=lambda r: (r.ended_at or r.started_at, r.id),
+    )
+    latest = ordered[-1] if ordered else (runs[-1] if runs else None)
+    if latest is not None:
+        analysis.agent_model = latest.agent_model
+        analysis.substrate = latest.substrate
+        analysis.agent_version = latest.agent_version
+
+    titles: dict[str, str] = {}
+    for run in analysis.runs:
+        states = load_states(store, run.id)
+        analysis.states_by_run[run.id] = states
+        for info in states.values():
+            screen_id = str(info.get("screen_id") or "")
+            if screen_id:
+                titles.setdefault(screen_id, str(info.get("title") or screen_id))
+    analysis.screen_titles = titles
+
+    for run in analysis.runs:
+        facts = analyze_run(
+            run, necessary_states=None, state_screen_titles=titles, necessary_actions=0
+        )
+        analysis.analyses[run.id] = facts
+        analysis.episodes[run.id] = segment_episodes(facts, run, titles)
+        analysis.probe_records[run.id] = load_probe_records(store, run)
+
+    analysis.consensus = compute(analysis.runs, analysis.states_by_run)
+    analysis.findings = [
+        finding for run in runs for finding in store.load_findings(run.id)
+    ]
+    analysis.findings.sort(key=lambda f: -f.severity)
+    analysis.suppressed = []
+    return analysis
+
+
+def _trace_only_notices(scenario: Any) -> list[dict[str, str]]:
+    """What the page has to say about the half it cannot show. §8.1.
+
+    Not an apology: a statement of which correctness key produced what is on the
+    page, and the one command that supplies the other when you want it.
+    """
+    folder = getattr(scenario, "repo_ref", "") or "<folder>"
+    scenario_id = getattr(scenario, "id", "")
+    notices = [
+        {
+            "kind": "info",
+            "title": "What this run is.",
+            "body": (
+                "This run has no model of the application, which is the point of "
+                "a folder-and-goal run: a model that was told nothing about your "
+                "files tried to reach the goal, and what it did is recorded here "
+                "step by step. Nothing on this page was shown to it."
+            ),
+        },
+        {
+            "kind": "info",
+            "title": "Where the necessary path comes from.",
+            # body_html keeps the folder path marked as quoted-back data, so the
+            # §8.1 word guard scans our copy and not the machine's own paths.
+            "body_html": (
+                "There is no statistics strip because a necessary route is "
+                "derived from a model of the application, and this run has none. "
+                "Read your own source against this trace with "
+                f'<code>python -m clickthrough review --folder '
+                f'<span data-quoted>{esc(folder)}</span> '
+                f"--scenario {esc(scenario_id)}</code> — that is the other half "
+                "of the folder's job (§4.1), and it runs strictly downstream of "
+                "the trace."
+            ),
+        },
+    ]
+    return notices
+
+
+def live_for_scenario(store: TraceStore, scenario_id: str) -> str | None:
+    """The agent run of this batch that is being written right now, if any.
+
+    A run in progress has no ``run.json`` and so no recorded scenario id; its
+    directory name is the batch's id followed by the model, substrate and index,
+    which is the only handle there is on a run that has not finished. A run that
+    started before this batch cannot match, because the batch id is the prefix.
+    """
+    prefix = scenario_id + "-"
+    for run_id in in_progress_run_ids(store):
+        if run_id.startswith(prefix):
+            return run_id
+    return None
+
+
+def build_live(store: TraceStore, scenario_id: str) -> dict[str, Any] | None:
+    run_id = live_for_scenario(store, scenario_id)
+    if not run_id:
+        return None
+    return live_payload(store, run_id)
+
+
+# --------------------------------------------------------------------------
+# Setup
+# --------------------------------------------------------------------------
+
+
+def setup_info() -> dict[str, Any]:
+    """The model configuration a run will use, and whether a run can start.
+
+    The page is the same two facts ``python -m clickthrough model`` reports, plus
+    the stored key's *display surface* — never the key. Resolution order is the
+    module's, not this page's: environment beats the stored file, the stored file
+    beats the default, which is what makes a saved setting take effect with no
+    other change (§2.7).
+    """
+    from ..deps import local_interpreter, missing_extra
+    from ..model.config import ModelConfig, available, explain_unavailable
+    from ..runapp import browser_available, credential_status
+
+    config = ModelConfig.from_env()
+    price = config.price()
+    stored = credential_status()
+
+    info: dict[str, Any] = {
+        "sdk_present": available(),
+        "sdk_error": explain_unavailable(),
+        "effort_levels": list(EFFORT_LEVELS),
+        "interpreter": local_interpreter(),
+        "browser_present": browser_available(),
+        "browser_error": missing_extra(
+            "the browser substrate",
+            "pip install playwright && playwright install chromium",
+        ),
+        "model": config.model,
+        "effort": config.effort,
+        "max_tokens": config.max_tokens,
+        "timeout": config.timeout,
+        "max_retries": config.max_retries,
+        "price": (
+            f"${price[0]:.2f} / ${price[1]:.2f} per 1M tokens" if price else ""
+        ),
+        "base_url": stored["base_url"] or "",
+        "stored_model": stored["model"] or "",
+        "stored_effort": stored["effort"] or "",
+        "stored_base_url": stored["base_url"] or "",
+        "key_configured": stored["configured"],
+        "key_fingerprint": stored["fingerprint"],
+        "key_source": stored["source"],
+        "key_path": stored["path"],
+    }
+    # A run needs both halves: a substrate with pixels, and a key to reason with.
+    info["run_ready"] = bool(info["browser_present"] and info["key_configured"])
+    return info

@@ -100,12 +100,40 @@ anything with real data behind it, "the browser ran on your machine with your
 network" stops being acceptable by default. Spec §2.3 chose containers over VMs;
 that is worth revisiting rather than inheriting.
 
-### 2.4 Reaching a signed-in state
+### 2.4 The app is single-user, by design — keep it that way
+
+The review server is one person's tool on `127.0.0.1` with no authentication,
+and the page that starts a run runs a shell command from a form. Both are
+correct for a single-user desktop tool and both are wrong the moment it is put
+somewhere shared. If a hosted version is ever wanted, the launcher is the thing
+to redesign first — not the auth, the launcher, because it is the part that
+executes something on the strength of what a form said.
+
+### 2.5 Reaching a signed-in state
 
 Most goals worth testing ("check out", "invite a teammate") require a session.
 There is no credential story: `Scenario.credentials_ref` exists and is unused.
 Either the application is seeded to be reachable logged-out, or you need to
 decide how credentials are supplied, stored and never shown to the probe.
+
+---
+
+### 2.6 A key is a key
+
+BYOK is implemented: a key is entered once, stored in
+`~/.clickthrough/credentials.json`, owner-only where the platform supports it,
+never rendered back, and never written into the trace store or a report — there
+are tests for each of those, including one that fails if any module under
+`clickthrough/report/` so much as mentions the raw field. The environment still
+wins, so an export for one command behaves as it always did.
+
+What is **not** done, and is a deliberate scope call rather than an oversight:
+the file is plain text. An OS keychain (Keychain, DPAPI, libsecret) is a
+platform-specific dependency this package does not take, and pretending
+otherwise would be worse than saying it. If the tool is ever distributed
+publicly, this is the item to revisit — a plain-text credential file is
+acceptable for a tool you run yourself on your own machine and less so for one
+installed by somebody who has not read the docs.
 
 ---
 

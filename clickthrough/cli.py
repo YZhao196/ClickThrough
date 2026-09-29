@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -471,40 +470,26 @@ def cmd_serve(args) -> int:
 
 def _slug(text: str, limit: int = 40) -> str:
     """A stable short id from a goal sentence, for run ids and directories."""
-    cleaned = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return (cleaned[:limit].rstrip("-")) or "goal"
+    from .runapp import slug
+
+    return slug(text, limit)
 
 
 def cmd_explore(args) -> int:
     """Point the tool at an application folder and give it a goal. §2.1.
 
-    This is the product's entry point: the user selects their program folder and
-    sets a goal, and a model that has been told nothing about those files has to
-    find its way there. The folder is used to *start* the application and, later
-    and strictly downstream, to say what was necessary (§4.1) — it is never
-    shown to the agent doing the navigating (§2.3).
+    This is the product's entry point: you select your program folder and state
+    a goal, and a model that has been told nothing about those files has to find
+    its way there. The folder is used to *start* the application and, later and
+    strictly downstream, to say what was necessary (§4.1) — it is never shown to
+    the agent doing the navigating (§2.3).
+
+    The work is ``runapp.execute_explore``, which the review server's launcher
+    calls too: two implementations of the same run would drift, and the drift
+    would show up as the browser measuring something this command does not.
     """
-    from .orchestrator import Orchestrator, RunPlan
-    from .schema import Scenario
-    from .target import LaunchError, LaunchSpec, launch
-    from .vlm.computer_use import ComputerUsePolicy
-
-    from .model.client import ModelClient
-    from .model.config import explain_unavailable
-
-    try:
-        from .runner.playwright_browser import PlaywrightBrowser, available as browser_ok
-    except ImportError as exc:  # pragma: no cover — stdlib import only
-        raise SystemExit(f"the browser substrate is unavailable: {exc}")
-
-    if not browser_ok():
-        raise SystemExit(
-            "explore needs the browser extra: "
-            "pip install playwright && playwright install chromium"
-        )
-    client = ModelClient.from_env()
-    if client is None:
-        raise SystemExit(explain_unavailable())
+    from .runapp import RunUnavailable, execute_explore, scenario_for
+    from .target import LaunchError
 
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         # Not fatal — the SDK also reads a logged-in profile — but the failure
@@ -517,58 +502,39 @@ def cmd_explore(args) -> int:
         )
 
     store = _store(args)
-    goal = args.goal.strip()
-    scenario = Scenario(
-        id=f"explore-{_slug(goal)}",
-        tenant_id=args.tenant,
-        goal_text=goal,
-        success_condition=args.success or f"The goal is accomplished: {goal}",
-        repo_ref=str(Path(args.folder).resolve()),
-        app_ref=None,
+    scenario = scenario_for(
+        folder=args.folder,
+        goal=args.goal,
+        success=args.success,
+        label=args.tenant,
     )
 
+    def announce(target) -> None:
+        print(f"application: {target.base_url}")
+        if not target.started_here:
+            print("  (already running; it will be left alone when the run finishes)")
+        if args.watch:
+            print("  watching: the browser window is open on your screen")
+
     try:
-        target = launch(
-            LaunchSpec(
-                folder=args.folder,
-                command=args.start,
-                url=args.url,
-                ready_timeout=args.ready_timeout,
-            )
+        result = execute_explore(
+            store,
+            scenario,
+            folder=args.folder,
+            start=args.start,
+            url=args.url,
+            agents=args.agents,
+            watch=args.watch,
+            no_video=args.no_video,
+            ready_timeout=args.ready_timeout,
+            on_target=announce,
         )
+    except RunUnavailable as exc:
+        raise SystemExit(str(exc))
     except LaunchError as exc:
         raise SystemExit(f"could not start the application:\n{exc}")
 
-    print(f"application: {target.base_url}")
-    if not target.started_here:
-        print("  (already running; it will be left alone when the run finishes)")
-    if args.watch:
-        print("  watching: the browser window is open on your screen")
-
-    def factory(_app):
-        return PlaywrightBrowser(
-            None,
-            target.base_url,
-            store=store,
-            headless=not args.watch,
-            record_video=not args.no_video,
-        )
-
-    try:
-        report = Orchestrator(store, factory).execute(
-            RunPlan(
-                scenario=scenario,
-                app=None,
-                policy_factory=lambda: ComputerUsePolicy(client),
-                n_runs=args.agents,
-                start_url=target.base_url + "/",
-            )
-        )
-    finally:
-        if target.started_here:
-            target.stop()
-
-    _print_explore(report, store, scenario, client)
+    _print_explore(result.report, store, scenario, result.client)
     return 0
 
 
@@ -682,43 +648,102 @@ def _print_review(scenario, run, result, folder: Path) -> None:
 
 
 def cmd_model(args) -> int:
-    """State the model configuration rather than discovering it from a failure."""
-    from .model.config import DEFAULT_MODEL, EFFORT_LEVELS, ModelConfig, available, explain_unavailable
+    """Show your model setup, or change it. BYOK.
+
+    The key is never echoed: it is read with hidden input, never printed back,
+    and shown only as a fingerprint and a source. That is the difference between
+    a settings command and a way to leak a credential into a terminal buffer,
+    a CI log or a screenshot.
+    """
+    from . import credentials
     from .deps import local_interpreter
+    from .model.config import (
+        EFFORT_LEVELS,
+        ModelConfig,
+        available,
+        explain_unavailable,
+    )
 
-    print("Model seams (design §2.7, §4.5, §6.4)\n" + "=" * 78)
-    if not available():
-        print(f"[absent] {explain_unavailable()}")
-        print("\nEvery seam falls back to its stand-in, and the pipeline runs "
-              "unchanged with no network.")
-        return 0
+    stored = credentials.load()
+    changed = False
 
+    if getattr(args, "set_key", False):
+        key = args.key or _prompt_for_key()
+        if not key:
+            raise SystemExit("no key given; nothing changed")
+        stored.api_key = key.strip()
+        changed = True
+    if getattr(args, "clear_key", False):
+        stored.api_key = ""
+        changed = True
+    if getattr(args, "set_model", None):
+        stored.model = args.set_model
+        changed = True
+    if getattr(args, "set_effort", None):
+        if args.set_effort not in EFFORT_LEVELS:
+            raise SystemExit(
+                f"unknown effort {args.set_effort!r}. One of: {', '.join(EFFORT_LEVELS)}"
+            )
+        stored.effort = args.set_effort
+        changed = True
+    if getattr(args, "set_base_url", None):
+        stored.base_url = args.set_base_url
+        changed = True
+
+    if changed:
+        credentials.save(stored)
+        print(f"saved to {credentials.credentials_path()}")
+
+    print("Model setup\n" + "=" * 78)
     config = ModelConfig.from_env()
-    print(f"[present] SDK installed")
+    print(f"  key        : {stored.fingerprint()}")
+    print(f"  from       : {stored.source}")
+    if not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        print(f"  stored in  : {credentials.credentials_path()}")
+        print("               plain text, owner-only where the platform supports it,")
+        print("               outside this project so it cannot be committed.")
     print(f"  model      : {config.model}")
     print(f"  effort     : {config.effort}  (one of {', '.join(EFFORT_LEVELS)})")
-    print(f"  max_tokens : {config.max_tokens}")
-    print(f"  timeouts   : {config.timeout:.0f}s, {config.max_retries} retries")
+    print(f"  base url   : {stored.effective_base_url or '(the SDK default)'}")
     price = config.price()
     print(
         "  price      : "
         + (f"${price[0]:.2f}/${price[1]:.2f} per 1M tokens" if price
            else "unknown — tokens are reported and dollars are not")
     )
-    configured = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
-    print(f"  credentials: {'present in the environment' if configured else 'not set here; the SDK also reads a logged-in profile'}")
-    print(f"  base url   : {os.environ.get('ANTHROPIC_BASE_URL') or '(the SDK default)'}")
+    if not available():
+        print()
+        print(f"[absent] {explain_unavailable()}")
+        print("Every seam falls back to its stand-in, and the pipeline runs "
+              "unchanged with no network.")
+        return 0
     if local_interpreter():
         print(f"  interpreter: {local_interpreter()}")
     print()
-    print("Commands that use it:")
-    print("  run     --policy claude --browser playwright")
-    print("  analyze --reviewer claude --repo-config fixtures/retrieval.json")
-    print("  analyze --judge --engine claude")
+    print("Command that uses it:")
+    print("  python -m clickthrough explore --folder <your app> --goal \"<a goal>\"")
     print()
-    print("Environment: CLICKTHROUGH_MODEL, CLICKTHROUGH_EFFORT, "
-          "CLICKTHROUGH_MAX_TOKENS, CLICKTHROUGH_FALLBACKS")
+    print("Change it:")
+    print("  model --set-key            save a key (read without echoing)")
+    print("  model --clear-key          forget the stored key")
+    print("  model --set-model NAME     e.g. claude-sonnet-5")
+    print("  model --set-effort LEVEL   low, medium, high, xhigh, max")
+    print("  model --set-base-url URL   a gateway or proxy")
+    print()
+    print("An ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment "
+          "always beats the stored key.")
     return 0
+
+
+def _prompt_for_key() -> str:
+    """Read a key without echoing it and without it reaching shell history."""
+    import getpass
+
+    try:
+        return getpass.getpass("Paste your API key (input hidden): ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
 
 
 def cmd_verify(args) -> int:
@@ -987,7 +1012,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--runs", dest="runs", default="runs")
     p.set_defaults(func=cmd_review)
 
-    p = sub.add_parser("model", help="show the model configuration and what needs it")
+    p = sub.add_parser(
+        "model", help="show your model setup, or change it (bring your own key)",
+        description=(
+            "Your own model credential, stored locally. The key is never echoed "
+            "back: it is read with hidden input and shown only as a fingerprint. "
+            "An ANTHROPIC_API_KEY in the environment always takes precedence."
+        ),
+    )
+    p.add_argument("--set-key", action="store_true",
+                   help="save a key (read without echoing)")
+    p.add_argument("--key", default=None,
+                   help="the key to save, when you would rather pipe it in than "
+                        "be prompted; it will land in shell history")
+    p.add_argument("--clear-key", action="store_true", help="forget the stored key")
+    p.add_argument("--set-model", default=None, help="e.g. claude-sonnet-5")
+    p.add_argument("--set-effort", default=None, help="low, medium, high, xhigh, max")
+    p.add_argument("--set-base-url", default=None, help="a gateway or proxy")
+    p.set_defaults(func=cmd_model)
     p.set_defaults(func=cmd_model)
 
     p = sub.add_parser("verify", help="run the §11 verification checks")

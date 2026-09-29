@@ -20,7 +20,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from clickthrough.report.html import render_index, render_live, render_watch
+from clickthrough.report.html import render_live, render_runs, render_watch
 from clickthrough.report.live import (
     in_progress_run_ids,
     live_payload,
@@ -208,15 +208,15 @@ class TheLiveViewPollsUntilDone(unittest.TestCase):
         self.assertTrue(live_payload(store, RUN_ID)["finished"])
 
 
-class TheIndexLinksToTheLiveView(unittest.TestCase):
-    def test_the_index_links_to_watch_when_a_run_is_in_progress(self):
-        page = render_index([], watching=1)
+class TheWorkspaceLinksToTheLiveView(unittest.TestCase):
+    def test_the_runs_page_announces_a_run_in_progress(self):
+        page = render_runs([], watching=1)
         self.assertIn('href="/watch"', page)
-        self.assertIn("Live view", page)
+        self.assertIn("Watch the live view", page)
 
-    def test_the_index_is_unchanged_when_nothing_is_in_progress(self):
-        self.assertEqual(render_index([]), render_index([], watching=0))
-        self.assertNotIn('href="/watch"', render_index([]))
+    def test_the_runs_page_is_otherwise_quiet(self):
+        self.assertEqual(render_runs([]), render_runs([], watching=0))
+        self.assertNotIn("Happening now", render_runs([]))
 
 
 class ServedRoutes(unittest.TestCase):
