@@ -866,12 +866,14 @@ def render_report(blob: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------
 
 PRODUCT_NAME = "ClickThrough"
+# Three things a person does with this tool: look at the applications they have
+# run against, start a run, and change how it runs. Everything else is reached
+# from the page it belongs to — the live view is linked from the banner that
+# says something is happening, and the flat list of runs from the projects page.
 NAV = (
     ("/", "Projects"),
-    ("/runs", "Runs"),
     ("/new", "New run"),
-    ("/watch", "Watch"),
-    ("/setup", "Setup"),
+    ("/settings", "Settings"),
 )
 
 STATE_LABELS = {
@@ -1330,7 +1332,7 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
             "the model library — <code>pip install anthropic</code>"
         )
     if not extras.get("key_configured", True):
-        missing.append("an API key — add one on <a href=\"/setup\">Setup</a>")
+        missing.append("an API key — add one on <a href=\"/settings\">Settings</a>")
     if missing:
         # body_html because the commands are markup, not prose; nothing here is
         # quoted back from the store, so it is all escaped as authored copy.
@@ -1370,9 +1372,11 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         '<span class="field-h">How to start the application. Leave it blank for a '
         "folder of static HTML, or if it is already running.</span></label>"
         '<label class="field field-narrow"><span class="field-k">Agents</span>'
-        f'<input name="agents" type="number" min="1" max="12" value="{val("agents", "3")}">'
-        '<span class="field-h">Independent attempts. Each is a separate agent that '
-        "knows nothing about the others.</span></label>"
+        f'<input name="agents" type="number" min="1" max="64" value="{val("agents", "3")}">'
+        '<span class="field-h">Independent attempts at the same goal, each by an '
+        "agent that knows nothing about the others. Several run at once; a large "
+        "number is a swarm, and the preview on the project page shows it "
+        "advancing.</span></label>"
         '<label class="field field-check"><input name="watch" type="checkbox" '
         f'value="1"{checked("watch")}>'
         '<span class="field-k">Watch it happen</span>'
@@ -1485,7 +1489,7 @@ def render_setup(
 
     where = esc(info.get("key_path", ""))
     form = (
-        '<form class="run-form" method="post" action="/setup">'
+        '<form class="run-form" method="post" action="/settings">'
         '<label class="field"><span class="field-k">API key</span>'
         '<input name="key" type="password" autocomplete="off" data-quoted '
         'placeholder="sk-ant-…">'
@@ -1567,7 +1571,7 @@ def render_setup(
     )
 
     head = _page_head(
-        "Setup",
+        "Settings",
         "Bring your own key, and see what a run will use",
     )
     body = (
@@ -1582,7 +1586,7 @@ def render_setup(
         + '<section><h2>Commands</h2>' + commands + "</section>"
         + "</main>"
     )
-    return _finish(_shell("Setup — ClickThrough", head, body, active="/setup"))
+    return _finish(_shell("Settings — ClickThrough", head, body, active="/settings"))
 
 
 # --------------------------------------------------------------------------

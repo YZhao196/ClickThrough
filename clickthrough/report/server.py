@@ -71,7 +71,10 @@ ALLOWED_VERDICTS = ("confirmed", "dismissed")
 # folder, one goal and a command, and an unbounded read is the only way a
 # request body could exhaust memory here.
 MAX_FORM_BYTES = 64 * 1024
-MAX_AGENTS = 12
+# High enough for a swarm. Each agent is an independent attempt at one goal and
+# costs one browser's worth of memory while it runs, so the ceiling here is a
+# sanity bound rather than a recommendation.
+MAX_AGENTS = 64
 
 
 class _ReviewServer(ThreadingHTTPServer):
@@ -125,8 +128,14 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/new":
             self._new()
             return
+        if path == "/settings":
+            self._settings(query)
+            return
         if path == "/setup":
-            self._setup(query)
+            # Kept working: the page was called Setup until the header was
+            # given tabs somebody could read, and a bookmarked address should
+            # not stop working because a word changed.
+            self._redirect("/settings" + ("?" + parsed.query if parsed.query else ""))
             return
         if path.startswith("/run/"):
             self._run(urllib.parse.unquote(path[len("/run/") :]))
@@ -163,7 +172,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/new":
             self._create_run()
             return
-        if path == "/setup":
+        if path in ("/settings", "/setup"):
             self._save_setup()
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "no such route"})
@@ -214,7 +223,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _new(self) -> None:
         self._html(HTTPStatus.OK, render_new(extras=self._extras()))
 
-    def _setup(self, query: dict[str, list[str]] | None = None) -> None:
+    def _settings(self, query: dict[str, list[str]] | None = None) -> None:
         query = query or {}
         notice = ""
         if query.get("saved"):
@@ -329,7 +338,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         if field("action") == "clear":
             clear_model_settings()
-            self._redirect("/setup?cleared=1")
+            self._redirect("/settings?cleared=1")
             return
 
         error = save_model_settings(
@@ -344,7 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
                 render_setup(setup_info(), error=error),
             )
             return
-        self._redirect("/setup?saved=1")
+        self._redirect("/settings?saved=1")
 
     def _create_run(self) -> None:
         """Start a run from the launcher form.

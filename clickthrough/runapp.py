@@ -232,7 +232,7 @@ def execute_explore(
     """
     from .model.client import ModelClient
     from .model.config import explain_unavailable
-    from .orchestrator import Orchestrator, RunPlan
+    from .orchestrator import Orchestrator, RunPlan, worker_count
     from .safety import SafetyPolicy
     from .target import LaunchSpec, launch
     from .vlm.computer_use import ComputerUsePolicy
@@ -297,6 +297,9 @@ def execute_explore(
                 app=None,
                 policy_factory=lambda: ComputerUsePolicy(client),
                 n_runs=agents,
+                # A swarm runs several agents at once. One agent is one worker,
+                # so an ordinary run is unchanged.
+                workers=worker_count(agents),
                 start_url=target.base_url + "/",
             )
         )

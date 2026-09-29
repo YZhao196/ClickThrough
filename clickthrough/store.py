@@ -24,6 +24,7 @@ straight to the step a finding cites.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -42,6 +43,12 @@ class TraceStore:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        # `_index_run` reads the whole index, appends to it, and writes it back.
+        # That is safe while runs happen one at a time and loses entries the
+        # moment two finish together, which is exactly what a swarm does. The
+        # lock is per store instance, which is enough: one process writes one
+        # store.
+        self._index_lock = threading.Lock()
 
     # -- runs -------------------------------------------------------------
 
@@ -198,20 +205,24 @@ class TraceStore:
         return read_json(p)
 
     def _index_run(self, run: Run) -> None:
-        hist = [h for h in self.history() if h.get("run_id") != run.id]
-        hist.append(
-            {
-                "run_id": run.id,
-                "scenario_id": run.scenario_id,
-                "agent_model": run.agent_model,
-                "started_at": run.started_at,
-                "outcome": run.outcome.value,
-                "failure_class": run.failure_class.value if run.failure_class else None,
-                "steps": run.step_count,
-                "wall_clock": round(run.wall_clock, 3),
-            }
-        )
-        write_json(self._index_path(), hist)
+        entry = {
+            "run_id": run.id,
+            "scenario_id": run.scenario_id,
+            "agent_model": run.agent_model,
+            "started_at": run.started_at,
+            "outcome": run.outcome.value,
+            "failure_class": run.failure_class.value if run.failure_class else None,
+            "steps": run.step_count,
+            "wall_clock": round(run.wall_clock, 3),
+        }
+        # Held across the whole read, append and write. Two runs finishing at
+        # once would otherwise each read the index before the other wrote it,
+        # and one of the two would vanish from the list while its trace sat on
+        # disk — a run that happened and cannot be seen.
+        with self._index_lock:
+            hist = [h for h in self.history() if h.get("run_id") != run.id]
+            hist.append(entry)
+            write_json(self._index_path(), hist)
 
 
 def default_store(base: str | Path | None = None) -> TraceStore:

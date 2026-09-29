@@ -11,6 +11,8 @@ harness cannot even reach the analyzer as an application event.
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
@@ -40,6 +42,27 @@ INFRA_FAULTS = (
 )
 
 
+# How many agents a swarm runs at once. Each one holds a real browser and the
+# screenshots it takes, so this is a memory bound as much as a speed one.
+ENV_WORKERS = "CLICKTHROUGH_WORKERS"
+DEFAULT_WORKERS = 4
+
+
+def worker_count(n_runs: int) -> int:
+    """How many agents to run at once, or 1 when there is nothing to overlap.
+
+    Read from the environment at call time so a machine that can afford more
+    browsers can say so without a code change, and clamped to the number of
+    agents so a swarm of two does not start four threads.
+    """
+    raw = os.environ.get(ENV_WORKERS, "").strip()
+    try:
+        wanted = int(raw) if raw else DEFAULT_WORKERS
+    except ValueError:
+        wanted = DEFAULT_WORKERS
+    return max(1, min(wanted, max(1, n_runs)))
+
+
 @dataclass
 class RunPlan:
     scenario: Scenario
@@ -55,6 +78,9 @@ class RunPlan:
     # Injected faults, one entry per run index. Test-only.
     faults: dict[int, str] = field(default_factory=dict)
     max_retries: int = 1
+    # How many agents run at once. One keeps the sequential path exactly as it
+    # was, which is what every existing caller gets; a swarm asks for more.
+    workers: int = 1
 
 
 @dataclass
@@ -78,71 +104,115 @@ class Orchestrator:
 
     def execute(self, plan: RunPlan) -> OrchestrationReport:
         report = OrchestrationReport(scenario_id=plan.scenario.id)
-        policy = plan.policy_factory()
-        model = getattr(policy, "identity", "unknown")
+        model = getattr(plan.policy_factory(), "identity", "unknown")
 
         self.store.save_scenario(plan.scenario)
 
-        for index in range(plan.n_runs):
-            fault = plan.faults.get(index)
+        workers = max(1, min(plan.workers, plan.n_runs))
+        if workers > 1:
+            results = self._swarm(plan, model, workers)
+        else:
+            results = [self._one(plan, model, index) for index in range(plan.n_runs)]
 
-            attempt = 0
-            while True:
-                config = _config_with_fault(plan.config, fault)
-                runner = AgentRunner(
-                    self.store, plan.scenario, plan.app, policy, config,
-                    start_url=plan.start_url,
-                )
-                browser = self.browser_factory(plan.app)
-                # The substrate is part of the run's identity, so a real
-                # Chromium and the simulated page model do not overwrite each
-                # other's traces or get averaged into one cohort (see
-                # ``analyze_scenario``). Deterministic across retries.
-                substrate = getattr(browser, "substrate", type(browser).__name__)
-                run_id = f"{plan.scenario.id}-{model}-{substrate}-{index:02d}"
-                try:
-                    run = runner.run(browser, run_id)
-                except Exception as exc:  # noqa: BLE001 — harness faults are data
-                    # The runner saves a run that failed part-way, carrying the
-                    # steps it had already taken. Overwriting that with a fresh
-                    # empty run is how thirty-four steps of real navigation
-                    # became "0 steps, crashed". Only a run that never got far
-                    # enough to record anything needs one built here.
-                    if self.store.run_exists(run_id):
-                        run = self.store.load_run(run_id)
-                    else:
-                        run = self._infra_run(
-                            plan, run_id, model, substrate, type(exc).__name__, str(exc)
-                        )
-                        self.store.save_run(run)
-                finally:
-                    # The runner closes a browser it finished with, but a run
-                    # that raised never reached that line. Leaking one is not
-                    # merely untidy: an abandoned browser engine leaves its event
-                    # loop behind, and the *next* browser then refuses to start
-                    # with a message about asyncio that says nothing about the
-                    # run that actually failed. A retry loop turns one real fault
-                    # into a screenful of misleading ones.
-                    _close_quietly(browser)
-
-                if run.failure_class is FailureClass.INFRA and attempt < plan.max_retries:
-                    # Retry once; a transient harness fault should not consume a
-                    # slot in the cohort.
-                    attempt += 1
-                    report.retried.append(run_id)
-                    continue
-                break
-
+        # Merged in index order however the work was run, so a cohort is built
+        # the same way whether one worker or eight produced it.
+        for run_id, classification, retried in results:
             report.run_ids.append(run_id)
-            report.classification[run_id] = (
-                run.failure_class.value if run.failure_class else "application"
-            )
-            if run.failure_class is FailureClass.INFRA:
+            report.classification[run_id] = classification
+            if retried:
+                report.retried.append(run_id)
+            if classification == FailureClass.INFRA.value:
                 report.infra_runs += 1
             else:
                 report.app_runs += 1
 
         return report
+
+    def _swarm(
+        self, plan: RunPlan, model: str, workers: int
+    ) -> list[tuple[str, str, bool]]:
+        """Dispatch every agent at once, a few at a time.
+
+        The agents of a swarm are independent by construction: each gets its
+        own substrate, its own policy and its own trace directory. Running them
+        one after another made a large swarm a long wait for no reason, and the
+        previews now show a run advancing, which is worth watching only if it
+        advances while somebody is looking.
+
+        Bounded rather than unbounded. Every run holds a real browser and the
+        screenshots it takes, so twenty-four at once is twenty-four Chromium
+        processes; a handful at a time finishes promptly without the machine
+        swapping. Results come back in index order regardless of which finished
+        first.
+        """
+        results: list[tuple[str, str, bool] | None] = [None] * plan.n_runs
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                pool.submit(self._one, plan, model, index): index
+                for index in range(plan.n_runs)
+            }
+            for future in as_completed(futures):
+                results[futures[future]] = future.result()
+        return [r for r in results if r is not None]
+
+    def _one(self, plan: RunPlan, model: str, index: int) -> tuple[str, str, bool]:
+        """One agent, from its own substrate to its own trace directory."""
+        fault = plan.faults.get(index)
+        attempt = 0
+        retried = False
+
+        while True:
+            config = _config_with_fault(plan.config, fault)
+            # A policy per run, not per batch. It carries the trail it has
+            # walked and the money it has spent, and two runs sharing one would
+            # interleave both — which a swarm makes certain rather than
+            # unlikely.
+            policy = plan.policy_factory()
+            runner = AgentRunner(
+                self.store, plan.scenario, plan.app, policy, config,
+                start_url=plan.start_url,
+            )
+            browser = self.browser_factory(plan.app)
+            # The substrate is part of the run's identity, so a real Chromium
+            # and the simulated page model do not overwrite each other's traces
+            # or get averaged into one cohort (see ``analyze_scenario``).
+            # Deterministic across retries.
+            substrate = getattr(browser, "substrate", type(browser).__name__)
+            run_id = f"{plan.scenario.id}-{model}-{substrate}-{index:02d}"
+            try:
+                run = runner.run(browser, run_id)
+            except Exception as exc:  # noqa: BLE001 — harness faults are data
+                # The runner saves a run that failed part-way, carrying the
+                # steps it had already taken. Overwriting that with a fresh
+                # empty run is how thirty-four steps of real navigation became
+                # "0 steps, crashed". Only a run that never got far enough to
+                # record anything needs one built here.
+                if self.store.run_exists(run_id):
+                    run = self.store.load_run(run_id)
+                else:
+                    run = self._infra_run(
+                        plan, run_id, model, substrate, type(exc).__name__, str(exc)
+                    )
+                    self.store.save_run(run)
+            finally:
+                # The runner closes a browser it finished with, but a run that
+                # raised never reached that line. Leaking one is not merely
+                # untidy: an abandoned browser engine leaves its event loop
+                # behind, and the *next* browser then refuses to start with a
+                # message about asyncio that says nothing about the run that
+                # actually failed.
+                _close_quietly(browser)
+
+            if run.failure_class is FailureClass.INFRA and attempt < plan.max_retries:
+                # Retry once; a transient harness fault should not consume a
+                # slot in the cohort.
+                attempt += 1
+                retried = True
+                continue
+            break
+
+        classification = run.failure_class.value if run.failure_class else "application"
+        return run_id, classification, retried
 
     def _infra_run(
         self,

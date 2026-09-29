@@ -268,7 +268,7 @@ class ThePagesObeyTheWordGuard(unittest.TestCase):
         _modelled_batch(store)
         blob = pages.run_blob(store, "upgrade_workspace")
         page = render_run(blob, pages.run_meta(store, "upgrade_workspace"))
-        for href in ('href="/"', 'href="/new"', 'href="/watch"', 'href="/setup"'):
+        for href in ('href="/"', 'href="/new"', 'href="/settings"'):
             self.assertIn(href, page)
         self.assertIn("ClickThrough", page)
 
@@ -411,10 +411,21 @@ class ServedWorkspace(unittest.TestCase):
         self.assertIn('action="/new"', body)
         self.assertIn('method="post"', body)
 
-    def test_setup_reports_the_configuration(self):
-        status, body = self._get("/setup")
+    def test_settings_reports_the_configuration(self):
+        status, body = self._get("/settings")
         self.assertEqual(status, 200)
-        self.assertIn("Setup", body)
+        self.assertIn("Settings", body)
+
+    def test_the_old_setup_address_still_arrives(self):
+        """The page was called Setup until the header was given readable tabs.
+
+        A bookmark should not stop working because a word changed, so the old
+        address redirects rather than 404s.
+        """
+        status, body = self._get("/setup")
+        self.assertIn(status, (200, 301, 302, 303))
+        if status == 200:
+            self.assertIn("Settings", body)
 
     def test_a_run_page_is_served_for_an_agent_run_id(self):
         status, body = self._get(
