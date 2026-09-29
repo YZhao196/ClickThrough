@@ -27,11 +27,12 @@ def step(
     changed: bool = True,
     believed: str = "",
     hit: str = "",
+    point: tuple[int, int] | None = (10, 10),
 ) -> Step:
     return Step(
         run_id="r",
         index=index,
-        action=Action(kind=kind, point=(10, 10), believed_label=believed or None),
+        action=Action(kind=kind, point=point, believed_label=believed or None),
         timestamp=float(index),
         dom_delta=DOMDelta(changed=1 if changed else 0),
         state_ref=state,
@@ -193,6 +194,76 @@ class Ranking(unittest.TestCase):
         a = compute(analysis(run(*steps)))
         self.assertEqual(a.hardest[0].failure_rate, 1.0)
         self.assertEqual(a.hardest[0].steps, 4)
+
+
+class PointerTravel(unittest.TestCase):
+    """How far apart a screen put the things it made an agent reach for.
+
+    The one thing this must never become is a claim about a person: the trace
+    records where an action *landed*, not how anything got there, so the figure
+    is a lower bound on any real traversal rather than an effort.
+    """
+
+    def test_the_distance_between_two_points_is_added_up(self) -> None:
+        a = compute(
+            analysis(run(step(0, point=(0, 0)), step(1, point=(3, 4))))
+        )
+        self.assertEqual(a.screens[0].travel, 5)
+        self.assertEqual(a.screens[0].hops, 1)
+        self.assertEqual(a.screens[0].longest_hop, 5)
+
+    def test_a_screen_with_one_point_has_no_travel(self) -> None:
+        """There is no distance from one place to itself."""
+        a = compute(analysis(run(step(0, point=(40, 40)))))
+        self.assertEqual(a.screens[0].travel, 0)
+        self.assertEqual(a.screens[0].hops, 0)
+        self.assertEqual(a.screens[0].mean_hop, 0.0)
+
+    def test_a_step_with_no_point_is_skipped_rather_than_counted_as_the_origin(self) -> None:
+        """An address-less action has no coordinate, and (0, 0) is a real place."""
+        a = compute(
+            analysis(run(step(0, point=(100, 100)), step(1, point=None), step(2, point=(100, 140))))
+        )
+        self.assertEqual(a.screens[0].travel, 40, "the gap was bridged across a missing point")
+
+    def test_travel_is_not_carried_across_a_screen_change(self) -> None:
+        """The distance from here to the next screen is not travel *here*."""
+        a = compute(
+            analysis(run(step(0, state="s0", point=(0, 0)), step(1, state="s1", point=(900, 900))))
+        )
+        by_screen = {s.screen: s for s in a.screens}
+        self.assertEqual(by_screen["s0"].travel, 0)
+        self.assertEqual(by_screen["s1"].travel, 0)
+
+    def test_coming_back_to_a_screen_starts_its_travel_again(self) -> None:
+        """Two stays are two stays, not one long one across the screen in between."""
+        a = compute(
+            analysis(
+                run(
+                    step(0, state="s0", point=(0, 0)),
+                    step(1, state="s1", point=(500, 500)),
+                    step(2, state="s0", point=(200, 200)),
+                )
+            )
+        )
+        by_screen = {s.screen: s for s in a.screens}
+        self.assertEqual(by_screen["s0"].travel, 0, "the arrival was joined to the first stay")
+        self.assertEqual(by_screen["s1"].travel, 0)
+
+    def test_the_longest_single_hop_is_kept_apart_from_the_total(self) -> None:
+        """Many small moves and two enormous ones are different screens."""
+        a = compute(
+            analysis(
+                run(
+                    step(0, point=(0, 0)),
+                    step(1, point=(10, 0)),
+                    step(2, point=(912, 0)),
+                )
+            )
+        )
+        self.assertEqual(a.screens[0].travel, 912)
+        self.assertEqual(a.screens[0].longest_hop, 902)
+        self.assertNotEqual(a.screens[0].mean_hop, a.screens[0].longest_hop)
 
 
 if __name__ == "__main__":

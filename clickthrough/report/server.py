@@ -1,15 +1,25 @@
 """Local workspace server for the report UI. Design §8.
 
 Stdlib only: ``http.server`` over ``socketserver``. It is one person's workspace
-for the runs they have made: the list of them, a form that starts a new one, a
-page per run with its playback and findings, the live view of a run being
-written, and the model configuration a run depends on.
+for the runs they have made: the applications they have been pointed at, a form
+that starts a new one, five screens per run, the live view of a run being
+written, and the configuration a run depends on.
 
-    /            every run, newest first
-    /new         start one (POST-only — see :meth:`_Handler._create_run`)
-    /run/<id>    one run: playback, findings, evidence, and its live state
-    /watch       runs being written now
-    /setup       what the model and browser configuration is, read-only
+    /                       the applications run against, newest activity first
+    /runs                   every run, newest first — the same runs by time
+    /new                    start one (POST-only — see :meth:`_Handler._create_run`)
+    /run/<id>               a run's overview, and its live state
+    /run/<id>/<screen>      that run's findings, playback, swimlane or routes
+    /project/<id>           one application, and every run pointed at it
+    /bundle/<id>            a named set of runs somebody chose
+    /watch                  runs being written now
+    /welcome                the introduction, offered once
+    /settings[/<screen>]    the key, the model, the browser, the commands
+    /calibration            what the labels say about the model's confidence
+
+``/setup`` still resolves, redirecting to ``/settings``: the page was called
+Setup until the header was given tabs somebody could read, and a bookmarked
+address should not stop working because a word changed.
 
 It exists so a reviewer can open a run, scrub the annotated playback, and
 confirm or dismiss findings; those confirmations are the labelling stream the
@@ -676,7 +686,7 @@ class _Handler(BaseHTTPRequestHandler):
             # would start and then every agent would fail at its first decision,
             # which reads as the application breaking.
             error = (
-                "No API key is set, so a run cannot start. Add one on Setup; a run "
+                "No API key is set, so a run cannot start. Add one in Settings; a run "
                 "drives a real model, and the model is what decides where to click."
             )
         if error:

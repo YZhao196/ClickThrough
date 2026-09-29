@@ -209,6 +209,14 @@ def _analytics(analysis: ScenarioAnalysis) -> dict[str, Any]:
                 "reversals": s.reversals,
                 "loops": s.loops,
                 "longest_visit": s.longest_visit,
+                # Pointer travel, in the pixels of the viewport the run used.
+                # The trace does not carry the viewport, so this is a raw
+                # figure comparable within a batch and not across batches run
+                # at different window sizes. The page says so.
+                "travel": s.travel,
+                "hops": s.hops,
+                "mean_hop": round(s.mean_hop, 1),
+                "longest_hop": s.longest_hop,
                 "failure_rate": round(s.failure_rate, 4),
                 "rankable": s.rankable,
             }

@@ -831,12 +831,14 @@ def _analytics_html(analytics: dict[str, Any], screen_titles: dict[str, Any]) ->
             f'{esc(_fmt_num(info.get("steps", 0)))}</td>'
             f'<td class="num">{esc(_fmt_value(info.get("failure_rate"), "percent"))}</td>'
             f'<td class="num">{esc(_fmt_num(info.get("longest_visit", 0)))}</td>'
+            f'<td class="num">{esc(_fmt_num(info.get("travel", 0)))}</td>'
             "</tr>"
         )
     table = (
         '<table class="per-screen where"><caption>Screen by screen, worst first'
         "</caption><thead><tr><th>Screen</th><th>Reached by</th><th>Steps</th>"
         "<th>Changed nothing</th><th>Rate</th><th>Longest stay</th>"
+        "<th>Pointer travel</th>"
         f'</tr></thead><tbody>{"".join(rows)}</tbody></table>'
     )
 
@@ -987,6 +989,14 @@ def _report_sections(
             "the measure of a screen that did not communicate. It describes agents "
             "and no one else. Read it as a list of places to open, not as a score "
             "for the application.</p>",
+            '<p class="where-blurb">Pointer travel is the straight-line distance '
+            "between the points an agent acted on, added up within each screen. It "
+            "is not a mouse path and this is not a person&#x27;s effort: the trace "
+            "records where an action landed, not how anything got there, so it is "
+            "a lower bound on any real traversal. Read it as how far apart this "
+            "screen put the things it made an agent reach for. The figure is in "
+            "the pixels of the window that run used, so compare it across runs of "
+            "one batch rather than across batches.</p>",
             _analytics_html(analytics, blob.get("screen_titles") or {}),
             "</section>",
         ]
@@ -1720,7 +1730,7 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
                 "title": "A run cannot start yet.",
                 "body_html": "This machine is missing "
                 + "; and ".join(missing)
-                + ". See Setup for the current state.",
+                + ". See Settings for the current state.",
             }
         )
 
@@ -1800,7 +1810,7 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
 
 
 # --------------------------------------------------------------------------
-# Setup
+# Settings
 # --------------------------------------------------------------------------
 
 

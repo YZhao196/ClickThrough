@@ -16,7 +16,7 @@ what the folder is for (§4.1).
 
 ---
 
-## The nine that are computable from the trace as it stands
+## The ten that are computable from the trace as it stands
 
 ### 1. Reach — how many runs got to this screen at all
 
@@ -109,9 +109,41 @@ went, and it is where a person's patience would go too.
 
 ---
 
+### 10. Pointer travel — how far apart the targets are
+
+**What it is.** The straight-line distance between the points an agent acted on,
+added up within each stay on a screen. The mean hop and the longest single hop
+come with it, because a large total made of many small moves is a different
+screen from one made of two enormous ones.
+
+**Why it matters.** A screen whose controls are spread out makes everything on
+it cost more to reach. A confirmation button in the top right and its cancel in
+the bottom left is a layout fact, and this is the number that says so. It is
+also the check on a grouping mistake: a screen where the agent crossed the whole
+window to get back to where it started is a screen whose layout does not match
+the order the task is done in.
+
+**How.** `Action.point` per step, Euclidean distance between consecutive points
+within one stay, reset whenever the screen changes.
+
+**What it is not, and this is most of what matters about it.** It is not a mouse
+path and it is not anybody's effort. The trace records where an action *landed*,
+not how anything got there — a computer-use agent jumps to its target and there
+is no path to measure — so this is a **lower bound** on any real traversal, and
+for a person it would be a very low one: no approach, no overshoot, no
+correction, no movement that lands nowhere. Read it as the separation of the
+targets a screen presented, never as how hard the screen was to use.
+
+**A limit on comparing it.** The figure is in the CSS pixels of the window the
+run used, and the viewport is not persisted in the trace. So it is comparable
+across the runs of one batch, which all ran in the same window, and not across
+batches run at different sizes. Recording the viewport would fix that; it is not
+recorded, and reporting a raw figure with that said is better than normalising
+by a value nobody wrote down.
+
 ## The one that needed something recorded, and is now computed
 
-### 10. Misread controls — what the agent thought it clicked
+### 11. Misread controls — what the agent thought it clicked
 
 **What it is.** Every click carries a description the agent gave of what it
 believed it was pressing. The substrate hit-tests the coordinate and knows what
@@ -134,14 +166,14 @@ scored as silent, not as wrong.
 
 ## The one that is now computable and is not computed
 
-### 11. Controls nobody touched
+### 12. Controls nobody touched
 
 **What it is.** Controls present on a screen that no run clicked.
 
 **Why it matters.** An affordance nobody used is either invisible, or not
 believed to be interactive, and both are defects worth knowing about.
 
-**What is missing.** Nothing to record — item 10 supplies the hit label, and
+**What is missing.** Nothing to record — item 11 supplies the hit label, and
 the rendered page's controls are already captured per step in the accessibility
 snapshot. What is missing is the join: matching a per-step accessibility
 snapshot's controls against the labels hit on that screen across every run, and
@@ -155,7 +187,7 @@ earns a place on the page.
 
 ## Where these appear
 
-The first nine and item 10 are rendered, worst screen first, in the **Where to
+The ten above and item 11 are rendered, worst screen first, in the **Where to
 look** section of a run's page — `clickthrough/report/html.py:_analytics_html`,
 computed by `clickthrough/report/data.py:_analytics`. Every rate is shown beside
 the count it was taken over, and a screen with fewer than `MIN_STEPS_TO_RANK`

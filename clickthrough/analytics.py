@@ -1,6 +1,6 @@
 """What is worth measuring about an interface. `ANALYTICS.md` is the reasoning.
 
-Nine of these are computed from the trace as it already stands, and one — the
+Ten of these are computed from the trace as it already stands, and one — the
 label the agent actually hit — is recorded now specifically so it can be. All of
 them answer the same question: somebody has built a page and wants to know where
 to look. None of them answers "how good is this page", which is not a question a
@@ -13,6 +13,7 @@ for (§4.1).
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,11 +42,21 @@ class ScreenReport:
     reversals: int
     loops: int
     longest_visit: int
+    # Pointer travel, in the CSS pixels of the viewport the run used. See
+    # `_travel` for what this is and, more importantly, what it is not.
+    travel: int = 0
+    hops: int = 0
+    longest_hop: int = 0
 
     @property
     def failure_rate(self) -> float:
         """Steps here that changed nothing, over steps taken here."""
         return self.no_progress / self.steps if self.steps else 0.0
+
+    @property
+    def mean_hop(self) -> float:
+        """The average distance between two things this screen made an agent reach for."""
+        return self.travel / self.hops if self.hops else 0.0
 
     @property
     def rankable(self) -> bool:
@@ -95,6 +106,9 @@ def compute(analysis: Any) -> Analytics:
     loops: Counter[str] = Counter()
     longest: dict[str, int] = defaultdict(int)
     titles: dict[str, str] = {}
+    travel: Counter[str] = Counter()
+    hops: Counter[str] = Counter()
+    longest_hop: dict[str, int] = defaultdict(int)
 
     wrong_turn: dict[str, int] = {}
     stopped_at: dict[str, str] = {}
@@ -107,6 +121,7 @@ def compute(analysis: Any) -> Analytics:
         states = states_by_run.get(run.id, {})
         seen: set[str] = set()
         current, streak = "", 0
+        previous_point: tuple[int, int] | None = None
 
         for index, step in enumerate(run.steps):
             info = states.get(step.state_ref, {})
@@ -126,7 +141,21 @@ def compute(analysis: Any) -> Analytics:
                     seen.add(screen)
                 visits[screen] += 1
                 current, streak = screen, 0
+                # Travel is within one stay. The distance from a point on this
+                # screen to a point on the next is not travel *here*, and
+                # counting it would put a screen's figure up because of where
+                # the run went afterwards.
+                previous_point = None
             streak += 1
+
+            point = getattr(step.action, "point", None)
+            if point is not None:
+                if previous_point is not None:
+                    hop = _distance(previous_point, point)
+                    travel[screen] += hop
+                    hops[screen] += 1
+                    longest_hop[screen] = max(longest_hop[screen], hop)
+                previous_point = tuple(point)
 
             # `is_empty` already counts a changed address as a change, so a
             # click that navigated is progress even when the markup behind it
@@ -179,6 +208,9 @@ def compute(analysis: Any) -> Analytics:
             reversals=reversals[screen],
             loops=loops[screen],
             longest_visit=longest[screen],
+            travel=travel[screen],
+            hops=hops[screen],
+            longest_hop=longest_hop[screen],
         )
         for screen, count in steps.items()
     ]
@@ -192,6 +224,15 @@ def compute(analysis: Any) -> Analytics:
         stopped_at=stopped_at,
         misreadings=misreadings,
     )
+
+
+def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:
+    """Straight-line distance between two recorded points, in CSS pixels.
+
+    Rounded to whole pixels because the input is whole pixels: a fractional
+    figure here would be precision the trace does not have.
+    """
+    return int(round(math.hypot(a[0] - b[0], a[1] - b[1])))
 
 
 def _same_label(believed: str, actual: str) -> bool:
