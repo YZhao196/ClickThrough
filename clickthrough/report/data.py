@@ -91,7 +91,14 @@ def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]
             # The cohort these figures describe. One scenario, one model, one
             # substrate — a reader who cannot see all three cannot tell what
             # the numbers are an average over.
+            #
+            # `agent_model` is the *probe's* identity, which is a fixed string;
+            # `agent_version` is the model that actually ran. Both are needed,
+            # and only the first was here: a report could say "claude-computer-
+            # use on chromium" without ever naming a model, which is the one
+            # thing §7 makes load-bearing.
             "agent_model": analysis.agent_model,
+            "agent_version": analysis.agent_version,
             "substrate": analysis.substrate,
             "repo_ref": analysis.scenario.repo_ref,
             "sanctioned_frictions": [

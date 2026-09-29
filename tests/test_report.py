@@ -50,6 +50,24 @@ def _analyse(policy: str = "strong", scenario_id: str = "upgrade_workspace"):
     return store, analyze_scenario(store, scenario, app, DeterministicReviewer())
 
 
+class TheCohortNamesWhatRan(unittest.TestCase):
+    def test_the_report_names_the_model_and_not_only_the_probe(self) -> None:
+        """§7. The probe's identity is a fixed string; the model is not.
+
+        A report reading "claude-computer-use on chromium" names no model at
+        all — and `report.data`'s own comment says one scenario, one model, one
+        substrate, because a reader who cannot see all three cannot tell what
+        the numbers are an average over. The model was recorded on the run and
+        never reached the page, so a cohort was unidentifiable in the one
+        artifact a reader is given.
+        """
+        store, analysis = _analyse()
+        blob = report_data(store, analysis)
+        version = blob["scenario"]["agent_version"]
+        self.assertTrue(version, "the blob carries no model version")
+        self.assertIn(version, render_report(blob))
+
+
 class ForbiddenVocabulary(unittest.TestCase):
     def test_a_user_claim_in_authored_copy_is_caught(self):
         with self.assertRaises(AssertionError) as ctx:

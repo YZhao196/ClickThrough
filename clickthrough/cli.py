@@ -458,6 +458,36 @@ def cmd_report(args) -> int:
 
     _configure_retrieval(args)
     store = _store(args)
+
+    if args.scenario not in scenarios():
+        # The folder-and-goal path. Its scenario lives in the store rather than
+        # the registry, and it has no app model, so it is resolved the way the
+        # served UI resolves it. Without this branch `report` refused the output
+        # of `explore` — the product's primary flow — leaving the CLI unable to
+        # render the one thing the product exists to produce.
+        from .report.app import RunNotFound, run_blob
+
+        try:
+            blob = run_blob(store, args.scenario)
+        except RunNotFound:
+            known = sorted({s.id for s in store.list_scenarios()} | set(scenarios()))
+            raise SystemExit(
+                f"unknown scenario {args.scenario!r}. Known: {', '.join(known)}"
+            )
+        html = render_report(blob)
+        out = Path(args.out) if args.out else Path("artifacts") / f"report-{args.scenario}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(html, encoding="utf-8")
+        print(f"wrote {out} ({len(html):,} bytes)")
+        if blob.get("trace_only"):
+            print(
+                "note: this run has no model of the application, so the report "
+                "carries the traversal and the notices rather than a cohort "
+                "statistic. Run `review --folder` to have the source judge the "
+                "path it took (§4.1)."
+            )
+        return 0
+
     scenario, app = _scenario(args.scenario)
     analysis = analyze_scenario(store, scenario, app, DeterministicReviewer())
     if args.judge:

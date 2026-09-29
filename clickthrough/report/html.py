@@ -746,6 +746,11 @@ def _report_header(blob: dict[str, Any]) -> list[str]:
         sub.append(f"tenant {esc(scenario['tenant_id'])}")
     if scenario.get("agent_model"):
         cohort = esc(scenario["agent_model"])
+        if scenario.get("agent_version"):
+            # The probe's identity first, then the model that ran it. Without
+            # the second this reads "claude-computer-use on chromium" and names
+            # no model at all — which §7 makes the one thing a reader needs.
+            cohort += f' (<span data-quoted>{esc(scenario["agent_version"])}</span>)'
         if scenario.get("substrate"):
             cohort += f" on {esc(scenario['substrate'])}"
         sub.append(f"cohort {cohort}")
