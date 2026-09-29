@@ -30,13 +30,20 @@ supplied.
 So the product demonstrably does the thing it exists to do, on an application
 nobody here wrote.
 
-**The caveat:** the owner of that site knew where the community page was, even
-though the model did not. "An interface nobody involved has seen" is therefore
-still untested, and it is the case a customer actually presents. Expect a
-harder goal to go worse, and expect to rewrite the prompt before its numbers
-mean anything. Two further limits: every path run so far is a clean one, and
-the `--folder` given for the live run was the design system rather than that
-site's source, so `review` cannot be trusted for it — on a real engagement,
+**A hard goal then ran to completion, and found something.** Asked "find out
+how much shipping costs" on the same site, the agent spent all 40 steps of its
+budget without finding it — cycling through Support eight times, BuildKits
+five, BuildBox, Community, the footer and a hamburger menu. The site says
+nothing about shipping anywhere, so a customer asking that question has
+nowhere to go. That is the product producing an answer, not a demonstration
+that it runs.
+
+**The caveat:** the owner of that site knew the answers, even though the model
+did not, so "an interface nobody involved has seen" is still untested — and it
+is the case a customer actually presents. Five runs is not a study, and every
+goal so far has been one this repository chose. One further limit: the
+`--folder` given for the live runs was the design system rather than that
+site's source, so `review` cannot be trusted for them — on a real engagement,
 pass the application's own folder.
 
 One thing that came out of these runs is worth knowing before you try:
