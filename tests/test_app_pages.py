@@ -29,6 +29,8 @@ from clickthrough.report.html import (
     NAV,
     RUN_SCREENS,
     SETTINGS_SCREENS,
+    _SERVED_TOKENS,
+    _TOKENS,
     FORBIDDEN_UI_WORDS,
     _CSS,
     _analytics_html,
@@ -38,6 +40,7 @@ from clickthrough.report.html import (
     render_projects,
     render_new,
     render_run,
+    render_report,
     render_runs,
     render_setup,
     settings_path,
@@ -565,13 +568,16 @@ class TheDesignSystemsTypefacesAreServed(ServedWorkspace):
         self.assertTrue(body.startswith(b"wOF2"))
 
     def test_every_typeface_the_tokens_name_is_present(self):
-        import re as _re
-
         from clickthrough.report.html import _tokens
 
         page = self._get("/")[1]
         # The page's own stylesheet, plus the token file's @font-face rules.
-        wanted = set(_re.findall(r"url\(\"?fonts/([\w.-]+\.woff2)", self._tokens_source()))
+        # The design system writes its font URLs relative (`../fonts/…`), and
+        # `_tokens(served=True)` makes them absolute on the way into a page.
+        # Either form has to name a file that is actually vendored.
+        wanted = set(
+            re.findall(r"url\(\"?(?:\.\./)?fonts/([\w.-]+\.woff2)", self._tokens_source())
+        )
         self.assertTrue(wanted, "the tokens name no typefaces; has the file moved?")
         for name in sorted(wanted):
             with self.subTest(font=name):
@@ -595,7 +601,8 @@ class TheDesignSystemsTypefacesAreServed(ServedWorkspace):
 
     @staticmethod
     def _tokens_source() -> str:
-        # The *file*, not `_TOKENS`: the report strips @font-face on the way in.
+        # The *file*, not `_TOKENS`: the report strips @font-face on the way in,
+        # so the vendored source is the only place the named typefaces survive.
         from pathlib import Path
 
         return (
@@ -603,7 +610,8 @@ class TheDesignSystemsTypefacesAreServed(ServedWorkspace):
             / "clickthrough"
             / "report"
             / "design"
-            / "tokens.css"
+            / "tokens"
+            / "fonts.css"
         ).read_text(encoding="utf-8")
 
 
@@ -1328,3 +1336,139 @@ class TheWelcomeCanBeReset(unittest.TestCase):
             self.assertFalse(onboarding.is_done())
         finally:
             onboarding.home = original  # type: ignore[assignment]
+
+
+class TheDesignSystemIsActuallyApplied(unittest.TestCase):
+    """Vendoring a design system is not the same as using one.
+
+    The tokens were in the tree and applied nowhere: the typefaces were stripped
+    from both documents, so every page rendered in the system fallback, and the
+    dark block had no way to be reached. These hold the wiring rather than the
+    values — the values are the design system's business, not this test's.
+    """
+
+    def test_the_tokens_are_the_systems_own_files(self) -> None:
+        """Not a generated subset: the authored set is what the system is."""
+        from clickthrough.report.html import TOKEN_FILES
+
+        root = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "clickthrough" / "report" / "design" / "tokens"
+        )
+        for name in TOKEN_FILES:
+            with self.subTest(file=name):
+                self.assertTrue((root / name).is_file(), f"{name} is not vendored")
+        # The motion set is the one that was missing entirely from the generated
+        # copy, so it is the one worth naming.
+        self.assertIn("--motion-duration-fast-01", _SERVED_TOKENS)
+        self.assertIn("--motion-easing-productive-entrance", _SERVED_TOKENS)
+
+    def test_the_durations_are_defined_once(self) -> None:
+        """Two definitions of one duration is how they drift apart."""
+        self.assertNotIn("--motion-duration-fast-01:", _CSS)
+        self.assertIn("--motion-duration-fast-01:", _SERVED_TOKENS)
+
+    def test_a_served_page_keeps_the_typefaces_and_the_artifact_does_not(self) -> None:
+        """The interface loads IBM Plex; the emailed file stays one file."""
+        self.assertIn("@font-face", _SERVED_TOKENS)
+        self.assertNotIn("@font-face", _TOKENS)
+
+    def test_the_font_urls_are_absolute(self) -> None:
+        """Relative resolves from `/` and from nowhere else.
+
+        A page at `/settings/model` would ask for `/settings/fonts/…`, get a
+        404, and fall back — which is how a design system stops being one
+        without anybody noticing.
+        """
+        self.assertIn('url("/fonts/', _SERVED_TOKENS)
+        self.assertNotIn('url("../fonts/', _SERVED_TOKENS)
+
+    def test_every_typeface_the_system_names_is_served_with_that_name(self) -> None:
+        named = set(re.findall(r'url\("/fonts/([\w.-]+\.woff2)"', _SERVED_TOKENS))
+        self.assertTrue(named, "the tokens name no typefaces any more")
+        for name in sorted(named):
+            with self.subTest(font=name):
+                path = (
+                    pathlib.Path(__file__).resolve().parent.parent
+                    / "clickthrough" / "report" / "design" / "fonts" / name
+                )
+                self.assertTrue(path.is_file(), f"{name} is named but not vendored")
+
+    def test_both_themes_are_reachable(self) -> None:
+        """The dark block existed and nothing could reach it."""
+        self.assertIn('[data-theme="dark"]', _SERVED_TOKENS)
+        page = render_new()
+        self.assertIn("clickthrough-theme", page, "nothing chooses a theme")
+        self.assertIn("data-theme-toggle", page, "nothing changes it")
+
+    def test_a_served_page_sets_the_theme_before_the_stylesheet(self) -> None:
+        """Set it later and a reader on a dark machine gets a white flash."""
+        page = render_new()
+        self.assertLess(
+            page.index("clickthrough-theme"),
+            page.index("<style>"),
+            "the theme is chosen after the stylesheet, so it will flash",
+        )
+
+    def test_the_emailed_file_carries_the_control_and_no_external_asset(self) -> None:
+        store = _store()
+        _modelled_batch(store)
+        html = render_report(pages.run_blob(store, "upgrade_workspace"))
+        self.assertIn("data-theme-toggle", html)
+        self.assertNotIn("@font-face", html)
+        self.assertNotIn("/fonts/", html)
+
+
+class TheReportSpeaksTheSystemsStatusColours(unittest.TestCase):
+    """"OK" and "warning" were aliased to plain text colour, so they matched."""
+
+    def test_status_resolves_to_a_support_colour(self) -> None:
+        for alias, token in (
+            ("--ok", "--support-success"),
+            ("--warn", "--support-warning"),
+            ("--bad", "--support-error"),
+        ):
+            with self.subTest(alias=alias):
+                self.assertIn(f"{alias}:var({token})", _CSS)
+
+    def test_the_support_colours_differ_between_themes(self) -> None:
+        """A status colour that does not move with the theme is the wrong one."""
+        for token in ("--support-success:", "--support-error:"):
+            with self.subTest(token=token):
+                light = _SERVED_TOKENS.split('[data-theme="dark"]')[0]
+                dark = _SERVED_TOKENS.split('[data-theme="dark"]')[1]
+                self.assertIn(token, light)
+                self.assertIn(token, dark)
+                get = lambda b: re.search(re.escape(token) + r"\s*([^;]+);", b).group(1).strip()
+                self.assertNotEqual(get(light), get(dark), f"{token} is the same in both")
+
+
+class TheControlsHaveStates(unittest.TestCase):
+    def test_focus_is_drawn_inside_the_control(self) -> None:
+        """A ring outside a button in a row moves the row when it is focused."""
+        self.assertIn("outline:2px solid var(--focus);outline-offset:-2px", _CSS)
+
+    def test_a_disabled_control_looks_disabled(self) -> None:
+        self.assertIn("cursor:not-allowed", _CSS)
+        self.assertIn("--border-disabled", _CSS)
+        self.assertIn("--text-disabled", _CSS)
+
+    def test_hover_and_press_come_from_the_layer_tokens(self) -> None:
+        self.assertIn("--layer-hover-01", _CSS)
+        self.assertIn("--layer-active-01", _CSS)
+
+    def test_the_primary_button_uses_the_systems_hover_colour(self) -> None:
+        """It brightened itself with a filter instead."""
+        self.assertIn("--button-primary-hover", _CSS)
+        self.assertNotIn("filter:brightness(1.08)", _CSS)
+
+    def test_no_colour_is_written_by_hand_where_a_token_exists(self) -> None:
+        for literal in ("rgba(22,22,22,0.62)", "rgba(22,22,22,0.12)", "box-shadow:0 6px 16px"):
+            with self.subTest(literal=literal):
+                self.assertNotIn(literal, _CSS)
+        self.assertIn("var(--overlay)", _CSS)
+        self.assertIn("var(--shadow)", _CSS)
+
+    def test_the_page_column_is_one_value(self) -> None:
+        self.assertIn("--page-width:1060px", _CSS)
+        self.assertNotIn("max-width:1060px", _CSS)

@@ -151,13 +151,37 @@ python -m clickthrough model                     # the model configuration, and 
 `SHIP.md` lists what stands between this and a release.
 
 The review UI and the report are built on the **BuildNexus design system**: its
-tokens are vendored (`clickthrough/report/design/tokens.css`) and inlined, so the
-report keeps its no-external-assets guarantee, and the components are followed by
-semantics — a Banner with a `warning` variant, a Blankslate for an empty state, a
-Label for provenance — rendered by hand on those tokens. The React components the
-design system ships are not used: this is a zero-dependency, no-build artefact,
-and adopting the design language is a real adoption while claiming to use the
-components would not be.
+own token files are vendored verbatim (`clickthrough/report/design/tokens/`) and
+inlined, so the report keeps its no-external-assets guarantee, and the components
+are followed by semantics — a Banner with a `warning` variant, a Blankslate for
+an empty state, a Label for provenance — rendered by hand on those tokens. The
+React components the design system ships are not used: this is a zero-dependency,
+no-build artefact, and adopting the design language is a real adoption while
+claiming to use the components would not be.
+
+Four things are applied rather than merely vendored:
+
+- **Both themes.** The tokens carry White and Gray 100. The page follows the
+  operating system and a control in the header overrides it and remembers the
+  choice; the theme is set before the stylesheet is parsed, so there is no flash
+  of the wrong one. The emailed report carries the same control.
+- **The typefaces.** IBM Plex is vendored and served from `/fonts/`. The served
+  application loads it; the exported report drops the `@font-face` rules and
+  falls back to the system stack, because a font fetched over a path is an
+  external asset and the file has to survive being emailed.
+- **The interaction states.** Hover, press, focus and disabled read from the
+  system's own tokens — `--layer-hover-01`, `--button-primary-active`,
+  `--focus`, `--border-disabled` — with focus drawn inside the control so
+  focusing a button in a row does not move the row.
+- **The motion.** Durations and easings come from `tokens/motion.css` and are
+  defined nowhere else, which is what keeps them from drifting. Entrances
+  decelerate, exits accelerate, moves stay in the system's 8–24px range, and
+  nothing loops. Under `prefers-reduced-motion` the tokens zero themselves out.
+
+`components/bnx.css` is deliberately not vendored. The report keeps its own
+class names, so its 14 KB would be dead weight on every page and every report;
+its state values are what the report's controls are written against instead, and
+the source is named where each one is used.
 
 The rest of the tool is the **regression harness**: purpose-built applications
 with planted defects, which is how the pipeline is checked without pointing it at
@@ -433,7 +457,7 @@ the claim, the falsification test most likely to fail, and the parity rules that
 stop an agent and a participant being asked different questions. What it does not
 have is participants.
 
-`for-human.md` lists every loose end, in the order I would fix them.
+The loose ends live in `CickThroughtodo.md`, one folder up, in the order I would fix them.
 
 ---
 

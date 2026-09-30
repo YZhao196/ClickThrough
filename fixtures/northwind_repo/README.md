@@ -17,7 +17,7 @@ names a repository (`invite_and_upgrade`, which names
 checkout serves every scenario of that tenant — but the file names here do not
 pretend to be a real application's layout, and the refs are the fixture model's.
 
-Three things follow, and they belong in `for-human.md` rather than being
+Three things follow, and they belong in `CickThroughtodo.md` rather than being
 assumed:
 
 - Retrieving from this directory proves the *mechanism*, not the product. A

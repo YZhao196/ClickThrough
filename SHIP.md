@@ -1,6 +1,6 @@
 # What stands between this and shipping
 
-Written 2026-09-29, after the folder-and-goal path was built. `for-human.md` is
+Written 2026-09-29, after the folder-and-goal path was built. `CickThroughtodo.md`, one folder up, is
 the full account of what is done and what is open; this is only the part that
 blocks a release, in the order I would work through it.
 

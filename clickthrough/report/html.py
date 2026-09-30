@@ -1087,15 +1087,21 @@ def render_report(blob: dict[str, Any]) -> str:
         '<meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title data-quoted>{esc(title)}</title>",
+        f"<script>{_THEME_JS}</script>",
         f"<style>{_TOKENS}{_CSS}</style>",
         "</head>",
         "<body>",
+        # The file has no navigation — it is meant to be emailed and read — so
+        # the theme control gets a bar of its own rather than a place in a
+        # header that is not there.
+        f'<div class="file-bar">{_theme_toggle_html()}</div>',
         *_report_header(blob),
         "<main>",
         *_report_sections(blob),
         "</main>",
         _json_script(blob),
         f"<script>{_JS}</script>",
+        f"<script>{_THEME_TOGGLE_JS}</script>",
         "</body>",
         "</html>",
     ]
@@ -1109,6 +1115,78 @@ def render_report(blob: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------
 
 PRODUCT_NAME = "ClickThrough"
+
+# The theme, chosen before the first paint.
+#
+# This runs in `<head>`, above the stylesheet, so the attribute is already on
+# `<html>` when the browser first styles the document. Set it later — from a
+# script at the end of the body, which is where every other script here lives —
+# and a reader on a dark machine gets a white page for a frame and then a dark
+# one, which is worse than either.
+#
+# The stored choice wins, then the operating system. Storage is wrapped because
+# a `file://` document is refused it by some browsers, and the emailed report
+# has to fall back to the operating system rather than throw.
+_THEME_JS = """
+(function () {
+  "use strict";
+  var stored = null;
+  try { stored = window.localStorage.getItem("clickthrough-theme"); } catch (err) { stored = null; }
+  if (stored !== "light" && stored !== "dark") {
+    var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    stored = dark ? "dark" : "light";
+  }
+  document.documentElement.setAttribute("data-theme", stored);
+})();
+"""
+
+# The control that changes it. A button with `aria-pressed` rather than a
+# checkbox: it reads as a state, and the words change with the state, so the
+# control and what it does cannot disagree.
+_THEME_TOGGLE_JS = """
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var buttons = document.querySelectorAll("[data-theme-toggle]");
+  if (!buttons.length) { return; }
+
+  function label(theme) {
+    return theme === "dark" ? "Light theme" : "Dark theme";
+  }
+
+  function draw() {
+    var theme = root.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].textContent = label(theme);
+      buttons[i].setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+      buttons[i].setAttribute("title", "Switch to the " + label(theme).toLowerCase());
+    }
+  }
+
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () {
+      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { window.localStorage.setItem("clickthrough-theme", next); } catch (err) { /* no storage, no memory */ }
+      draw();
+    });
+  }
+  draw();
+})();
+"""
+
+
+def _theme_toggle_html() -> str:
+    """The control itself, wherever it is placed.
+
+    Marked by attribute rather than by class so the one script can find every
+    instance without knowing which document it is in, and so a page can carry
+    one without carrying the class.
+    """
+    return (
+        '<button type="button" class="theme-toggle" data-theme-toggle '
+        'aria-pressed="false" aria-label="Dark theme">Dark theme</button>'
+    )
 # Three things a person does with this tool: look at the applications they have
 # run against, start a run, and change how it runs. Everything else is reached
 # from the page it belongs to — the live view is linked from the banner that
@@ -1231,12 +1309,14 @@ def _shell(
             '<meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
             f"<title data-quoted>{esc(title)}</title>",
-            f"<style>{_TOKENS}{_CSS}</style>",
+            f"<script>{_THEME_JS}</script>",
+            f"<style>{_SERVED_TOKENS}{_CSS}</style>",
             "</head>",
             f"<body{body_attrs}>",
             '<header class="app-head">',
             f'<a class="brand" href="/">{esc(PRODUCT_NAME)}</a>',
             _nav_html(active),
+            _theme_toggle_html(),
             "</header>",
             # The page's own content is the region a navigation changed, so it
             # is the region that fades up — the chrome above it is the same on
@@ -1246,6 +1326,10 @@ def _shell(
             body,
             "</div>",
             script,
+            # Appended here rather than at each of the thirteen call sites: the
+            # control is in the chrome every page shares, so its script belongs
+            # to the same place the control does.
+            f"<script>{_THEME_TOGGLE_JS}</script>",
             "</body>",
             "</html>",
         ]
@@ -3247,10 +3331,29 @@ _OVERLAY_JS = """
   wireCopy("preview-copy-claude", "claude");
   wireCopy("preview-copy-codex", "codex");
 
-  if (closer) { closer.addEventListener("click", function () { dlg.close(); }); }
+  // Leaving takes an animation, so `close()` cannot be the first thing that
+  // happens — a dialog that closes immediately has nothing left to animate.
+  // The class starts the exit and the dialog closes when it ends; the timer is
+  // the fallback for a browser that fires no animation event, which is what a
+  // zeroed duration under reduced motion can look like.
+  function dismiss() {
+    if (dlg.classList.contains("is-closing")) { return; }
+    dlg.classList.add("is-closing");
+    var done = false;
+    function finish() {
+      if (done) { return; }
+      done = true;
+      dlg.classList.remove("is-closing");
+      dlg.close();
+    }
+    dlg.addEventListener("animationend", finish, { once: true });
+    setTimeout(finish, 700);
+  }
+
+  if (closer) { closer.addEventListener("click", dismiss); }
   // The dialog itself only receives the click when the press landed outside
   // its content, which is what makes this the backdrop and not the frame.
-  dlg.addEventListener("click", function (event) { if (event.target === dlg) { dlg.close(); } });
+  dlg.addEventListener("click", function (event) { if (event.target === dlg) { dismiss(); } });
   dlg.addEventListener("close", function () { dlg.removeAttribute("data-run"); });
 })();
 """
@@ -3314,37 +3417,58 @@ def _assert_no_forbidden_words(document: str) -> None:
             )
 
 
-def _tokens() -> str:
+# The design system's own token files, in the order `styles.css` declares them.
+# Vendored verbatim rather than transcribed from `tokens.json`: the authored
+# files are what the system is, a generated copy was 28 properties behind them,
+# and refreshing is now a copy rather than a regeneration.
+TOKEN_FILES = (
+    "fonts.css",
+    "colors.css",
+    "typography.css",
+    "spacing.css",
+    "motion.css",
+    "semantic.css",
+)
+
+
+def _tokens(*, served: bool) -> str:
     """The BuildNexus design tokens, inlined.
 
-    Vendored rather than imported: the report is one self-contained file with no
-    external assets and no network, which a stylesheet link would break. Copy
-    the source file over this one to refresh it.
+    Vendored rather than linked: the report is one self-contained file with no
+    external assets and no network, which a stylesheet link would break.
 
-    Nothing here reaches the React components the design system ships — this is
-    a zero-dependency, no-build artifact, so what it can adopt is the **design
-    language**: the colour, type, spacing and radius tokens, and the component
-    *semantics* (a Banner is a Banner, a Blankslate is a Blankslate) rendered by
-    hand on top of those tokens. Using the tokens and the semantics is a real
-    adoption; claiming to use the components would not be.
+    ``served`` decides what happens to the typefaces, and the two documents
+    genuinely differ here rather than cosmetically:
+
+    - **Served** (`_shell`) keeps the `@font-face` rules, because `/fonts/`
+      serves those files — see `report/server.py:_font`. The system writes its
+      URLs relative (`url("../fonts/…")`), which resolves from `/` and from
+      nowhere else, so they are made absolute on the way in. A page at
+      `/settings/model` would otherwise ask for `/settings/fonts/…` and get a
+      404, and the interface would silently fall back — which is precisely how a
+      design system stops being one without anybody noticing.
+    - **The artifact** (`render_report`) drops them. A rule fetching `/fonts/` is
+      an external asset, and a file opened from disk would request a path that
+      is not there. `--font-sans` already names the system stack to fall back on.
     """
-    path = Path(__file__).resolve().parent / "design" / "tokens.css"
-    try:
-        css = path.read_text(encoding="utf-8")
-    except OSError:
-        # A report with no design system is worse-looking and still correct.
-        # Failing to render because a stylesheet is missing would be worse.
-        return ""
-    # The typeface files are dropped on the way in. The report has to be one
-    # file with no external assets — a rule fetched from `/fonts/` is an asset,
-    # and a report opened from disk would request a path that is not there and
-    # silently fall back. The served application keeps them (`report/server.py`
-    # serves `/fonts/`), so the two differ in typeface by exactly this line,
-    # and `--font-sans` already lists the system stack to fall back on.
+    root = Path(__file__).resolve().parent / "design" / "tokens"
+    parts = []
+    for name in TOKEN_FILES:
+        try:
+            parts.append((root / name).read_text(encoding="utf-8"))
+        except OSError:
+            # A report with no design system is worse-looking and still correct.
+            # Failing to render because a stylesheet is missing would be worse.
+            continue
+    css = "\n".join(parts)
+    if served:
+        return re.sub(r'url\("\.\./fonts/', 'url("/fonts/', css)
     return re.sub(r"@font-face\s*\{[^}]*\}", "", css)
 
 
-_TOKENS = _tokens()
+_SERVED_TOKENS = _tokens(served=True)
+# One document, no external assets: the typefaces come out.
+_TOKENS = _tokens(served=False)
 
 
 # The report's own names, pointed at the design system's values. Written this
@@ -3361,29 +3485,26 @@ _CSS = """
   --faint:var(--text-placeholder);
   --line:var(--border-subtle-00);
   --panel:var(--layer-01);
-  --warn:var(--text-primary);
+  /* Status is the system's status. These were aliased to `--text-primary`, so a
+     failure and a success were the same colour and the only thing telling them
+     apart was the word; the design system has support colours and a rule that a
+     status colour never appears without a word, which every status here already
+     carries. */
+  --warn:var(--support-warning);
   --warn-bg:var(--layer-01);
-  --warn-line:var(--border-strong-01);
-  --ok:var(--text-primary);
+  --warn-line:var(--support-warning);
+  --ok:var(--support-success);
   --ok-bg:var(--layer-01);
+  --bad:var(--support-error);
   --space-3:var(--spacing-03);
   --space-5:var(--spacing-05);
   --space-6:var(--spacing-06);
   --space-7:var(--spacing-07);
-  /* Motion, from the design system. The durations are Carbon's and the
-     easings are the *productive* set, which `motion.md` prescribes for product
-     UI — the expressive curves are for marketing and onboarding. Named exactly
-     as BuildNexus names them, so every rule below can be read against
-     `motion.md` rather than against a number somebody picked here. */
-  --motion-duration-fast-01:70ms;
-  --motion-duration-fast-02:110ms;
-  --motion-duration-moderate-01:150ms;
-  --motion-duration-moderate-02:240ms;
-  --motion-duration-slow-01:400ms;
-  --motion-duration-slow-02:700ms;
-  --motion-easing-productive-standard:cubic-bezier(0.2,0,0.38,0.9);
-  --motion-easing-productive-entrance:cubic-bezier(0,0,0.38,0.9);
-  --motion-easing-productive-exit:cubic-bezier(0.2,0,1,0.9);
+  --page-width:1060px;
+  /* Composed from the system's own durations and easings, which live in
+     `tokens/motion.css` and are no longer re-declared here. The productive set
+     is what `motion.md` prescribes for product UI; the expressive curves are
+     for marketing and onboarding, and nothing in this report is either. */
   --motion-transition-hover:var(--motion-duration-fast-01) var(--motion-easing-productive-standard);
   --motion-transition-press:var(--motion-duration-fast-02) var(--motion-easing-productive-standard);
   --motion-transition-enter:var(--motion-duration-moderate-02) var(--motion-easing-productive-entrance);
@@ -3416,7 +3537,7 @@ input,textarea,select,button,
   user-select:text;
 }
 code,kbd,pre,.mono{font-family:var(--font-mono)}
-main{max-width:1060px;margin:0 auto;padding:0 24px 96px}
+main{max-width:var(--page-width);margin:0 auto;padding:0 24px 96px}
 h1{font-size:26px;margin:0 0 4px;letter-spacing:-0.01em}
 h2{font-size:18px;margin:40px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 h3{font-size:15px;margin:0 0 8px}
@@ -3424,7 +3545,7 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .hint{font-weight:400;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
 .empty{color:var(--text-secondary);font-size:14px;font-style:normal;padding:var(--spacing-05) 0;max-width:60ch}
 .num{font-variant-numeric:tabular-nums}
-.page-head{max-width:1060px;margin:0 auto;padding:32px 24px 8px}
+.page-head{max-width:var(--page-width);margin:0 auto;padding:32px 24px 8px}
 .subtitle{color:var(--muted);font-size:13px;margin:0 0 12px}
 .goal,.success{margin:0 0 6px;font-size:14px}
 .meta-k{display:inline-block;min-width:0;margin-right:6px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--faint)}
@@ -3522,8 +3643,8 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
   background:var(--layer-01);color:var(--text-primary);cursor:pointer;
   transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
 }
-.btn:hover{background:var(--background-hover);border-color:var(--border-strong-01)}
-.btn:active{background:var(--background-active)}
+.btn:hover{background:var(--layer-hover-01);border-color:var(--border-strong-01)}
+.btn:active{background:var(--layer-active-01)}
 /* A link in the place a button goes — "Cancel", "Open calibration", "Watch the
    live view" — is a button to anybody looking at it, so it is drawn as one. */
 a.btn{display:inline-block;text-decoration:none}
@@ -3604,7 +3725,7 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .infra{margin-top:18px;border:1px dashed var(--warn-line);background:var(--warn-bg);border-radius:8px;padding:12px 14px}
 .infra ul{list-style:none;margin:0;padding:0;font-size:12px}
 .infra li{padding:3px 0}
-.infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
+.infra .count{border:1px solid var(--warn-line);border-radius:var(--border-radius-small);padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn);background:var(--layer-02)}
 /* E. swimlane */
 .welcome-intro,.welcome-steps,.welcome-finish{max-width:78ch}
 .welcome-intro p,.welcome-finish p{font-size:14px;color:var(--ink-2)}
@@ -3632,7 +3753,7 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 @media(max-width:700px){.step{grid-template-columns:1fr}}
 .welcome-form{margin:0}
 .run-tabs{
-  max-width:1060px;margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
+  max-width:var(--page-width);margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
   gap:var(--spacing-03);border-bottom:1px solid var(--line);
 }
 .run-tab{
@@ -3640,12 +3761,12 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
   padding:6px 12px;border-radius:var(--border-radius-small);
   border:1px solid transparent;
 }
-.run-tab:hover{background:var(--background-hover);color:var(--text-primary)}
+.run-tab:hover{background:var(--layer-hover-01);color:var(--text-primary)}
 .run-tab.is-current{
   color:var(--accent-ink);background:var(--accent-soft);
   border-color:var(--border-subtle-00);font-weight:600;
 }
-.screen-empty{max-width:1060px;margin:0 auto;padding:24px}
+.screen-empty{max-width:var(--page-width);margin:0 auto;padding:24px}
 .where-blurb{font-size:12px;color:var(--muted);margin:0 0 10px;max-width:78ch}
 .where h3{font-size:13px;margin:18px 0 2px}
 .where-list{margin:0;padding-left:18px;font-size:13px;color:var(--ink-2)}
@@ -3726,24 +3847,40 @@ summary::marker{color:var(--accent-ink)}
 /* app chrome: the same header and nav on every served page */
 .app-head{
   display:flex;flex-wrap:wrap;align-items:baseline;gap:20px;
-  max-width:1060px;margin:0 auto;padding:18px 24px 14px;
+  max-width:var(--page-width);margin:0 auto;padding:18px 24px 14px;
   border-bottom:1px solid var(--line);
 }
 .brand{font-size:16px;font-weight:600;letter-spacing:-0.01em;color:var(--text-primary);text-decoration:none}
 .brand:hover{color:var(--accent-ink)}
 .app-nav{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+/* The theme control, drawn like the nav links it sits beside rather than like a
+   button: it is a small persistent setting, not an action on the page. */
+.theme-toggle{
+  font:inherit;font-size:13px;color:var(--text-secondary);cursor:pointer;
+  background:var(--layer-01);border:1px solid var(--border-subtle-01);
+  border-radius:var(--border-radius-medium);padding:5px 12px;
+  transition:background var(--motion-transition-hover),color var(--motion-transition-hover);
+}
+.theme-toggle:hover{background:var(--layer-hover-01);color:var(--text-primary)}
+.theme-toggle:active{background:var(--layer-active-01)}
+.theme-toggle[aria-pressed="true"]{
+  color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00);
+}
+/* The emailed file has no header, so its control gets a thin bar above the
+   report header that otherwise runs the full width. */
+.file-bar{display:flex;justify-content:flex-end;padding:12px 24px 0;max-width:var(--page-width);margin:0 auto}
 .nav-link{
   font-size:13px;color:var(--ink-2);text-decoration:none;
   padding:5px 10px;border-radius:var(--border-radius-medium);border:1px solid transparent;
 }
-.nav-link:hover{background:var(--background-hover);color:var(--text-primary)}
+.nav-link:hover{background:var(--layer-hover-01);color:var(--text-primary)}
 .nav-link.is-active{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00)}
 .crumbs{font-size:12px;color:var(--muted);margin:0 0 10px}
 /* A crumb a page-head owns is already inside the reading column. A crumb a page
    emits on its own is a direct child of the content wrapper, and without this it
    sits at the window edge while everything below it is inset — which is what the
    run page did. */
-.ct-enter>.crumbs{max-width:1060px;margin:0 auto;padding:28px 24px 0}
+.ct-enter>.crumbs{max-width:var(--page-width);margin:0 auto;padding:28px 24px 0}
 /* Drawn as a control: it is the only way back to the projects list from a run,
    and "small grey text" is not a thing most people try pressing. */
 .crumbs a{
@@ -3752,15 +3889,15 @@ summary::marker{color:var(--accent-ink)}
   border-radius:var(--border-radius-small);background:var(--layer-01);
   transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
 }
-.crumbs a:hover{background:var(--background-hover);border-color:var(--border-strong-01);text-decoration:none}
+.crumbs a:hover{background:var(--layer-hover-01);border-color:var(--border-strong-01);text-decoration:none}
 .crumbs a:active{background:var(--background-active)}
 .crumb-back{color:var(--muted)}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}
 .btn-primary{
-  background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
+  background:var(--accent);border-color:var(--accent);color:var(--text-on-color);font-weight:600;
   text-decoration:none;display:inline-block;
 }
-.btn-primary:hover{filter:brightness(1.08)}
+.btn-primary:hover{background:var(--button-primary-hover);border-color:var(--button-primary-hover)}
 .blankslate{
   border:1px dashed var(--line);border-radius:var(--border-radius-medium);
   padding:var(--spacing-06);background:var(--layer-01);
@@ -3791,6 +3928,11 @@ summary::marker{color:var(--accent-ink)}
   font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--border-strong-01);
   border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary);
 }
+/* A field reacts to the pointer the way the system's fields do — the fill
+   changes rather than the border, because the border is the field's edge and
+   moving it reads as a resize. */
+.field input[type="text"]:hover,.field input[type="number"]:hover,
+.run-picker select:hover{background:var(--field-hover-01)}
 .field-check{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:8px}
 .field-check .field-k{margin-left:2px}
 .field-check .field-h{flex-basis:100%;margin-left:24px}
@@ -3818,6 +3960,11 @@ summary::marker{color:var(--accent-ink)}
    citation. So nothing here animates a value. */
 @keyframes ct-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 @keyframes ct-fade{from{opacity:0}to{opacity:1}}
+/* The entrance, reversed. `motion.md`: enter decelerates, exit accelerates, and
+   the distance stays in the same short range so the two read as one movement
+   rather than two. Exit was defined in the tokens and used by nothing until
+   the enlarged view needed to leave. */
+@keyframes ct-exit{from{opacity:1;transform:none}to{opacity:0;transform:translateY(8px)}}
 /* PageTransition, the product variant: fade-up over moderate-02. */
 .ct-enter{animation:ct-enter var(--motion-transition-enter) both}
 /* Small moves fast: hover and focus, over fast-01. */
@@ -3838,10 +3985,25 @@ a,.brand,.nav-link,.btn,.btn-primary,.scenario-link,.run-goal,.trace-step,
              filter var(--motion-transition-hover);
 }
 .btn:active,.btn-primary:active,.nav-link:active{transform:scale(0.97)}
-/* Focus is visible, on the same curve as hover. */
+.btn-primary:active{background:var(--button-primary-active);border-color:var(--button-primary-active)}
+/* Focus, from the system's control states: a solid 2px ring drawn *inside* the
+   control's own box rather than outside it, so focusing a button in a row does
+   not move the row. `--focus-inset` is the second, inner ring a filled control
+   needs to stay visible against its own colour. */
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,
 textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
-  outline:2px solid var(--border-interactive);outline-offset:2px;
+  outline:2px solid var(--focus);outline-offset:-2px;
+}
+.btn-primary:focus-visible{box-shadow:inset 0 0 0 3px var(--focus-inset)}
+/* Disabled, which this stylesheet had nowhere. A control that cannot be used
+   has to look like one, or the only way to find out is to press it. */
+.btn:disabled,.btn[aria-disabled="true"],button:disabled,input:disabled,select:disabled{
+  background:var(--layer-01);border-color:var(--border-disabled);
+  color:var(--text-disabled);cursor:not-allowed;
+}
+.btn-primary:disabled,.btn-primary[aria-disabled="true"]{
+  background:var(--button-disabled);color:var(--text-on-color-disabled);
+  border-color:transparent;
 }
 /* HoverLift, on the one card that opens something: a run row. 4px and the
    overlay shadow, on hover and on keyboard focus alike. */
@@ -3852,7 +4014,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 }
 .run-row:hover,.run-row:focus-within{
   transform:translateY(-4px);
-  box-shadow:0 6px 16px rgba(22,22,22,0.12);
+  box-shadow:0 2px 6px var(--shadow);
 }
 /* Collapse: a panel's content eases in when it is opened, rather than jumping
    the content below it. */
@@ -3881,7 +4043,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .preview-hint{
   position:absolute;left:0;right:0;bottom:0;
   font-size:11px;letter-spacing:0.02em;text-align:center;
-  padding:2px 0;color:#fff;background:rgba(22,22,22,0.62);
+  padding:2px 0;color:var(--text-on-color);background:var(--overlay);
 }
 .preview-open:hover .preview-hint,.preview-open:focus-visible .preview-hint{background:var(--accent)}
 .preview-shot{display:block;width:100%;height:100%;object-fit:cover;object-position:top left;animation:ct-fade var(--motion-transition-enter) both}
@@ -3913,8 +4075,9 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .bundle-facts{font-size:12px;color:var(--muted)}
 /* The enlarged view. <dialog> so it leaves the row's containing block. */
 .overlay{width:auto;border:1px solid var(--line);border-radius:var(--border-radius-medium);background:var(--background);color:var(--text-primary);padding:0;max-width:min(1240px,94vw);max-height:92vh}
-.overlay::backdrop{background:rgba(22,22,22,0.62)}
+.overlay::backdrop{background:var(--overlay)}
 .overlay[open]{animation:ct-fade var(--motion-transition-enter) both}
+.overlay.is-closing{animation:ct-exit var(--motion-transition-exit) both}
 .overlay-bar{display:flex;align-items:center;gap:var(--space-5);padding:10px var(--space-5);border-bottom:1px solid var(--line)}
 .overlay-title{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .overlay-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:var(--space-6);padding:var(--space-5);overflow:auto;max-height:calc(92vh - 58px)}
@@ -3939,13 +4102,15 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 .chat-said{margin:0;font-size:13px;color:var(--ink-2)}
 .chat-said.chat-none{font-style:italic;color:var(--faint)}
 @media(max-width:700px){.project-card{grid-template-columns:1fr}.run-row{grid-template-columns:1fr}}
+/* Reduced motion. The design system handles this in the tokens themselves —
+   `tokens/motion.css` zeroes every duration under this query, so every rule
+   that reads one through `var()` stops moving without a declaration here. The
+   two things the tokens cannot reach are the *keyframe* durations, which are
+   set from those same variables and so are already zero, and the movements
+   written directly into a rule. Those are the ones named below. */
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{
-    animation-duration:0.01ms !important;
-    animation-iteration-count:1 !important;
-    transition-duration:0.01ms !important;
-  }
   .run-row:hover,.run-row:focus-within{transform:none}
+  .ct-enter{animation:none}
 }
 """
 

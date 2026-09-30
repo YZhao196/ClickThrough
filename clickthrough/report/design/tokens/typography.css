@@ -1,0 +1,192 @@
+/* IBM Plex type styles (Carbon productive scale). Use as `font: var(--text-body-01)` */
+:root {
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', Menlo, 'DejaVu Sans Mono', Courier, monospace;
+  --text-label-01: 400 12px/1.333 var(--font-sans); /* Field labels, tags, table headers, small UI labels. */
+  --text-label-02: 400 14px/1.286 var(--font-sans); /* Larger labels in spacious layouts. */
+  --text-helper-text-01: 400 12px/1.333 var(--font-sans); /* Helper and error text under fields; use text-helper or text-error. */
+  --text-helper-text-02: 400 14px/1.286 var(--font-sans); /* Helper text in larger layouts. */
+  --text-legal-01: 400 12px/1.333 var(--font-sans); /* Legal copy, footnotes, fine print. */
+  --text-legal-02: 400 14px/1.286 var(--font-sans); /* Larger legal copy. */
+  --text-body-compact-01: 400 14px/1.286 var(--font-sans); /* Default UI text in controls, menus, data tables: one to three lines. */
+  --text-body-compact-02: 400 16px/1.375 var(--font-sans); /* Short UI text in larger, spacious layouts. */
+  --text-body-01: 400 14px/1.429 var(--font-sans); /* Paragraphs inside the product: descriptions, notifications, modal bodies. */
+  --text-body-02: 400 16px/1.5 var(--font-sans); /* Long-form reading: docs, articles, onboarding copy. */
+  --text-code-01: 400 12px/1.333 var(--font-mono); /* Inline code and short identifiers in UI. */
+  --text-code-02: 400 14px/1.429 var(--font-mono); /* Code blocks and logs. */
+  --text-heading-compact-01: 600 14px/1.286 var(--font-sans); /* Headings inside compact components: tile titles, table titles. */
+  --text-heading-compact-02: 600 16px/1.375 var(--font-sans); /* Section headings inside cards and panels. */
+  --text-heading-03: 400 20px/1.4 var(--font-sans); /* Page sub-sections, modal titles. */
+  --text-heading-04: 400 28px/1.286 var(--font-sans); /* Page titles in the product. */
+  --text-heading-05: 400 32px/1.25 var(--font-sans); /* Large page titles and dashboards. */
+  --text-heading-06: 300 42px/1.199 var(--font-sans); /* Marketing and landing headings (light). */
+  --text-heading-07: 300 54px/1.199 var(--font-sans); /* The largest non-display heading (light). */
+  --text-display-01: 300 42px/1.19 var(--font-sans); /* Hero headline, light. 42px base; grows to 54 / 60 / 76px at lg / xlg / max breakpoints. */
+  --text-display-02: 600 42px/1.19 var(--font-sans); /* Hero headline, semibold. 42px base; grows like display-01. */
+  --text-display-03: 300 42px/1.19 var(--font-sans); /* Large hero, light. 42px base; up to 84px at max. */
+  --text-display-04: 300 42px/1.19 var(--font-sans); /* Largest hero, light. 42px base; up to 156px at max. */
+  --font-weight-light: 300;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+}
+.label-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.label-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.helper-text-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.helper-text-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.legal-01 {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.legal-02 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-compact-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-compact-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.375;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.body-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.429;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+}
+.body-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.code-01 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.333;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.code-02 {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.429;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+}
+.heading-compact-01 {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.286;
+  font-weight: 600;
+  letter-spacing: 0.16px;
+}
+.heading-compact-02 {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.375;
+  font-weight: 600;
+  letter-spacing: 0px;
+}
+.heading-03 {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-04 {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 1.286;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-05 {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 1.25;
+  font-weight: 400;
+  letter-spacing: 0px;
+}
+.heading-06 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.199;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.heading-07 {
+  font-family: var(--font-sans);
+  font-size: 54px;
+  line-height: 1.199;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-01 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-02 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 600;
+  letter-spacing: 0px;
+}
+.display-03 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}
+.display-04 {
+  font-family: var(--font-sans);
+  font-size: 42px;
+  line-height: 1.19;
+  font-weight: 300;
+  letter-spacing: 0px;
+}

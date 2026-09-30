@@ -1,0 +1,16 @@
+/* Semantic aliases + logo colours sampled from the supplied logo artwork */
+:root {
+  --logo-blue: #3b57d4;
+  --logo-tint: #dde2fd;
+  --surface-page: var(--background);
+  --surface-card: var(--layer-01);
+  --surface-raised: var(--layer-02);
+  --surface-inverse: var(--background-inverse);
+  --text-body: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --border-default: var(--border-subtle-01);
+  --accent: var(--background-brand);
+}
+html, body { font-family: var(--font-sans); color: var(--text-primary); background: var(--background); }
+a { color: var(--link-primary); }
+a:hover { color: var(--link-primary-hover); }
