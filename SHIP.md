@@ -25,10 +25,12 @@ all reproducible from this checkout:
 Two acceptance items require inputs that are **not in the repository and cannot
 be produced by a build**. Neither changes the artifact:
 
-- **A live-model run** needs an operator-supplied API key. The endpoint check
-  confirms the key currently configured for this machine is absent; a dummy key
-  is rejected with 401, so this is a credential, not a code path. With a key,
-  the command in §1.1 runs unchanged.
+- **A live-model run** needs an operator-supplied key. That key can now belong
+  to any of the fourteen providers: Anthropic, OpenAI, DeepSeek, OpenRouter,
+  Groq, Together, Fireworks, Mistral, xAI, or a local Ollama/LM Studio/vLLM
+  server. The endpoint check confirms no key is configured on this machine, and
+  a dummy key is rejected with 401, so this is a credential rather than a code
+  path. With one, `model --check` and the command in §1.1 run unchanged.
 - **The participant study** is a research gate, not a software gate. §1.2
   already forbids every user-behaviour claim until it runs, so shipping does not
   depend on it; it is what would let a *later* version make a stronger claim.
