@@ -4,7 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-quoted>Clean Baseline — clean_two_factor</title>
-<style>/* BuildNexus — generated from tokens.json */
+<script>
+(function () {
+  "use strict";
+  var stored = null;
+  try { stored = window.localStorage.getItem("clickthrough-theme"); } catch (err) { stored = null; }
+  if (stored !== "light" && stored !== "dark") {
+    var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    stored = dark ? "dark" : "light";
+  }
+  document.documentElement.setAttribute("data-theme", stored);
+})();
+</script>
+<style>/* IBM Plex webfonts (shipped in /fonts) */
+
+
+
+
+
+
+/* BuildNexus colour tokens — Carbon v11 White (light, default) and Gray 100 (dark). Copied verbatim from BuildNexus/tokens.css */
 :root, [data-theme="light"] {
   --background: #ffffff; /* Default page background (the base layer). */
   --background-active: rgba(141, 141, 141, 0.5); /* Active (pressed) state of a row, menu item or ghost control on background. */
@@ -249,24 +268,9 @@
   --button-tertiary-hover: #f4f4f4;
   --shadow-overlay: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
+
+/* IBM Plex type styles (Carbon productive scale). Use as `font: var(--text-body-01)` */
 :root {
-  --spacing-01: 2px; /* Gap between an icon and a tight label; hairline offsets. */
-  --spacing-02: 4px; /* Inline gaps inside small controls; tag padding. */
-  --spacing-03: 8px; /* Gap between label and field; small component padding. */
-  --spacing-04: 12px; /* Gap between related controls; compact button padding. */
-  --spacing-05: 16px; /* Default component padding (tiles, buttons, fields). */
-  --spacing-06: 24px; /* Gap between groups of controls. */
-  --spacing-07: 32px; /* Space between form sections and cards. */
-  --spacing-08: 40px; /* Space between content blocks. */
-  --spacing-09: 48px; /* Page section padding on small screens. */
-  --spacing-10: 64px; /* Space between page sections. */
-  --spacing-11: 80px; /* Large section spacing. */
-  --spacing-12: 96px; /* Hero and marketing section spacing. */
-  --spacing-13: 160px; /* Largest layout spacing (hero top/bottom). */
-  --border-radius-small: 3px; /* Small elements: counters, keyboard hints, checkboxes, small labels. */
-  --border-radius-medium: 6px; /* Default for buttons, inputs, selects, menus items, flashes and cards. */
-  --border-radius-large: 12px; /* Dialogs, popovers, overlays and menus. */
-  --border-radius-full: 9999px; /* Pills and circles: labels, tokens, toggle tracks, avatars. */
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'IBM Plex Mono', Menlo, 'DejaVu Sans Mono', Courier, monospace;
   --text-label-01: 400 12px/1.333 var(--font-sans); /* Field labels, tags, table headers, small UI labels. */
@@ -292,6 +296,9 @@
   --text-display-02: 600 42px/1.19 var(--font-sans); /* Hero headline, semibold. 42px base; grows like display-01. */
   --text-display-03: 300 42px/1.19 var(--font-sans); /* Large hero, light. 42px base; up to 84px at max. */
   --text-display-04: 300 42px/1.19 var(--font-sans); /* Largest hero, light. 42px base; up to 156px at max. */
+  --font-weight-light: 300;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
 }
 .label-01 {
   font-family: var(--font-sans);
@@ -455,10 +462,64 @@
   letter-spacing: 0px;
 }
 
+/* Carbon mini-unit spacing (8px base) + Primer corner radii */
+:root {
+  --spacing-01: 2px; /* Gap between an icon and a tight label; hairline offsets. */
+  --spacing-02: 4px; /* Inline gaps inside small controls; tag padding. */
+  --spacing-03: 8px; /* Gap between label and field; small component padding. */
+  --spacing-04: 12px; /* Gap between related controls; compact button padding. */
+  --spacing-05: 16px; /* Default component padding (tiles, buttons, fields). */
+  --spacing-06: 24px; /* Gap between groups of controls. */
+  --spacing-07: 32px; /* Space between form sections and cards. */
+  --spacing-08: 40px; /* Space between content blocks. */
+  --spacing-09: 48px; /* Page section padding on small screens. */
+  --spacing-10: 64px; /* Space between page sections. */
+  --spacing-11: 80px; /* Large section spacing. */
+  --spacing-12: 96px; /* Hero and marketing section spacing. */
+  --spacing-13: 160px; /* Largest layout spacing (hero top/bottom). */
+  --border-radius-small: 3px; /* Small elements: counters, keyboard hints, checkboxes, small labels. */
+  --border-radius-medium: 6px; /* Default for buttons, inputs, selects, menus items, flashes and cards. */
+  --border-radius-large: 12px; /* Dialogs, popovers, overlays and menus. */
+  --border-radius-full: 9999px; /* Pills and circles: labels, tokens, toggle tracks, avatars. */
+  /* Primer control heights, as rendered by the BuildNexus component bundle */
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 40px;
+}
 
+/* Carbon motion values, exposed by BuildNexus as --motion-* */
+:root {
+  --motion-duration-fast-01: 70ms; /* @kind other */
+  --motion-duration-fast-02: 110ms; /* @kind other */
+  --motion-duration-moderate-01: 150ms; /* @kind other */
+  --motion-duration-moderate-02: 240ms; /* @kind other */
+  --motion-duration-slow-01: 400ms; /* @kind other */
+  --motion-duration-slow-02: 700ms; /* @kind other */
+  --motion-easing-productive-standard: cubic-bezier(0.2, 0, 0.38, 0.9); /* @kind other */
+  --motion-easing-productive-entrance: cubic-bezier(0, 0, 0.38, 0.9); /* @kind other */
+  --motion-easing-productive-exit: cubic-bezier(0.2, 0, 1, 0.9); /* @kind other */
+  --motion-easing-expressive-standard: cubic-bezier(0.4, 0.14, 0.3, 1); /* @kind other */
+  --motion-easing-expressive-entrance: cubic-bezier(0, 0, 0.3, 1); /* @kind other */
+  --motion-easing-expressive-exit: cubic-bezier(0.4, 0.14, 1, 1); /* @kind other */
+}
+@media (prefers-reduced-motion: reduce) { :root { --motion-duration-fast-01: 0ms; /* @kind other */ --motion-duration-fast-02: 0ms; /* @kind other */ --motion-duration-moderate-01: 0ms; /* @kind other */ --motion-duration-moderate-02: 0ms; /* @kind other */ --motion-duration-slow-01: 0ms; /* @kind other */ --motion-duration-slow-02: 0ms; /* @kind other */ } }
 
-
-
+/* Semantic aliases + logo colours sampled from the supplied logo artwork */
+:root {
+  --logo-blue: #3b57d4;
+  --logo-tint: #dde2fd;
+  --surface-page: var(--background);
+  --surface-card: var(--layer-01);
+  --surface-raised: var(--layer-02);
+  --surface-inverse: var(--background-inverse);
+  --text-body: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --border-default: var(--border-subtle-01);
+  --accent: var(--background-brand);
+}
+html, body { font-family: var(--font-sans); color: var(--text-primary); background: var(--background); }
+a { color: var(--link-primary); }
+a:hover { color: var(--link-primary-hover); }
 
 :root{
   --accent:var(--background-brand);
@@ -470,29 +531,26 @@
   --faint:var(--text-placeholder);
   --line:var(--border-subtle-00);
   --panel:var(--layer-01);
-  --warn:var(--text-primary);
+  /* Status is the system's status. These were aliased to `--text-primary`, so a
+     failure and a success were the same colour and the only thing telling them
+     apart was the word; the design system has support colours and a rule that a
+     status colour never appears without a word, which every status here already
+     carries. */
+  --warn:var(--support-warning);
   --warn-bg:var(--layer-01);
-  --warn-line:var(--border-strong-01);
-  --ok:var(--text-primary);
+  --warn-line:var(--support-warning);
+  --ok:var(--support-success);
   --ok-bg:var(--layer-01);
+  --bad:var(--support-error);
   --space-3:var(--spacing-03);
   --space-5:var(--spacing-05);
   --space-6:var(--spacing-06);
   --space-7:var(--spacing-07);
-  /* Motion, from the design system. The durations are Carbon's and the
-     easings are the *productive* set, which `motion.md` prescribes for product
-     UI — the expressive curves are for marketing and onboarding. Named exactly
-     as BuildNexus names them, so every rule below can be read against
-     `motion.md` rather than against a number somebody picked here. */
-  --motion-duration-fast-01:70ms;
-  --motion-duration-fast-02:110ms;
-  --motion-duration-moderate-01:150ms;
-  --motion-duration-moderate-02:240ms;
-  --motion-duration-slow-01:400ms;
-  --motion-duration-slow-02:700ms;
-  --motion-easing-productive-standard:cubic-bezier(0.2,0,0.38,0.9);
-  --motion-easing-productive-entrance:cubic-bezier(0,0,0.38,0.9);
-  --motion-easing-productive-exit:cubic-bezier(0.2,0,1,0.9);
+  --page-width:1060px;
+  /* Composed from the system's own durations and easings, which live in
+     `tokens/motion.css` and are no longer re-declared here. The productive set
+     is what `motion.md` prescribes for product UI; the expressive curves are
+     for marketing and onboarding, and nothing in this report is either. */
   --motion-transition-hover:var(--motion-duration-fast-01) var(--motion-easing-productive-standard);
   --motion-transition-press:var(--motion-duration-fast-02) var(--motion-easing-productive-standard);
   --motion-transition-enter:var(--motion-duration-moderate-02) var(--motion-easing-productive-entrance);
@@ -525,7 +583,7 @@ input,textarea,select,button,
   user-select:text;
 }
 code,kbd,pre,.mono{font-family:var(--font-mono)}
-main{max-width:1060px;margin:0 auto;padding:0 24px 96px}
+main{max-width:var(--page-width);margin:0 auto;padding:0 24px 96px}
 h1{font-size:26px;margin:0 0 4px;letter-spacing:-0.01em}
 h2{font-size:18px;margin:40px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 h3{font-size:15px;margin:0 0 8px}
@@ -533,7 +591,7 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .hint{font-weight:400;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
 .empty{color:var(--text-secondary);font-size:14px;font-style:normal;padding:var(--spacing-05) 0;max-width:60ch}
 .num{font-variant-numeric:tabular-nums}
-.page-head{max-width:1060px;margin:0 auto;padding:32px 24px 8px}
+.page-head{max-width:var(--page-width);margin:0 auto;padding:32px 24px 8px}
 .subtitle{color:var(--muted);font-size:13px;margin:0 0 12px}
 .goal,.success{margin:0 0 6px;font-size:14px}
 .meta-k{display:inline-block;min-width:0;margin-right:6px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--faint)}
@@ -578,6 +636,10 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .per-screen th,.per-screen td{border-top:1px solid var(--line);padding:4px 6px;text-align:left}
 .per-screen th{color:var(--muted);font-weight:500}
 .per-screen td.num,.per-screen th:nth-child(n+2){text-align:right}
+.attack-scope{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:12px 0 18px;font-size:12px}
+.attack-scope dt{color:var(--muted)}
+.attack-scope dd{margin:0}
+.attack-leads{margin:8px 0 0;padding-left:18px;font-size:12px}
 /* C. findings */
 .finding{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);margin-bottom:var(--spacing-04);background:var(--layer-01)}
 .finding[data-status="confirmed"]{border-left:4px solid var(--ok)}
@@ -589,7 +651,11 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .kind-l{font-weight:600;color:var(--ink-2)}
 .screen-l{color:var(--muted)}
 .recurrence{margin-left:auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
-.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
+/* The tag that marks a structural finding. Scoped, because a bare `.structural`
+   is also a modifier on `.swim-ep` and `.swatch`, and it was dressing all three:
+   the episode bars carried a dashed border and the legend's key was 18px wide
+   instead of 14. Every one of those carries its own modifier rule. */
+.finding-head>.structural{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-primary);background:var(--layer-accent-01);border:1px dashed var(--border-strong-01);border-radius:var(--border-radius-small);padding:1px var(--spacing-03)}
 .finding-summary{margin:10px 0 0;font-size:15px}
 .breakdown{margin:12px 0 0;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
 .breakdown ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px}
@@ -617,7 +683,22 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .marker-note .sub.data{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word}
 .marker-note .reasoning{font-style:italic}
 .finding-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
-.btn{font:inherit;font-size:13px;padding:5px var(--spacing-05);border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);background:var(--layer-01);color:var(--text-primary);cursor:pointer}
+/* A control has to look like one. `.btn` carried a border and a background but
+   no reaction to the pointer, so "Copy for Claude" and "Cancel" read as static
+   chips until they were clicked. Hover and active states are what make a
+   rectangle a button; the motion token keeps the change from being a flicker. */
+.btn{
+  font:inherit;font-size:13px;padding:5px var(--spacing-05);
+  border-radius:var(--border-radius-medium);border:1px solid var(--border-subtle-01);
+  background:var(--layer-01);color:var(--text-primary);cursor:pointer;
+  transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
+}
+.btn:hover{background:var(--layer-hover-01);border-color:var(--border-strong-01)}
+.btn:active{background:var(--layer-active-01)}
+/* A link in the place a button goes — "Cancel", "Open calibration", "Watch the
+   live view" — is a button to anybody looking at it, so it is drawn as one. */
+a.btn{display:inline-block;text-decoration:none}
+a.btn:hover{text-decoration:none}
 .btn.confirm{border-color:var(--ok);color:var(--ok)}
 .btn.confirm:hover{background:var(--ok-bg)}
 .btn.dismiss{border-color:var(--line);color:var(--muted)}
@@ -694,8 +775,58 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .infra{margin-top:18px;border:1px dashed var(--warn-line);background:var(--warn-bg);border-radius:8px;padding:12px 14px}
 .infra ul{list-style:none;margin:0;padding:0;font-size:12px}
 .infra li{padding:3px 0}
-.infra .count{background:#fff;border:1px solid var(--warn-line);border-radius:10px;padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn)}
+.infra .count{border:1px solid var(--warn-line);border-radius:var(--border-radius-small);padding:0 7px;font-size:11px;margin:0 6px;color:var(--warn);background:var(--layer-02)}
 /* E. swimlane */
+.welcome-intro,.welcome-steps,.welcome-finish{max-width:78ch}
+.welcome-intro p,.welcome-finish p{font-size:14px;color:var(--ink-2)}
+.welcome-caveat{
+  border-left:4px solid var(--support-info);background:var(--layer-01);
+  padding:var(--spacing-05);border-radius:var(--border-radius-medium);
+  font-size:13px;color:var(--text-primary);
+}
+.step-list{list-style:none;margin:0;padding:0}
+.step{
+  display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:start;
+  padding:16px 0;border-bottom:1px solid var(--line);
+}
+.step.is-done{opacity:0.72}
+.step-mark{
+  font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);
+  border:1px solid var(--border-subtle-00);border-radius:var(--border-radius-small);
+  padding:2px 8px;white-space:nowrap;
+}
+.step-done{color:var(--ok);border-color:var(--ok);background:var(--ok-bg)}
+.step-body h3{margin:0 0 4px;font-size:15px}
+.step-body p{margin:0 0 6px;font-size:13px;color:var(--ink-2);max-width:60ch}
+.step-why{font-size:12px;color:var(--muted)}
+.step-act{white-space:nowrap}
+@media(max-width:700px){.step{grid-template-columns:1fr}}
+.welcome-form{margin:0}
+.run-tabs{
+  max-width:var(--page-width);margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
+  gap:var(--spacing-03);border-bottom:1px solid var(--line);
+}
+.run-tab{
+  font-size:13px;color:var(--text-secondary);text-decoration:none;
+  padding:6px 12px;border-radius:var(--border-radius-small);
+  border:1px solid transparent;
+}
+.run-tab:hover{background:var(--layer-hover-01);color:var(--text-primary)}
+.run-tab.is-current{
+  color:var(--accent-ink);background:var(--accent-soft);
+  border-color:var(--border-subtle-00);font-weight:600;
+}
+.screen-empty{max-width:var(--page-width);margin:0 auto;padding:24px}
+.where-blurb{font-size:12px;color:var(--muted);margin:0 0 10px;max-width:78ch}
+.where h3{font-size:13px;margin:18px 0 2px}
+.where-list{margin:0;padding-left:18px;font-size:13px;color:var(--ink-2)}
+.where-list li{margin:2px 0}
+.where-screen code{font-size:11px;color:var(--muted)}
+.where-screen .unranked{
+  display:inline-block;margin-left:6px;font-size:11px;color:var(--muted);
+  border:1px dashed var(--border-subtle-00);border-radius:3px;padding:0 5px;
+}
+#where table{margin-top:14px}
 .swimlane{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
 .lane-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px}
 .lane-row{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
@@ -703,7 +834,10 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .lane-run{display:block;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane-sub{display:block;color:var(--muted);font-size:11px}
 .lane-track{position:relative;height:22px;background:var(--panel);border-radius:4px}
-.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
+/* Scoped to the lane it marks. As a bare `.np` this also matched the legend's
+   `swatch np`, and its `position:absolute` won there — the key for the mark
+   floated to the top of the page and sat there as a stray black bar. */
+.lane-track>.np{position:absolute;top:3px;width:2px;height:16px;background:var(--warn)}
 .lane-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .legend-item{display:flex;align-items:center;gap:6px}
 .swatch.structural{background:var(--accent);border-radius:2px;width:14px;height:10px}
@@ -738,6 +872,17 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .scenario-goal{color:var(--ink-2)}
 .scenario-links a{color:var(--muted);font-size:12px}
 a{color:var(--accent-ink)}
+/* Coloured text is not self-evidently a link, and this product has links that
+   sit in prose — "Watch the live view", the commands under a notice. The
+   underline appears on hover and only there, so a page of text is still a page
+   of text; the components that are buttons or tabs opt out by declaring their
+   own decoration, and they do. */
+a:hover{text-decoration:underline}
+/* A disclosure is a control too. The marker is drawn explicitly rather than
+   left to the user-agent, because `list-style:none` anywhere above it removes
+   the triangle and leaves a line of text that opens when clicked. */
+summary{cursor:pointer}
+summary::marker{color:var(--accent-ink)}
 /* live view */
 /* Banner, variant ‘success’: something is happening and it is going well. */
 .watch-banner{margin-top:var(--spacing-03);padding:var(--spacing-05);border:1px solid var(--border-subtle-00);border-left:4px solid var(--support-success);border-radius:var(--border-radius-medium);background:var(--layer-01)}
@@ -752,27 +897,57 @@ a{color:var(--accent-ink)}
 /* app chrome: the same header and nav on every served page */
 .app-head{
   display:flex;flex-wrap:wrap;align-items:baseline;gap:20px;
-  max-width:1060px;margin:0 auto;padding:18px 24px 14px;
+  max-width:var(--page-width);margin:0 auto;padding:18px 24px 14px;
   border-bottom:1px solid var(--line);
 }
 .brand{font-size:16px;font-weight:600;letter-spacing:-0.01em;color:var(--text-primary);text-decoration:none}
 .brand:hover{color:var(--accent-ink)}
 .app-nav{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+/* The theme control, drawn like the nav links it sits beside rather than like a
+   button: it is a small persistent setting, not an action on the page. */
+.theme-toggle{
+  font:inherit;font-size:13px;color:var(--text-secondary);cursor:pointer;
+  background:var(--layer-01);border:1px solid var(--border-subtle-01);
+  border-radius:var(--border-radius-medium);padding:5px 12px;
+  transition:background var(--motion-transition-hover),color var(--motion-transition-hover);
+}
+.theme-toggle:hover{background:var(--layer-hover-01);color:var(--text-primary)}
+.theme-toggle:active{background:var(--layer-active-01)}
+.theme-toggle[aria-pressed="true"]{
+  color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00);
+}
+/* The emailed file has no header, so its control gets a thin bar above the
+   report header that otherwise runs the full width. */
+.file-bar{display:flex;justify-content:flex-end;padding:12px 24px 0;max-width:var(--page-width);margin:0 auto}
 .nav-link{
   font-size:13px;color:var(--ink-2);text-decoration:none;
   padding:5px 10px;border-radius:var(--border-radius-medium);border:1px solid transparent;
 }
-.nav-link:hover{background:var(--background-hover);color:var(--text-primary)}
+.nav-link:hover{background:var(--layer-hover-01);color:var(--text-primary)}
 .nav-link.is-active{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--border-subtle-00)}
 .crumbs{font-size:12px;color:var(--muted);margin:0 0 10px}
-.crumbs a{color:var(--muted);text-decoration:none}
-.crumbs a:hover{color:var(--accent-ink);text-decoration:underline}
+/* A crumb a page-head owns is already inside the reading column. A crumb a page
+   emits on its own is a direct child of the content wrapper, and without this it
+   sits at the window edge while everything below it is inset — which is what the
+   run page did. */
+.ct-enter>.crumbs{max-width:var(--page-width);margin:0 auto;padding:28px 24px 0}
+/* Drawn as a control: it is the only way back to the projects list from a run,
+   and "small grey text" is not a thing most people try pressing. */
+.crumbs a{
+  color:var(--accent-ink);text-decoration:none;display:inline-block;
+  padding:3px 10px;border:1px solid var(--border-subtle-00);
+  border-radius:var(--border-radius-small);background:var(--layer-01);
+  transition:background var(--motion-transition-hover),border-color var(--motion-transition-hover);
+}
+.crumbs a:hover{background:var(--layer-hover-01);border-color:var(--border-strong-01);text-decoration:none}
+.crumbs a:active{background:var(--background-active)}
+.crumb-back{color:var(--muted)}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:var(--spacing-05) 0 var(--spacing-05)}
 .btn-primary{
-  background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
+  background:var(--accent);border-color:var(--accent);color:var(--text-on-color);font-weight:600;
   text-decoration:none;display:inline-block;
 }
-.btn-primary:hover{filter:brightness(1.08)}
+.btn-primary:hover{background:var(--button-primary-hover);border-color:var(--button-primary-hover)}
 .blankslate{
   border:1px dashed var(--line);border-radius:var(--border-radius-medium);
   padding:var(--spacing-06);background:var(--layer-01);
@@ -803,6 +978,11 @@ a{color:var(--accent-ink)}
   font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--border-strong-01);
   border-radius:var(--border-radius-medium);background:var(--field-02);color:var(--text-primary);
 }
+/* A field reacts to the pointer the way the system's fields do — the fill
+   changes rather than the border, because the border is the field's edge and
+   moving it reads as a resize. */
+.field input[type="text"]:hover,.field input[type="number"]:hover,
+.run-picker select:hover{background:var(--field-hover-01)}
 .field-check{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:8px}
 .field-check .field-k{margin-left:2px}
 .field-check .field-h{flex-basis:100%;margin-left:24px}
@@ -830,6 +1010,11 @@ a{color:var(--accent-ink)}
    citation. So nothing here animates a value. */
 @keyframes ct-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 @keyframes ct-fade{from{opacity:0}to{opacity:1}}
+/* The entrance, reversed. `motion.md`: enter decelerates, exit accelerates, and
+   the distance stays in the same short range so the two read as one movement
+   rather than two. Exit was defined in the tokens and used by nothing until
+   the enlarged view needed to leave. */
+@keyframes ct-exit{from{opacity:1;transform:none}to{opacity:0;transform:translateY(8px)}}
 /* PageTransition, the product variant: fade-up over moderate-02. */
 .ct-enter{animation:ct-enter var(--motion-transition-enter) both}
 /* Small moves fast: hover and focus, over fast-01. */
@@ -850,10 +1035,25 @@ a,.brand,.nav-link,.btn,.btn-primary,.scenario-link,.run-goal,.trace-step,
              filter var(--motion-transition-hover);
 }
 .btn:active,.btn-primary:active,.nav-link:active{transform:scale(0.97)}
-/* Focus is visible, on the same curve as hover. */
+.btn-primary:active{background:var(--button-primary-active);border-color:var(--button-primary-active)}
+/* Focus, from the system's control states: a solid 2px ring drawn *inside* the
+   control's own box rather than outside it, so focusing a button in a row does
+   not move the row. `--focus-inset` is the second, inner ring a filled control
+   needs to stay visible against its own colour. */
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,
 textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
-  outline:2px solid var(--border-interactive);outline-offset:2px;
+  outline:2px solid var(--focus);outline-offset:-2px;
+}
+.btn-primary:focus-visible{box-shadow:inset 0 0 0 3px var(--focus-inset)}
+/* Disabled, which this stylesheet had nowhere. A control that cannot be used
+   has to look like one, or the only way to find out is to press it. */
+.btn:disabled,.btn[aria-disabled="true"],button:disabled,input:disabled,select:disabled{
+  background:var(--layer-01);border-color:var(--border-disabled);
+  color:var(--text-disabled);cursor:not-allowed;
+}
+.btn-primary:disabled,.btn-primary[aria-disabled="true"]{
+  background:var(--button-disabled);color:var(--text-on-color-disabled);
+  border-color:transparent;
 }
 /* HoverLift, on the one card that opens something: a run row. 4px and the
    overlay shadow, on hover and on keyboard focus alike. */
@@ -864,7 +1064,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 }
 .run-row:hover,.run-row:focus-within{
   transform:translateY(-4px);
-  box-shadow:0 6px 16px rgba(22,22,22,0.12);
+  box-shadow:0 2px 6px var(--shadow);
 }
 /* Collapse: a panel's content eases in when it is opened, rather than jumping
    the content below it. */
@@ -872,17 +1072,100 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 /* The live screen arrives rather than snapping in; the poll restarts this on
    each new step. */
 #live-shot,#live-screen-text{animation:ct-fade var(--motion-transition-enter) both}
+/* H. projects and previews.
+   A project is an application; a preview is the newest screen it was shown.
+   The thumbnail and the enlarged view are the same /artifact URL at two sizes,
+   so enlarging costs no request. */
+.project-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--space-5)}
+.project-card{display:grid;grid-template-columns:132px 1fr;gap:var(--space-5);align-items:start;border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--space-5);background:var(--layer-01)}
+.project-card[data-state="running"]{border-left:4px solid var(--support-success)}
+.project-name{margin:0 0 4px;border:0;padding:0;font-size:16px}
+.project-name a{color:var(--accent-ink);text-decoration:none}
+.project-name a:hover{text-decoration:underline}
+.project-where{margin:0 0 6px;font-size:12px;color:var(--muted);word-break:break-all}
+.project-facts,.project-when{margin:0;font-size:12px;color:var(--muted)}
+.preview{display:block;width:132px;height:88px;padding:0;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--layer-accent-01);overflow:hidden;position:relative}
+.preview-open{cursor:zoom-in}
+.preview-open:hover,.preview-open:focus-visible{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:1px}
+/* Always visible, not on hover. A thumbnail that only admits to being a button
+   once the pointer is over it is a picture until the moment it is not, and the
+   pointer has to arrive somewhere for that to happen. */
+.preview-hint{
+  position:absolute;left:0;right:0;bottom:0;
+  font-size:11px;letter-spacing:0.02em;text-align:center;
+  padding:2px 0;color:var(--text-on-color);background:var(--overlay);
+}
+.preview-open:hover .preview-hint,.preview-open:focus-visible .preview-hint{background:var(--accent)}
+.preview-shot{display:block;width:100%;height:100%;object-fit:cover;object-position:top left;animation:ct-fade var(--motion-transition-enter) both}
+/* The run list gains a thumbnail column; every child declares its own place
+   already, so the three of them move together. */
+.run-row{grid-template-columns:112px 1fr auto}
+.run-row .preview{grid-column:1;grid-row:1 / span 3;align-self:start;width:112px;height:74px}
+.run-row .run-goal,.run-row .run-folder{grid-column:2}
+.run-row .run-state,.run-row .run-when{grid-column:3}
+.run-row .run-facts{grid-column:2 / -1}
+/* Ticking a run to bundle it adds a leading cell. The whole row is re-placed
+   rather than nudged, because every child already declares its own column and
+   an offset would move some of them twice. */
+.run-list.is-selectable .run-row{grid-template-columns:auto 112px 1fr auto}
+.run-list.is-selectable .run-row .run-pick{grid-column:1;grid-row:1 / span 3;align-self:start;padding-top:6px}
+.run-list.is-selectable .run-row .preview{grid-column:2}
+.run-list.is-selectable .run-row .run-goal,
+.run-list.is-selectable .run-row .run-folder{grid-column:3}
+.run-list.is-selectable .run-row .run-state,
+.run-list.is-selectable .run-row .run-when{grid-column:4}
+.run-list.is-selectable .run-row .run-facts{grid-column:3 / -1}
+.run-pick{display:block;cursor:pointer}
+.run-pick input{width:16px;height:16px;cursor:pointer;accent-color:var(--accent)}
+.bundle-form{margin:0}
+.bundle-form .form-actions{margin-top:var(--spacing-05)}
+.bundle-list{list-style:none;margin:0;padding:0}
+.bundle-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.bundle-name{font-weight:600;color:var(--accent-ink);text-decoration:none;font-size:14px}
+.bundle-facts{font-size:12px;color:var(--muted)}
+/* The enlarged view. <dialog> so it leaves the row's containing block. */
+.overlay{width:auto;border:1px solid var(--line);border-radius:var(--border-radius-medium);background:var(--background);color:var(--text-primary);padding:0;max-width:min(1240px,94vw);max-height:92vh}
+.overlay::backdrop{background:var(--overlay)}
+.overlay[open]{animation:ct-fade var(--motion-transition-enter) both}
+.overlay.is-closing{animation:ct-exit var(--motion-transition-exit) both}
+.overlay-bar{display:flex;align-items:center;gap:var(--space-5);padding:10px var(--space-5);border-bottom:1px solid var(--line)}
+.overlay-title{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overlay-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:var(--space-6);padding:var(--space-5);overflow:auto;max-height:calc(92vh - 58px)}
+@media(max-width:900px){.overlay-body{grid-template-columns:1fr}}
+.overlay-screen{min-width:0}
+.overlay-shot{display:block;width:100%;border:1px solid var(--line);border-radius:var(--border-radius-small);background:var(--panel)}
+.overlay-film{display:block;width:100%;max-height:70vh;border:1px solid var(--line);border-radius:var(--border-radius-small);background:#000}
+.overlay-stats{margin-top:var(--space-5)}
+.overlay-account{min-width:0}
+.overlay-desc{margin:0 0 var(--space-5);font-size:13px;color:var(--muted)}
+.overlay-h{margin:0 0 var(--space-3);border:0;padding:0;font-size:14px;letter-spacing:0;text-transform:none;color:var(--ink-2)}
+.overlay-chat{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-3)}
+.chat-step{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--border-radius-small);padding:10px 12px;background:var(--layer-01);cursor:pointer;transition:background-color var(--motion-transition-hover)}
+.chat-step:hover{background:var(--panel)}
+/* A step that seeks the recording says so, so that clicking one is not a
+   surprise and not the only way to find out. */
+.chat-seek::after{content:"Play the recording from this step.";display:block;margin-top:6px;font-size:11px;color:var(--accent-ink)}
+.chat-head{margin:0 0 5px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-size:12px}
+.chat-n{color:var(--faint);font-variant-numeric:tabular-nums}
+.chat-act{font-weight:600;color:var(--ink-2)}
+.chat-screen{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-said{margin:0;font-size:13px;color:var(--ink-2)}
+.chat-said.chat-none{font-style:italic;color:var(--faint)}
+@media(max-width:700px){.project-card{grid-template-columns:1fr}.run-row{grid-template-columns:1fr}}
+/* Reduced motion. The design system handles this in the tokens themselves —
+   `tokens/motion.css` zeroes every duration under this query, so every rule
+   that reads one through `var()` stops moving without a declaration here. The
+   two things the tokens cannot reach are the *keyframe* durations, which are
+   set from those same variables and so are already zero, and the movements
+   written directly into a rule. Those are the ones named below. */
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{
-    animation-duration:0.01ms !important;
-    animation-iteration-count:1 !important;
-    transition-duration:0.01ms !important;
-  }
   .run-row:hover,.run-row:focus-within{transform:none}
+  .ct-enter{animation:none}
 }
 </style>
 </head>
 <body>
+<div class="file-bar"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" aria-label="Dark theme">Dark theme</button></div>
 <header class="page-head">
 <h1><span data-quoted>Clean Baseline</span></h1>
 <p class="subtitle">scenario clean_two_factor · tenant pilot-northwind · cohort scripted-strong (<span data-quoted>1.0.0</span>) on simulated</p>
@@ -891,12 +1174,17 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 <div class="caveat" role="note"><strong>What these figures are.</strong> These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.</div>
 </header>
 <main>
+<section id="where"><h2>Where to look <span class="hint">screen by screen, worst first — every rate beside its denominator</span></h2>
+<p class="where-blurb">Ranked by steps that changed nothing, which is the measure of a screen that did not communicate. It describes agents and no one else. Read it as a list of places to open, not as a score for the application.</p>
+<p class="where-blurb">Pointer travel is the straight-line distance between the points an agent acted on, added up within each screen. It is not a mouse path and this is not a person&#x27;s effort: the trace records where an action landed, not how anything got there, so it is a lower bound on any real traversal. Read it as how far apart this screen put the things it made an agent reach for. The figure is in the pixels of the window that run used, so compare it across runs of one batch rather than across batches.</p>
+<h3>The first wrong turn, per run</h3><p class="where-blurb">The earliest step at which the interface stopped communicating. Usually the highest-value line on this page.</p><p class="empty">Every run that acted, acted on something that changed.</p><h3>Where runs stopped</h3><p class="where-blurb">Abandonment is not spread evenly. A screen several runs stopped on is the finding regardless of anything else measured here.</p><ul class="where-list"><li><span data-quoted>clean_two_factor-scripted-strong-simulated-00</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-01</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-02</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-03</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-04</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-05</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-06</span> — <span data-quoted>Settings</span></li><li><span data-quoted>clean_two_factor-scripted-strong-simulated-07</span> — <span data-quoted>Settings</span></li></ul><h3>Controls read as something else</h3><p class="where-blurb">A click carries the description the agent gave of what it was pressing, and the substrate knows what was actually under the point. Where those disagree, the label failed to communicate — on the exact control where it failed.</p><p class="empty">No click was described as one thing and labelled another.</p><table class="per-screen where"><caption>Screen by screen, worst first</caption><thead><tr><th>Screen</th><th>Reached by</th><th>Steps</th><th>Changed nothing</th><th>Rate</th><th>Longest stay</th><th>Pointer travel</th></tr></thead><tbody><tr><td class="where-screen"><span data-quoted>Acme</span> <code data-quoted>home</code></td><td class="num">8</td><td class="num">8</td><td class="num">0 of 8</td><td class="num">0%</td><td class="num">1</td><td class="num">0</td></tr><tr><td class="where-screen"><span data-quoted>Settings</span> <code data-quoted>settings</code></td><td class="num">8</td><td class="num">8</td><td class="num">0 of 8</td><td class="num">0%</td><td class="num">1</td><td class="num">0</td></tr></tbody></table>
+</section>
 <section id="modules"><h2>Statistics <span class="hint">every figure shows its denominator and its provenance</span></h2>
 
-<div class="module-strip"><article class="module"><div class="module-value">0%</div><div class="module-label">Comprehension failure rate (proxy)</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">0 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of §3, not that question itself.</p><table class="per-screen"><caption>Per-screen failure</caption><thead><tr><th>Screen</th><th>Runs failing</th><th>Runs visiting</th><th>Rate</th></tr></thead><tbody><tr><td>Acme</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr><tr><td>Settings</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr></tbody></table></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary clicks</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><div class="module-also">minimal actions: 2</div><p class="module-desc">Median clicks per run beyond the minimal path source and routing permit.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary screens</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><p class="module-desc">Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.</p></article><article class="module"><div class="module-value">100%</div><div class="module-label">Task success rate</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs reaching the goal, across N.</p></article><article class="module"><div class="module-value">2</div><div class="module-label">Median steps to goal</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">all runs median: 2.0 · minimal actions: 2</div><p class="module-desc">Median steps against the minimal action count routing permits.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Error encounters</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">recovered: 0 · unrecovered: 0 · validation: 0 · console: 0 · network: 0</div><p class="module-desc">Console, network, and validation errors, with recovery rate.</p></article><article class="module"><div class="module-value">8</div><div class="module-label">Runs analysed</div><div class="module-delta empty">no previous run to compare</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">infra failures: 0</div><p class="module-desc">Runs entering application metrics. Infrastructure failures are counted separately and excluded.</p></article></div>
+<div class="module-strip"><article class="module"><div class="module-value">0%</div><div class="module-label">Comprehension failure rate (proxy)</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">0 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of §3, not that question itself.</p><table class="per-screen"><caption>Per-screen failure</caption><thead><tr><th>Screen</th><th>Runs failing</th><th>Runs visiting</th><th>Rate</th></tr></thead><tbody><tr><td>Acme</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr><tr><td>Settings</td><td class="num">0</td><td class="num">8</td><td class="num">0%</td></tr></tbody></table></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary clicks</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><div class="module-also">minimal actions: 2</div><p class="module-desc">Median clicks per run beyond the minimal path source and routing permit.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Unnecessary screens</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-reviewer">reviewer</span><p class="module-desc">Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.</p></article><article class="module"><div class="module-value">100%</div><div class="module-label">Task success rate</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><p class="module-desc">Runs reaching the goal, across N.</p></article><article class="module"><div class="module-value">2</div><div class="module-label">Median steps to goal</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">all runs median: 2.0 · minimal actions: 2</div><p class="module-desc">Median steps against the minimal action count routing permits.</p></article><article class="module"><div class="module-value">0</div><div class="module-label">Error encounters</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">over 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">recovered: 0 · unrecovered: 0 · validation: 0 · console: 0 · network: 0</div><p class="module-desc">Console, network, and validation errors, with recovery rate.</p></article><article class="module"><div class="module-value">8</div><div class="module-label">Runs analysed</div><div class="module-delta empty">There is no previous run to compare against.</div><svg class="spark" width="132" height="30" viewBox="0 0 132 30" aria-hidden="true"><circle cx="66.0" cy="15.0" r="2.4" fill="#0f62fe"/></svg><div class="module-denom">8 of 8 runs</div><span class="tag tag-deterministic">deterministic</span><div class="module-also">infra failures: 0</div><p class="module-desc">Runs entering application metrics. Infrastructure failures are counted separately and excluded.</p></article></div>
 </section>
 <section id="findings"><h2>Ranked findings <span class="hint">ordered by severity, composed from facts and decomposed judgments — never a single model score (§8.2)</span></h2>
-<p class="empty">No findings crossed the surface floor for this scenario.</p><details class="suppressed"><summary>Show suppressed <span class="count">0</span> <span class="hint">retained for calibration training, not surfaced as findings; shown so nothing is hidden</span></summary><ul class="sup-list"><li class="empty">none</li></ul></details>
+<p class="empty">No findings crossed the surface floor for this scenario.</p><details class="suppressed"><summary>Show suppressed <span class="count">0</span> <span class="hint">Retained for calibration training and not surfaced as findings. They are shown here so that nothing is hidden.</span></summary><ul class="sup-list"><li class="empty">none</li></ul></details>
 </section>
 <section id="playback"><h2>Annotated playback <span class="hint">what the model did, step by step</span></h2>
 <div class="playback-bar"><label class="run-picker">Run <select id="run-select"><option value="clean_two_factor-scripted-strong-simulated-00">clean_two_factor-scripted-strong-simulated-00 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-01">clean_two_factor-scripted-strong-simulated-01 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-02">clean_two_factor-scripted-strong-simulated-02 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-03">clean_two_factor-scripted-strong-simulated-03 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-04">clean_two_factor-scripted-strong-simulated-04 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-05">clean_two_factor-scripted-strong-simulated-05 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-06">clean_two_factor-scripted-strong-simulated-06 · scripted-strong · goal_reached · 2 steps</option><option value="clean_two_factor-scripted-strong-simulated-07">clean_two_factor-scripted-strong-simulated-07 · scripted-strong · goal_reached · 2 steps</option></select></label><span class="kbd-hint">Press <kbd>[</kbd> and <kbd>]</kbd> to move between episodes</span></div><ul class="legend"><li><span class="swatch observed" aria-hidden="true"></span><span class="legend-k">observed</span> <span class="legend-d">Observed. Derived deterministically from the trace and recomputable from it; take it as observed.</span></li><li><span class="swatch inferred" aria-hidden="true"></span><span class="legend-k">inferred</span> <span class="legend-d">Inferred. Produced by a model, shown with its confidence; you are taking this on trust.</span></li></ul><div id="run-view" class="run-view ct-enter"><p class="empty">Select a run to review what the model did.</p></div>
@@ -905,10 +1193,10 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
 <div class="swimlane"><div class="lane-axis"><span>step 0</span><span>step 2</span></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-00</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-01</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-02</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-03</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-04</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-05</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-06</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-row"><div class="lane-label"><span class="lane-run">clean_two_factor-scripted-strong-simulated-07</span><span class="lane-sub">goal_reached · 2 steps</span></div><div class="lane-track" style="--steps:2"></div></div><div class="lane-legend"><span class="legend-item"><span class="swatch structural" aria-hidden="true"></span>structural — recurs in at least 60% of lanes, attributable to the application</span><span class="legend-item"><span class="swatch idiosyncratic" aria-hidden="true"></span>idiosyncratic — one lane, most likely agent error</span><span class="legend-item"><span class="swatch np" aria-hidden="true"></span>a step that made no progress</span></div><p class="lane-note">Computed from deterministic clustering of the traces. No model participates in this view, which is what makes it the most defensible component in the report (§8.4).</p><div class="visits"><h4>Screen visits</h4><ul><li><span>Two-factor authentication enabled</span><span class="num">8 of 8 runs</span></li><li><span>Acme</span><span class="num">8 of 8 runs</span></li><li><span>Settings</span><span class="num">8 of 8 runs</span></li></ul></div></div>
 </section>
 <section id="routes"><h2>Routes <span class="hint">the necessary path against the attempted path</span></h2>
-<div class="routes-grid"><div class="route-col"><h3>Necessary route <span class="hint">from source and routing — what is possible and minimal</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div><div class="route-col"><h3>Modal route <span class="hint">what agents actually attempted, unprompted</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div></div><div class="callout">The modal route matches the necessary route so far. That is a discoverability observation, not proof of clarity (§4.1).</div><div class="frictions"><h4>Declared intentional friction</h4><p class="empty">None declared for this scenario.</p></div>
+<div class="routes-grid"><div class="route-col"><h3>Necessary route <span class="hint">Derived from the source and the routing: what is possible, and minimal.</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div><div class="route-col"><h3>Modal route <span class="hint">What agents actually attempted, unprompted.</span></h3><ol class="chain"><li><span class="chain-title">Acme</span><span class="chain-ref">home</span></li><li><span class="chain-title">Settings</span><span class="chain-ref">settings</span></li><li><span class="chain-title">Two-factor authentication enabled</span><span class="chain-ref">done</span></li></ol></div></div><div class="callout">The modal route matches the necessary route so far. That is a discoverability observation, not proof of clarity (§4.1).</div><div class="frictions"><h4>Declared intentional friction</h4><p class="empty">None declared for this scenario.</p></div>
 </section>
 </main>
-<script type="application/json" id="report-data">{"scenario":{"id":"clean_two_factor","tenant_id":"pilot-northwind","goal":"Enable two-factor authentication.","success_condition":"Two-factor authentication is enabled.","app":"clean_baseline","app_name":"Clean Baseline","agent_model":"scripted-strong","agent_version":"1.0.0","substrate":"simulated","repo_ref":null,"sanctioned_frictions":[]},"caveat":"These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.","modules":[{"key":"comprehension_failure_rate","label":"Comprehension failure rate (proxy)","value":0.0,"format":"percent","delta":null,"history":[0.0],"provenance":"deterministic","denominator":8,"numerator":0,"also":[],"description":"Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of \u00a73, not that question itself.","per_screen":{"home":{"title":"Acme","runs_failing":0,"runs_visiting":8,"rate":0.0},"settings":{"title":"Settings","runs_failing":0,"runs_visiting":8,"rate":0.0}}},{"key":"unnecessary_clicks","label":"Unnecessary clicks","value":0.0,"format":"number","delta":null,"history":[0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":["minimal actions: 2"],"description":"Median clicks per run beyond the minimal path source and routing permit.","per_screen":null},{"key":"unnecessary_screens","label":"Unnecessary screens","value":0.0,"format":"number","delta":null,"history":[0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":[],"description":"Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.","per_screen":null},{"key":"task_success_rate","label":"Task success rate","value":1.0,"format":"percent","delta":null,"history":[1.0],"provenance":"deterministic","denominator":8,"numerator":8,"also":[],"description":"Runs reaching the goal, across N.","per_screen":null},{"key":"median_steps_to_goal","label":"Median steps to goal","value":2.0,"format":"number","delta":null,"history":[2.0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["all runs median: 2.0","minimal actions: 2"],"description":"Median steps against the minimal action count routing permits.","per_screen":null},{"key":"error_encounters","label":"Error encounters","value":0,"format":"number","delta":null,"history":[0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["recovered: 0","unrecovered: 0","validation: 0","console: 0","network: 0"],"description":"Console, network, and validation errors, with recovery rate.","per_screen":null},{"key":"runs_analysed","label":"Runs analysed","value":8,"format":"number","delta":null,"history":[8],"provenance":"deterministic","denominator":8,"numerator":null,"also":["infra failures: 0"],"description":"Runs entering application metrics. Infrastructure failures are counted separately and excluded.","per_screen":null}],"findings":[],"suppressed":[],"routes":{"necessary":["home","settings","done"],"necessary_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"modal":["home","settings","done"],"modal_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"diverges":false},"runs":[{"id":"clean_two_factor-scripted-strong-simulated-00","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-01","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-02","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-03","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-04","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-05","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-06","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-07","agent_model":"scripted-strong","outcome":"goal_reached","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]}],"swimlane":{"lanes":[{"run_id":"clean_two_factor-scripted-strong-simulated-00","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-01","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-02","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-03","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-04","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-05","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-06","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-07","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]}],"structural_threshold":0.6,"screen_visits":{"done":8,"home":8,"settings":8},"n_runs":8},"screen_titles":{"home":"Acme","settings":"Settings","done":"Two-factor authentication enabled"},"legend":{"fact":"Observed. Derived deterministically from the trace and recomputable from it; take it as observed.","judgment":"Inferred. Produced by a model, shown with its confidence; you are taking this on trust."}}</script>
+<script type="application/json" id="report-data">{"scenario":{"id":"clean_two_factor","tenant_id":"pilot-northwind","goal":"Enable two-factor authentication.","success_condition":"Two-factor authentication is enabled.","app":"clean_baseline","app_name":"Clean Baseline","agent_model":"scripted-strong","agent_version":"1.0.0","substrate":"simulated","repo_ref":null,"sanctioned_frictions":[],"run_type":"comprehension","knowledge_mode":"black","objective_class":"","objective_label":"","success_signal":{},"scope":null},"caveat":"These figures describe agents, not people. An agent that fails shows that a capable reasoner given only the goal and this screen could not infer a productive next action. It is evidence about the interface, not a claim about how any person would behave.","analytics":{"runs":8,"finished":8,"floor":3,"hardest":[],"screens":[{"screen":"home","title":"Acme","reached_by":8,"visits":8,"steps":8,"no_progress":0,"misread":0,"reversals":0,"loops":0,"longest_visit":1,"travel":0,"hops":0,"mean_hop":0.0,"longest_hop":0,"failure_rate":0.0,"rankable":true},{"screen":"settings","title":"Settings","reached_by":8,"visits":8,"steps":8,"no_progress":0,"misread":0,"reversals":0,"loops":0,"longest_visit":1,"travel":0,"hops":0,"mean_hop":0.0,"longest_hop":0,"failure_rate":0.0,"rankable":true}],"first_wrong_turn":{},"stopped_at":{"clean_two_factor-scripted-strong-simulated-00":"settings","clean_two_factor-scripted-strong-simulated-01":"settings","clean_two_factor-scripted-strong-simulated-02":"settings","clean_two_factor-scripted-strong-simulated-03":"settings","clean_two_factor-scripted-strong-simulated-04":"settings","clean_two_factor-scripted-strong-simulated-05":"settings","clean_two_factor-scripted-strong-simulated-06":"settings","clean_two_factor-scripted-strong-simulated-07":"settings"},"misreadings":[],"unused_controls":[]},"modules":[{"key":"comprehension_failure_rate","label":"Comprehension failure rate (proxy)","value":0.0,"format":"percent","delta":null,"history":[0.0],"provenance":"deterministic","denominator":8,"numerator":0,"also":[],"description":"Runs in which the agent acted on a screen and the action produced no state change, at least once. A deterministic proxy for the per-step question of \u00a73, not that question itself.","per_screen":{"home":{"title":"Acme","runs_failing":0,"runs_visiting":8,"rate":0.0},"settings":{"title":"Settings","runs_failing":0,"runs_visiting":8,"rate":0.0}}},{"key":"unnecessary_clicks","label":"Unnecessary clicks","value":0.0,"format":"number","delta":null,"history":[0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":["minimal actions: 2"],"description":"Median clicks per run beyond the minimal path source and routing permit.","per_screen":null},{"key":"unnecessary_screens","label":"Unnecessary screens","value":0.0,"format":"number","delta":null,"history":[0.0],"provenance":"reviewer","denominator":8,"numerator":null,"also":[],"description":"Median screens per run that the goal did not require. Unexplained only; sanctioned friction is excluded.","per_screen":null},{"key":"task_success_rate","label":"Task success rate","value":1.0,"format":"percent","delta":null,"history":[1.0],"provenance":"deterministic","denominator":8,"numerator":8,"also":[],"description":"Runs reaching the goal, across N.","per_screen":null},{"key":"median_steps_to_goal","label":"Median steps to goal","value":2.0,"format":"number","delta":null,"history":[2.0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["all runs median: 2.0","minimal actions: 2"],"description":"Median steps against the minimal action count routing permits.","per_screen":null},{"key":"error_encounters","label":"Error encounters","value":0,"format":"number","delta":null,"history":[0],"provenance":"deterministic","denominator":8,"numerator":null,"also":["recovered: 0","unrecovered: 0","validation: 0","console: 0","network: 0"],"description":"Console, network, and validation errors, with recovery rate.","per_screen":null},{"key":"runs_analysed","label":"Runs analysed","value":8,"format":"number","delta":null,"history":[8],"provenance":"deterministic","denominator":8,"numerator":null,"also":["infra failures: 0"],"description":"Runs entering application metrics. Infrastructure failures are counted separately and excluded.","per_screen":null}],"adversarial":null,"findings":[],"suppressed":[],"routes":{"necessary":["home","settings","done"],"necessary_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"modal":["home","settings","done"],"modal_screens":[{"screen":"home","title":"Acme"},{"screen":"settings","title":"Settings"},{"screen":"done","title":"Two-factor authentication enabled"}],"diverges":false},"runs":[{"id":"clean_two_factor-scripted-strong-simulated-00","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-00/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-01","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-01/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-02","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-02/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-03","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-03/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-04","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-04/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-05","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-05/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-06","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-06/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]},{"id":"clean_two_factor-scripted-strong-simulated-07","agent_model":"scripted-strong","outcome":"goal_reached","outcome_label":"reached the goal","failure_class":null,"steps":2,"wall_clock":0.0,"video_ref":null,"final_screen":"done","screen_sequence":["home","settings","done"],"route":["home","settings","done"],"divergence_step":null,"counts":{"dead_ends":0,"repeated_actions":0,"reversals":0,"reentries":0,"errors_encountered":0,"errors_unrecovered":0,"console_errors":0,"network_errors":0,"hit_target_misses":0,"struggle_steps":0,"no_progress_steps":0},"episodes":[],"trace":[{"index":0,"action":"click","target":"h.settings","believed_label":"Settings","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"home","screen_title":"Acme","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0000.screen.txt","screenshot_png":null,"dom_delta":{"added":3,"removed":3,"changed":0,"changed_nodes":["s.heading","s.2fa","s.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[]},{"index":1,"action":"click","target":"s.2fa","believed_label":"Enable two-factor authentication","text":null,"timestamp":0.0,"video_offset":null,"screen_ref":"settings","screen_title":"Settings","screen_text":"clean_two_factor-scripted-strong-simulated-07/steps/0001.screen.txt","screenshot_png":null,"dom_delta":{"added":2,"removed":3,"changed":0,"changed_nodes":["d.heading","d.text"],"url_changed":true},"error":null,"hit_target_missed":false,"facts":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}],"judgments":[],"reasoning":"","confidence":null,"model":"","markers":[{"kind":"goal_reached","detail":"goal reached","weak":false,"marker":"fact","observed":true}]}]}],"swimlane":{"lanes":[{"run_id":"clean_two_factor-scripted-strong-simulated-00","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-01","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-02","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-03","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-04","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-05","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-06","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]},{"run_id":"clean_two_factor-scripted-strong-simulated-07","outcome":"goal_reached","steps":2,"no_progress":[false,false],"screens":["home","settings"],"episodes":[]}],"structural_threshold":0.6,"screen_visits":{"done":8,"home":8,"settings":8},"n_runs":8},"screen_titles":{"home":"Acme","settings":"Settings","done":"Two-factor authentication enabled"},"legend":{"fact":"Observed. Derived deterministically from the trace and recomputable from it; take it as observed.","judgment":"Inferred. Produced by a model, shown with its confidence; you are taking this on trust."}}</script>
 <script>
 (function () {
   "use strict";
@@ -1009,9 +1297,9 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
       wrap._video = video;
     } else {
       var box = el("div", "no-video");
-      box.appendChild(el("p", "mode", "rendered screen text (no video captured)"));
+      box.appendChild(el("p", "mode", "The screen's rendered text, because no video was captured."));
       box.appendChild(el("p", "empty", "This substrate produced no video for this run. What is shown below is the screen text the model was given, fetched from the trace store — it is not a video, and it is labelled as what it is."));
-      var pre = el("pre", "screen-text", "Select a step to load its rendered screen text.");
+      var pre = el("pre", "screen-text", "Select a step to load the text of the screen it was given.");
       box.appendChild(pre);
       wrap.appendChild(box);
       wrap._pre = pre;
@@ -1317,6 +1605,37 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
   });
 
   render();
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var buttons = document.querySelectorAll("[data-theme-toggle]");
+  if (!buttons.length) { return; }
+
+  function label(theme) {
+    return theme === "dark" ? "Light theme" : "Dark theme";
+  }
+
+  function draw() {
+    var theme = root.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].textContent = label(theme);
+      buttons[i].setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+      buttons[i].setAttribute("title", "Switch to the " + label(theme).toLowerCase());
+    }
+  }
+
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () {
+      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { window.localStorage.setItem("clickthrough-theme", next); } catch (err) { /* no storage, no memory */ }
+      draw();
+    });
+  }
+  draw();
 })();
 </script>
 </body>
