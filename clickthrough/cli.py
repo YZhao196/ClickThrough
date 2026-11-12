@@ -978,16 +978,18 @@ def _check_endpoint() -> int:
     out. This asks the question on its own, so the answer arrives first.
     """
     from .model.client import ModelClient
+    from .model.config import ModelConfig, explain_unavailable
 
+    config = ModelConfig.from_env()
     client = ModelClient.from_env()
     if client is None:
-        from .model.config import explain_unavailable
-
-        print(f"[absent] {explain_unavailable()}")
+        print(f"[absent] {explain_unavailable(config.protocol)}")
         return 1
 
     check = client.check_endpoint()
     print("Endpoint check\n" + "=" * 78)
+    print(f"  provider  : {config.provider} ({config.protocol})")
+    print(f"  endpoint  : {config.base_url or '(the SDK default)'}")
     print("  asked for : a structured action, and an image the model can see")
     print(f"  model     : {check.model_identity or 'unknown'}")
     if check.model_version and check.model_version != check.model_identity:
@@ -1092,16 +1094,29 @@ def cmd_model(args) -> int:
         explain_unavailable,
     )
 
+    from .model.providers import get as get_provider
+
     stored = credentials.load()
     changed = False
+
+    if getattr(args, "set_provider", None):
+        try:
+            get_provider(args.set_provider)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        stored.provider = args.set_provider.strip().lower()
+        changed = True
+    active = stored.active_provider()
 
     if getattr(args, "set_key", False):
         key = args.key or _prompt_for_key()
         if not key:
             raise SystemExit("no key given; nothing changed")
         stored.api_key = key.strip()
+        stored.keys[active] = stored.api_key
         changed = True
     if getattr(args, "clear_key", False):
+        stored.keys.pop(active, None)
         stored.api_key = ""
         changed = True
     if getattr(args, "set_model", None):
@@ -1124,6 +1139,8 @@ def cmd_model(args) -> int:
 
     print("Model setup\n" + "=" * 78)
     config = ModelConfig.from_env()
+    spec = get_provider(config.provider)
+    print(f"  provider   : {spec.label} ({config.provider}, {config.protocol})")
     print(f"  key        : {stored.fingerprint()}")
     print(f"  from       : {stored.source}")
     if not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
@@ -1132,18 +1149,21 @@ def cmd_model(args) -> int:
         # about whether the file is encrypted.
         for line in _wrap(credentials.describe_protection(), 60):
             print(f"               {line}")
-    print(f"  model      : {config.model}")
-    print(f"  effort     : {config.effort}  (one of {', '.join(EFFORT_LEVELS)})")
-    print(f"  base url   : {stored.effective_base_url or '(the SDK default)'}")
+    print(f"  model      : {config.model or '(none set)'}")
+    if config.protocol == "anthropic":
+        print(f"  effort     : {config.effort}  (one of {', '.join(EFFORT_LEVELS)})")
+    print(
+        f"  base url   : {config.base_url or '(the SDK default)'}"
+    )
     price = config.price()
     print(
         "  price      : "
         + (f"${price[0]:.2f}/${price[1]:.2f} per 1M tokens" if price
            else "unknown — tokens are reported and dollars are not")
     )
-    if not available():
+    if not available(config.protocol):
         print()
-        print(f"[absent] {explain_unavailable()}")
+        print(f"[absent] {explain_unavailable(config.protocol)}")
         print("Every seam falls back to its stand-in, and the pipeline runs "
               "unchanged with no network.")
         return 0
@@ -1157,14 +1177,18 @@ def cmd_model(args) -> int:
     print("  python -m clickthrough explore --folder <your app> --goal \"<a goal>\"")
     print()
     print("Change it:")
-    print("  model --set-key            save a key (read without echoing)")
-    print("  model --clear-key          forget the stored key")
-    print("  model --set-model NAME     e.g. claude-sonnet-5")
-    print("  model --set-effort LEVEL   low, medium, high, xhigh, max")
-    print("  model --set-base-url URL   a gateway or proxy")
+    print("  model --set-provider NAME  anthropic, openai, deepseek, openrouter,")
+    print("                             groq, together, fireworks, mistral, xai,")
+    print("                             ollama, lmstudio, vllm, custom")
+    print("  model --set-key            save a key for the active provider")
+    print("  model --clear-key          forget the active provider's key")
+    print("  model --set-model NAME     e.g. gpt-4.1, deepseek-chat")
+    print("  model --set-effort LEVEL   low, medium, high, xhigh, max (Anthropic)")
+    print("  model --set-base-url URL   a gateway, proxy, or local server")
     print()
-    print("An ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment "
-          "always beats the stored key.")
+    print("Each provider keeps its own stored key; switching back does not "
+          "require retyping it. An environment key for the active provider "
+          "always beats the stored one.")
     return 0
 
 
@@ -1609,13 +1633,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "model", help="show your model setup, or change it (bring your own key)",
         description=(
-            "Your own model credential, stored locally. The key is never echoed "
-            "back: it is read with hidden input and shown only as a fingerprint. "
-            "An ANTHROPIC_API_KEY in the environment always takes precedence."
+            "Your own model credential, stored locally. Anthropic and any "
+            "OpenAI-compatible endpoint are supported; each provider keeps its "
+            "own key. The key is never echoed back: it is read with hidden input "
+            "and shown only as a fingerprint. An environment key for the active "
+            "provider always takes precedence."
         ),
     )
+    p.add_argument("--set-provider", default=None, metavar="NAME",
+                   help="the provider to use: anthropic, openai, deepseek, "
+                        "openrouter, groq, together, fireworks, mistral, xai, "
+                        "ollama, lmstudio, vllm, or custom")
     p.add_argument("--set-key", action="store_true",
-                   help="save a key (read without echoing)")
+                   help="save a key for the active provider (read without echoing)")
     p.add_argument("--key", default=None,
                    help="the key to save, when you would rather pipe it in than "
                         "be prompted; it will land in shell history")

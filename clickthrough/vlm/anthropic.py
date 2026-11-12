@@ -128,6 +128,10 @@ class ClaudeVisionPolicy:
     def __init__(self, client: Any, *, config: Any = None, vary_ordering: bool = True) -> None:
         self.client = client
         self.config = config
+        provider = getattr(getattr(client, "config", None), "provider", "anthropic")
+        # A cohort names the probe. A GPT probe reported as "claude-vision"
+        # would put every judgment under an identity that did not produce it.
+        self.identity = IDENTITY if provider == "anthropic" else f"{provider}-vision"
         self.version = getattr(getattr(client, "config", None), "model", "") or "unknown"
         self.vary_ordering = vary_ordering
         self._rng = random.Random(0)

@@ -68,13 +68,20 @@ capabilities beyond it are optional extras, and nothing requires either:
 | Extra | What it turns on | Not installed |
 |---|---|---|
 | `browser` (playwright) | The runner drives a real Chromium instead of the simulated page model | The browser check reports `SKIP`; everything else is unchanged |
-| `model` (anthropic) | The three model seams — vision probe, reviewer, judge — run against Claude | Those seams keep their stand-ins |
+| `model` (anthropic) | The three model seams — vision probe, reviewer, judge — run against Anthropic's Messages API | OpenAI-compatible providers still work with no extra; those seams run against them using the standard library |
 
 From a checkout — the package is not published, so this is the install today.
-Both extras, which is what `explore` needs:
+`explore` always needs the browser; for Anthropic it also needs the model SDK:
 
 ```bash
 pip install ".[browser,model]" && playwright install chromium
+```
+
+An OpenAI-compatible provider needs only the browser extra — choose the
+provider with `model --set-provider` (see **Providers** below):
+
+```bash
+pip install ".[browser]" && playwright install chromium
 ```
 
 The core alone, which runs everything except the two extras:
@@ -104,7 +111,44 @@ python -m clickthrough model --set-key
 The stored key lives in `~/.clickthrough/credentials.json` — outside this
 project, owner-only where the platform supports it, and never rendered back: the
 Setup page shows `sk-ant-…4f2a` and where the key in use came from, never the key.
-An `ANTHROPIC_API_KEY` in the environment always wins over the stored one.
+An environment key for the active provider always wins over the stored one.
+
+### Providers
+
+The model seam is not Anthropic-only. Two wire protocols cover the field, and
+the provider is a setting rather than a code change:
+
+| Provider | Protocol | Default endpoint | Key variable |
+|---|---|---|---|
+| Anthropic | Messages | SDK default | `ANTHROPIC_API_KEY` |
+| OpenAI | chat completions | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| DeepSeek | chat completions | `https://api.deepseek.com/v1` | `DEEPSEEK_API_KEY` |
+| OpenRouter | chat completions | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| Groq | chat completions | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
+| Together | chat completions | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+| Fireworks | chat completions | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
+| Mistral | chat completions | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
+| xAI | chat completions | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| Ollama, LM Studio, vLLM | chat completions | local loopback ports | none required |
+| Custom | chat completions | your URL | `CLICKTHROUGH_API_KEY` |
+
+```bash
+python -m clickthrough model --set-provider openai
+python -m clickthrough model --set-key
+python -m clickthrough model --set-model gpt-4.1
+python -m clickthrough model --set-provider ollama --set-model llama3.2-vision
+```
+
+**The OpenAI-compatible path is standard library only**, so selecting one of
+those providers works without `pip install anthropic`. Anthropic's own protocol
+still needs its SDK. Each provider keeps its own stored key, so switching back
+does not require retyping it. `CLICKTHROUGH_PROVIDER`, `CLICKTHROUGH_BASE_URL`,
+`CLICKTHROUGH_MODEL`, and `CLICKTHROUGH_API_KEY` override the stored settings,
+and the provider-specific variables in the table are read next.
+
+The same capability check applies to every provider — a structured answer and a
+delivered image. A text-only model is a perfectly good reviewer or judge and a
+useless computer-use probe; `model --check` says which it is before a run starts.
 
 Before pointing this at a new endpoint — especially a gateway or a proxy — ask
 it the two questions that decide whether a run can work at all:
@@ -268,6 +312,8 @@ python -m clickthrough retention --days 30 --drop-media --apply
 | `retrieval.py` | §4.2, §4.5 | The reviewer's first input: source for the traversed routes, from a scoped read-only checkout |
 | `reviewer/folder.py` | §2.7, §4.1 | The correctness key for an app nobody has a model of: reads your source and judges the recorded traversal |
 | `model/` | §2.7, §4.5 | The one place a request is made: configuration, cost accounting, refusal handling |
+| `model/providers.py` | §2.7 | Two wire protocols, fourteen vendors, per-provider keys and defaults |
+| `model/client.py` (provider path) | §2.7 | OpenAI-compatible chat completions over stdlib `urllib`, with images, schema fallback, and error mapping |
 | `model/client.py` | §4.5 | Priced token accounting, because the reviewer is a cost centre comparable to the agent |
 | `adversarial.py` | §16 | Attempts, coverage, composed severity, and replay-validated findings for the attack run type |
 | `scope.py` | §16.1 | What an attack run may touch: hosts, forbidden actions, rate limit, and the log of every decision |
@@ -416,7 +462,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 734 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 744 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -434,12 +480,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 734 passed and nothing skipped**,
+**With both extras installed the suite reports 744 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 734 with 66 skipped, and reports SKIP rather
+without the extras sees the same 744 with 66 skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -553,7 +599,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 734 unit and end-to-end tests (66 skipped without the extras)
+tests/                 744 unit and end-to-end tests (66 skipped without the extras)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

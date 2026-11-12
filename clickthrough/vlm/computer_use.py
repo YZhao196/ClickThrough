@@ -155,6 +155,11 @@ class ComputerUsePolicy:
         technique: str = "",
     ) -> None:
         self.client = client
+        provider = getattr(getattr(client, "config", None), "provider", "anthropic")
+        # The cohort names the probe, and a GPT probe reported as
+        # "claude-computer-use" would put every trace under an identity that
+        # did not produce it.
+        self.identity = IDENTITY if provider == "anthropic" else f"{provider}-computer-use"
         self.version = getattr(getattr(client, "config", None), "model", "") or "unknown"
         self.history = history
         # Grey-box only. A comprehension run never constructs this with

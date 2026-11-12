@@ -187,8 +187,14 @@ def credential_status() -> dict[str, Any]:
     page built from this dict cannot render it even by accident (§2.7).
     """
     from . import credentials
+    from .model.providers import get as get_provider
 
     stored = credentials.load()
+    name = stored.active_provider()
+    try:
+        spec = get_provider(name)
+    except ValueError:
+        spec = None
     return {
         "configured": stored.configured,
         "fingerprint": stored.fingerprint(),
@@ -196,7 +202,11 @@ def credential_status() -> dict[str, Any]:
         "path": str(credentials.credentials_path()),
         "model": stored.model,
         "effort": stored.effort,
-        "base_url": stored.base_url,
+        "base_url": stored.effective_base_url,
+        "provider": name,
+        "provider_label": spec.label if spec else name,
+        "protocol": spec.protocol if spec else "",
+        "local": bool(spec.local) if spec else False,
     }
 
 
@@ -206,11 +216,12 @@ def save_model_settings(
     model: str | None = None,
     effort: str | None = None,
     base_url: str | None = None,
+    provider: str | None = None,
 ) -> str:
     """Merge a submitted settings form with what is stored. "" or an error.
 
-    A blank key field keeps the stored key, so a setting can be changed without
-    retyping a secret the page never shows back.
+    A blank key field keeps that provider's stored key, so a setting can be
+    changed without retyping a secret the page never shows back.
 
     **``None`` is not the same as ``""``.** ``None`` means the form did not
     carry that field at all, and the stored value is left alone; ``""`` means
@@ -219,21 +230,48 @@ def save_model_settings(
     than the store can hold — a model or a base URL set from the command line
     would otherwise be wiped by saving an API key on a page that never asked
     about them.
+
+    Switching provider clears the model and base URL unless the form supplied
+    new ones. A Claude model name sent to OpenAI, or an Anthropic proxy address
+    sent to a local server, is a failure that looks like the provider being
+    broken.
     """
     from . import credentials
     from .model.config import EFFORT_LEVELS
+    from .model.providers import get as get_provider
 
     current = credentials.load()
-    merged_key = key.strip() or current.api_key
+    chosen_provider = (
+        current.active_provider() if provider is None else provider.strip().lower()
+    )
+    try:
+        get_provider(chosen_provider)
+    except ValueError as exc:
+        return str(exc)
+    changed = chosen_provider != current.active_provider()
+
+    merged_key = key.strip() or current.key_for(chosen_provider)
+    keys = dict(current.keys)
+    if merged_key:
+        keys[chosen_provider] = merged_key
+
     chosen_effort = current.effort if effort is None else effort.strip()
     if chosen_effort and chosen_effort not in EFFORT_LEVELS:
         return f"effort {chosen_effort!r} is not one of {', '.join(EFFORT_LEVELS)}"
+    chosen_model = (
+        ("" if changed else current.model) if model is None else model.strip()
+    )
+    chosen_base = (
+        ("" if changed else current.base_url) if base_url is None else base_url.strip()
+    )
     credentials.save(
         credentials.StoredCredentials(
             api_key=merged_key,
-            base_url=current.base_url if base_url is None else base_url.strip(),
-            model=current.model if model is None else model.strip(),
+            base_url=chosen_base,
+            model=chosen_model,
             effort=chosen_effort,
+            provider=chosen_provider,
+            keys=keys,
         )
     )
     return ""

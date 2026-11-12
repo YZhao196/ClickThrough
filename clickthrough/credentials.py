@@ -41,7 +41,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 ENV_HOME = "CLICKTHROUGH_HOME"
@@ -60,26 +60,82 @@ FINGERPRINT_TAIL = 4
 
 @dataclass
 class StoredCredentials:
-    """What this tool knows about how to reach a model."""
+    """What this tool knows about how to reach a model.
+
+    ``keys`` holds one key per provider. ``api_key`` is the active provider's
+    key, kept so the file and every caller written before providers existed
+    keep working: a file with only ``api_key`` loads, and a file this version
+    writes still carries that field for the active provider.
+    """
 
     api_key: str = ""
     base_url: str = ""
     model: str = ""
     effort: str = ""
+    provider: str = ""
+    keys: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.keys is None:
+            self.keys = {}
+        if self.provider and self.api_key and self.provider not in self.keys:
+            self.keys[self.provider] = self.api_key
+
+    def active_provider(self) -> str:
+        """The provider in effect: environment, then stored, then Anthropic."""
+        return (
+            os.environ.get("CLICKTHROUGH_PROVIDER") or self.provider or "anthropic"
+        ).strip().lower()
+
+    def key_for(self, provider: str | None = None) -> str:
+        """The stored key for a provider, falling back to the legacy field."""
+        name = (provider or self.active_provider()).strip().lower()
+        return self.keys.get(name) or (
+            self.api_key
+            if name in ("anthropic", "") or not self.provider
+            else ""
+        )
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key or os.environ.get(ENV_API_KEY) or os.environ.get(ENV_AUTH_TOKEN))
+        from .model.providers import DEFAULT_PROVIDER, get
+
+        name = self.active_provider()
+        try:
+            spec = get(name)
+        except ValueError:
+            spec = None
+        if spec is not None and spec.local:
+            return True
+        return bool(
+            self.effective_key
+            or os.environ.get(ENV_API_KEY)
+            or os.environ.get(ENV_AUTH_TOKEN)
+        )
 
     @property
     def source(self) -> str:
         """Where the key came from, for a settings page to state plainly."""
+        from .model.providers import get
+
+        name = self.active_provider()
+        try:
+            spec = get(name)
+        except ValueError:
+            spec = None
+        universal = os.environ.get("CLICKTHROUGH_API_KEY")
+        if universal:
+            return "CLICKTHROUGH_API_KEY (the environment)"
+        if spec and os.environ.get(spec.env_key):
+            return f"{spec.env_key} (the environment)"
         if os.environ.get(ENV_API_KEY):
             return f"{ENV_API_KEY} (the environment)"
         if os.environ.get(ENV_AUTH_TOKEN):
             return f"{ENV_AUTH_TOKEN} (the environment)"
-        if self.api_key:
-            return str(credentials_path())
+        if self.key_for(name):
+            return f"{credentials_path()} ({name})"
+        if spec is not None and spec.local:
+            return f"{name} (local; no key needed)"
         return "not set"
 
     def fingerprint(self) -> str:
@@ -94,22 +150,54 @@ class StoredCredentials:
     @property
     def effective_key(self) -> str:
         """The key that will actually be used, environment first."""
-        return os.environ.get(ENV_API_KEY) or os.environ.get(ENV_AUTH_TOKEN) or self.api_key
+        from .model.providers import get
+
+        name = self.active_provider()
+        try:
+            env_key = get(name).env_key
+        except ValueError:
+            env_key = ""
+        return (
+            os.environ.get("CLICKTHROUGH_API_KEY")
+            or (os.environ.get(env_key) if env_key else "")
+            or os.environ.get(ENV_API_KEY)
+            or os.environ.get(ENV_AUTH_TOKEN)
+            or self.key_for(name)
+        )
 
     @property
     def effective_base_url(self) -> str:
-        return os.environ.get(ENV_BASE_URL) or self.base_url
+        from .model.providers import get
 
-    def to_dict(self) -> dict[str, str]:
+        name = self.active_provider()
+        try:
+            env_base = get(name).env_base
+        except ValueError:
+            env_base = ""
+        return (
+            os.environ.get("CLICKTHROUGH_BASE_URL")
+            or (os.environ.get(env_base) if env_base else "")
+            or os.environ.get(ENV_BASE_URL)
+            or self.base_url
+        )
+
+    def to_dict(self) -> dict[str, object]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "StoredCredentials":
+        raw_keys = data.get("keys") or {}
         return cls(
             api_key=str(data.get("api_key") or ""),
             base_url=str(data.get("base_url") or ""),
             model=str(data.get("model") or ""),
             effort=str(data.get("effort") or ""),
+            provider=str(data.get("provider") or ""),
+            keys=(
+                {str(k): str(v) for k, v in raw_keys.items()}
+                if isinstance(raw_keys, dict)
+                else {}
+            ),
         )
 
 
@@ -413,14 +501,36 @@ def load() -> StoredCredentials:
         # the account a keychain entry is filed under. A file from an earlier
         # version has a plain `api_key` and no marker, and is read as it always
         # was — an upgrade must not silently forget somebody's key.
-        key = _unprotect(str(data["api_key_protected"]), kind)
+        legacy_key = _unprotect(str(data["api_key_protected"]), kind)
     else:
-        key = str(data.get("api_key") or "")
+        legacy_key = str(data.get("api_key") or "")
+
+    provider = str(data.get("provider") or "")
+    keys: dict[str, str] = {}
+    raw_keys = data.get("keys")
+    if isinstance(raw_keys, dict):
+        for name, entry in raw_keys.items():
+            if not isinstance(entry, dict):
+                continue
+            entry_kind = str(entry.get("protection") or PROTECTION_NONE)
+            if entry.get("value_protected"):
+                keys[str(name)] = _unprotect(
+                    str(entry["value_protected"]),
+                    entry_kind,
+                    account=f"provider:{name}",
+                )
+            elif entry.get("value"):
+                keys[str(name)] = str(entry["value"])
+    active = keys.get(provider or "anthropic") or legacy_key
+    if provider and active and provider not in keys:
+        keys[provider] = active
     return StoredCredentials(
-        api_key=key,
+        api_key=active,
         base_url=str(data.get("base_url") or ""),
         model=str(data.get("model") or ""),
         effort=str(data.get("effort") or ""),
+        provider=provider,
+        keys=keys,
     )
 
 
@@ -436,14 +546,29 @@ def save(creds: StoredCredentials) -> Path:
     _restrict(directory, 0o700)
     path = credentials_path()
 
-    payload: dict[str, str] = {}
+    payload: dict[str, object] = {}
+    keys = dict(creds.keys)
     if creds.api_key:
-        value, kind = _protect(creds.api_key)
-        if kind == PROTECTION_NONE:
-            payload["api_key"] = value
+        keys[creds.provider or "anthropic"] = creds.api_key
+
+    protected: dict[str, dict[str, str]] = {}
+    for name, secret in keys.items():
+        value, kind = _protect(secret, account=f"provider:{name}")
+        protected[name] = {"value_protected": value, "protection": kind}
+
+    active = creds.provider or "anthropic"
+    if active in protected:
+        entry = protected[active]
+        # Kept for every file this version writes, so a reader from before
+        # providers existed still finds the active key where it expects it.
+        if entry["protection"] == PROTECTION_NONE:
+            payload["api_key"] = entry["value_protected"]
         else:
-            payload["api_key_protected"] = value
-        payload["protection"] = kind
+            payload["api_key_protected"] = entry["value_protected"]
+        payload["protection"] = entry["protection"]
+    if protected:
+        payload["keys"] = protected
+    payload["provider"] = active
     payload["base_url"] = creds.base_url
     payload["model"] = creds.model
     payload["effort"] = creds.effort
@@ -457,9 +582,13 @@ def clear() -> None:
     """Remove the stored credentials. The environment is untouched."""
     keychain = _detect()
     if keychain is not None:
-        # The key may live in the keychain rather than the file, so unlinking
-        # the file is not enough to make it actually gone.
+        # Keys may live in the keychain rather than the file, so unlinking the
+        # file is not enough to make them actually gone. One entry per provider
+        # plus the legacy account the first version used.
+        stored = load()
         _forget(keychain, KEY_ACCOUNT)
+        for name in {*stored.keys, "anthropic", "anthropic-compatible"}:
+            _forget(keychain, f"provider:{name}")
     path = credentials_path()
     try:
         path.unlink()

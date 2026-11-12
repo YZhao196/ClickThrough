@@ -24,12 +24,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
 from .config import (
     CACHE_READ_MULTIPLIER,
     CACHE_WRITE_MULTIPLIER,
+    PROTOCOL_ANTHROPIC,
+    PROTOCOL_OPENAI,
     ModelConfig,
     available,
     explain_unavailable,
@@ -49,11 +54,19 @@ _LEGACY_THINKING_BUDGET = 4096
 
 
 class ModelUnavailable(RuntimeError):
-    """The optional model extra is not installed."""
+    """No configured provider can run here."""
 
 
 class ModelRefused(RuntimeError):
     """The model declined to answer. Recorded, never papered over."""
+
+
+class ModelRequestError(RuntimeError):
+    """The HTTP endpoint answered with an error, or could not be reached.
+
+    Carries the status and a short body so an operator can tell a bad key from
+    a wrong model name from an unreachable host. It never carries the key.
+    """
 
 
 @dataclass
@@ -234,44 +247,55 @@ class ModelClient:
     """A thin, priced, provenance-carrying wrapper over the Messages API."""
 
     def __init__(self, config: ModelConfig | None = None, *, sdk: Any = None) -> None:
-        if sdk is None and not available():
-            raise ModelUnavailable(explain_unavailable())
         self.config = config or ModelConfig.from_env()
+        if sdk is None and not available(self.config.protocol):
+            raise ModelUnavailable(explain_unavailable(self.config.protocol))
         self.spend = Usage()
         self.spend_usd = 0.0
         self.calls = 0
         self.fallbacks = os.environ.get(ENV_FALLBACKS, "").strip() not in ("", "0", "false")
+        self._sdk = sdk
         if sdk is not None:
-            self._sdk = sdk
-        else:
+            # An injected SDK is always the Anthropic-shaped seam the tests use.
+            self.config = ModelConfig(
+                model=self.config.model,
+                effort=self.config.effort,
+                max_tokens=self.config.max_tokens,
+                timeout=self.config.timeout,
+                max_retries=self.config.max_retries,
+                provider="anthropic",
+                protocol=PROTOCOL_ANTHROPIC,
+                base_url=self.config.base_url,
+                api_key=self.config.api_key,
+            )
+        elif self.config.protocol == PROTOCOL_ANTHROPIC:
             import anthropic
 
-            from .. import credentials
-
-            stored = credentials.load()
-            # Credentials resolve from the environment, per the SDK's own
-            # order: ANTHROPIC_API_KEY, then ANTHROPIC_AUTH_TOKEN, then a
-            # logged-in profile. The stored key is passed only when the
-            # environment is silent, so an export for one command still wins and
-            # the SDK's own lookup is left to do its job otherwise.
+            # Credentials were resolved by ModelConfig.from_env, which already
+            # applies the environment-first order. Passing them explicitly
+            # keeps one precedence rule rather than two; when neither is set the
+            # SDK's own profile lookup is still left to do its job.
             kwargs: dict[str, Any] = {
                 "timeout": self.config.timeout,
                 "max_retries": self.config.max_retries,
             }
-            if stored.api_key and not (
-                os.environ.get(ENV_API_KEY) or os.environ.get(ENV_AUTH_TOKEN)
-            ):
-                kwargs["api_key"] = stored.api_key
-            if stored.base_url and not os.environ.get(ENV_BASE_URL):
-                kwargs["base_url"] = stored.base_url
+            if self.config.api_key:
+                kwargs["api_key"] = self.config.api_key
+            if self.config.base_url:
+                kwargs["base_url"] = self.config.base_url
             self._sdk = anthropic.Anthropic(**kwargs)
+        else:
+            # The OpenAI-compatible path is stdlib only: no optional package,
+            # no client object. `urllib` does the request directly.
+            self._sdk = None
 
     @classmethod
     def from_env(cls) -> "ModelClient | None":
-        """A client, or None when the extra is absent. Never raises."""
-        if not available():
+        """A client, or None when the configured protocol cannot run. Never raises."""
+        config = ModelConfig.from_env()
+        if not available(config.protocol):
             return None
-        return cls(ModelConfig.from_env())
+        return cls(config)
 
     # -- requests ---------------------------------------------------------
 
@@ -285,7 +309,38 @@ class ModelClient:
         effort: str | None = None,
         images: list[bytes] | None = None,
     ) -> ModelReply:
-        """One request. Raises ``ModelRefused`` when the model declines."""
+        """One request, in the configured provider's protocol.
+
+        Raises ``ModelRefused`` when the model declines and
+        ``ModelRequestError`` when the endpoint rejects or cannot answer.
+        """
+        if self.config.protocol == PROTOCOL_OPENAI:
+            return self._complete_openai(
+                system=system,
+                content=content,
+                schema=schema,
+                max_tokens=max_tokens,
+                images=images,
+            )
+        return self._complete_anthropic(
+            system=system,
+            content=content,
+            schema=schema,
+            max_tokens=max_tokens,
+            effort=effort,
+            images=images,
+        )
+
+    def _complete_anthropic(
+        self,
+        *,
+        system: str,
+        content: list[dict[str, Any]] | str,
+        schema: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+        effort: str | None = None,
+        images: list[bytes] | None = None,
+    ) -> ModelReply:
         blocks: list[dict[str, Any]] = []
         for png in images or ():
             blocks.append(_image_block(png))
@@ -325,6 +380,180 @@ class ModelClient:
 
         response = self._send(kwargs)
         return self._read(response)
+
+    def _complete_openai(
+        self,
+        *,
+        system: str,
+        content: list[dict[str, Any]] | str,
+        schema: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+        images: list[bytes] | None = None,
+    ) -> ModelReply:
+        """One chat-completions request, standard library only.
+
+        The schema is sent twice on purpose: as ``response_format`` where the
+        provider honours it, and as text in the system message where it does
+        not. A provider that ignores the first still gets the second, and the
+        probe's capability check is what proves the answer is usable.
+        """
+        parts: list[dict[str, Any]] = []
+        if isinstance(content, str):
+            parts.append({"type": "text", "text": content})
+        else:
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    parts.append({"type": "text", "text": str(block.get("text") or "")})
+        for png in images or ():
+            parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "data:image/png;base64,"
+                        + base64.standard_b64encode(png).decode("ascii")
+                    },
+                }
+            )
+
+        system_text = system
+        if schema is not None:
+            system_text = (
+                (system_text + "\n\n" if system_text else "")
+                + "Return one JSON object and nothing else, matching this schema:\n"
+                + json.dumps(schema)
+            )
+        messages: list[dict[str, Any]] = []
+        if system_text:
+            messages.append({"role": "system", "content": system_text})
+        messages.append({"role": "user", "content": parts if parts else ""})
+
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "max_tokens": max_tokens or self.config.max_tokens,
+            # Deliberately no temperature: providers disagree about the range,
+            # and a run wants the model's own sampling between agents (§8.4).
+        }
+        if schema is not None:
+            # `json_object` is the widely implemented shape. The schema itself
+            # is already in the system message for providers that ignore this.
+            payload["response_format"] = {"type": "json_object"}
+
+        data = self._post_json(self._openai_url(), payload)
+        return self._read_openai(data)
+
+    def _openai_url(self) -> str:
+        base = (self.config.base_url or "").strip().rstrip("/")
+        if not base:
+            raise ModelRequestError(
+                f"provider {self.config.provider!r} has no base URL. Set one in "
+                "Settings, or with `clickthrough model --set-base-url URL`."
+            )
+        if base.endswith("/chat/completions"):
+            return base
+        return base + "/chat/completions"
+
+    def _post_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST JSON, retrying transient failures, without leaking the key."""
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        request = urllib.request.Request(
+            url, data=body, headers=headers, method="POST"
+        )
+        attempts = max(0, int(self.config.max_retries)) + 1
+        last: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=self.config.timeout
+                ) as response:
+                    raw = response.read().decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    raise ModelRequestError(
+                        f"{self.config.provider} returned a non-JSON body: "
+                        f"{_short(raw)!r}"
+                    )
+                if not isinstance(parsed, dict):
+                    raise ModelRequestError(
+                        f"{self.config.provider} returned {type(parsed).__name__}, "
+                        "not a JSON object"
+                    )
+                return parsed
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", errors="replace")
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                # 429 and 5xx are worth retrying; a 401 or 404 is not.
+                if exc.code not in (408, 409, 429) and exc.code < 500:
+                    raise ModelRequestError(
+                        f"{self.config.provider} returned HTTP {exc.code}: "
+                        f"{_short(detail)}"
+                    ) from exc
+                last = exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last = exc
+            if attempt + 1 < attempts:
+                time.sleep(min(8.0, 0.5 * (2**attempt)))
+        raise ModelRequestError(
+            f"could not reach {self.config.provider} at {url}: "
+            f"{type(last).__name__ if last else 'unknown'}: {_short(last)}"
+        )
+
+    def _read_openai(self, data: dict[str, Any]) -> ModelReply:
+        usage_raw = data.get("usage") or {}
+        usage = Usage(
+            input_tokens=int(usage_raw.get("prompt_tokens") or 0),
+            output_tokens=int(usage_raw.get("completion_tokens") or 0),
+        )
+        self.spend.add(usage)
+        price = self.config.price()
+        cost = usage.cost_usd(price)
+        if cost is not None:
+            self.spend_usd += cost
+        self.calls += 1
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise ModelRequestError(
+                f"{self.config.provider} returned no choices: {_short(data)}"
+            )
+        choice = choices[0] or {}
+        message = choice.get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            text = "\n".join(
+                str(part.get("text") or "")
+                for part in content
+                if isinstance(part, dict)
+            )
+        else:
+            text = str(content or "")
+        finish = str(choice.get("finish_reason") or "")
+        reply = ModelReply(
+            text=text,
+            model_identity=self.config.model,
+            model_version=str(data.get("model") or self.config.model),
+            usage=usage,
+            request_id=str(data.get("id") or ""),
+            stop_reason=finish,
+            cost_usd=cost,
+        )
+        if finish in ("content_filter", "refusal"):
+            reply.refusal_category = finish
+            raise ModelRefused(
+                f"the model declined this request ({finish}). A declined "
+                "judgment is recorded as declined, never re-asked of another "
+                "model under this one's identity."
+            )
+        if text.strip():
+            reply.data = _try_json(text)
+        return reply
 
     def _send(self, kwargs: dict[str, Any]):
         if self.fallbacks:
@@ -510,6 +739,8 @@ class ModelClient:
     def spend_report(self) -> dict[str, Any]:
         """What this client has cost so far. §4.5."""
         return {
+            "provider": self.config.provider,
+            "protocol": self.config.protocol,
             "model": self.config.model,
             "calls": self.calls,
             "tokens": self.spend.to_dict(),
@@ -547,8 +778,20 @@ def _try_json(text: str) -> dict[str, Any] | None:
     prose.
     """
     stripped = text.strip()
+    # A provider that ignored `response_format` often wraps the object in a
+    # markdown fence. That is a formatting difference, not a missing answer, so
+    # it is unwrapped rather than thrown away — the capability check still
+    # decides whether the endpoint can be used.
+    if stripped.startswith("```"):
+        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else stripped
+        if stripped.rstrip().endswith("```"):
+            stripped = stripped.rstrip()[:-3]
+        stripped = stripped.strip()
     if not stripped.startswith("{"):
-        return None
+        start, end = stripped.find("{"), stripped.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        stripped = stripped[start : end + 1]
     try:
         parsed = json.loads(stripped)
     except json.JSONDecodeError:

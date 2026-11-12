@@ -30,7 +30,9 @@ classifiers = [
 # of `anthropic` and `playwright` in this package is inside a function, and the
 # code that needs one says which command installs it when it is absent. The
 # README's claim that the package is stdlib-only is therefore a property of the
-# package rather than a description of how it happens to be run here.
+# package rather than a description of how it happens to be run here. The
+# OpenAI-compatible provider path uses urllib and needs neither extra; only
+# Anthropic's Messages protocol uses the `model` extra.
 [project.optional-dependencies]
 browser = ["playwright==1.63.0"]
 model = ["anthropic==1.9.0"]

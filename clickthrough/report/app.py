@@ -903,15 +903,22 @@ def setup_info() -> dict[str, Any]:
     """
     from ..deps import local_interpreter, missing_extra
     from ..model.config import ModelConfig, available, explain_unavailable
+    from ..model.providers import entries as provider_entries, get as get_provider
     from ..runapp import browser_available, credential_status
 
     config = ModelConfig.from_env()
     price = config.price()
     stored = credential_status()
+    spec = get_provider(config.provider)
 
     info: dict[str, Any] = {
-        "sdk_present": available(),
-        "sdk_error": explain_unavailable(),
+        "sdk_present": available(config.protocol),
+        "sdk_error": explain_unavailable(config.protocol),
+        "provider": config.provider,
+        "provider_label": spec.label,
+        "provider_note": spec.note,
+        "protocol": config.protocol,
+        "providers": provider_entries(),
         "effort_levels": list(EFFORT_LEVELS),
         "interpreter": local_interpreter(),
         "browser_present": browser_available(),

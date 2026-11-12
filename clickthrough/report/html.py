@@ -2522,14 +2522,15 @@ def render_setup(
     if notice:
         banners += _notice_html({"kind": "info", "title": "Saved.", "body": notice})
     if not info.get("key_configured"):
+        provider_label = str(info.get("provider_label") or info.get("provider") or "")
         banners += _notice_html(
             {
                 "kind": "warning",
                 "title": "No key is set.",
                 "body": "A run cannot start without one: it drives a real model, and "
                 "the model is what decides where to click. Add a key below, or "
-                "export ANTHROPIC_API_KEY in the shell that starts the server. "
-                "Then go to New run.",
+                f"export the key for {provider_label or 'the active provider'} in "
+                "the shell that starts the server. Then go to New run.",
             }
         )
     elif info.get("browser_present") and not info.get("sdk_present"):
@@ -2544,6 +2545,11 @@ def render_setup(
 
     # What is in effect right now — resolved by ModelConfig, not by this page.
     effective = [
+        pair(
+            "provider",
+            f'{info.get("provider_label") or info.get("provider", "")} '
+            f'({info.get("provider", "")}, {info.get("protocol", "")})',
+        ),
         pair("key in use", str(info.get("key_fingerprint", "")), quoted=True),
         pair("key source", str(info.get("key_source", "")), quoted=True),
         pair("model", str(info.get("model", "")), quoted=True),
@@ -2557,28 +2563,61 @@ def render_setup(
     ]
 
     stored = [
+        pair("provider", info.get("provider") or "(not set here)", quoted=True),
         pair("model", info.get("stored_model") or "(not set here)", quoted=True),
         pair("effort", info.get("stored_effort") or "(not set here)", quoted=True),
         pair("base url", info.get("stored_base_url") or "(not set here)", quoted=True),
     ]
 
     where = esc(info.get("key_path", ""))
-    # One field. The store can hold a model, an effort and a base URL as well,
-    # and a page that asked for all four made a person answer three questions
-    # they did not have in order to answer the one they did. The others are
-    # still settable, from the command line, by whoever wants them — and saving
-    # this form leaves them exactly as they were rather than clearing them.
+    # Provider and key are the two a person came for. Model and address sit
+    # behind a disclosure because the provider default is right for almost
+    # everyone, and a form that asked for four answers to change one is how the
+    # settings page became five screens. Leaving them blank keeps the
+    # provider's default rather than the previous provider's value.
+    current_provider = str(info.get("provider") or "anthropic")
+    provider_options = "".join(
+        f'<option value="{esc(p["name"])}"'
+        + (" selected" if p["name"] == current_provider else "")
+        + f'>{esc(p["label"])} — {esc(p["protocol"])}</option>'
+        for p in (info.get("providers") or [])
+    )
+    current_spec = next(
+        (p for p in (info.get("providers") or []) if p["name"] == current_provider),
+        {},
+    )
     form = (
         '<form class="run-form" method="post" action="/settings">'
+        '<label class="field"><span class="field-k">Provider</span>'
+        f'<select name="provider">{provider_options}</select>'
+        '<span class="field-h">Anthropic uses its native Messages API; the '
+        "OpenAI-compatible entries cover OpenAI, DeepSeek, OpenRouter, Groq, "
+        "Together, Fireworks, Mistral, xAI, and local servers. Each provider "
+        "keeps its own stored key.</span></label>"
         '<label class="field"><span class="field-k">API key</span>'
         '<input name="key" type="password" autocomplete="off" data-quoted '
-        'placeholder="sk-ant-…">'
+        f'placeholder="{esc("(not needed for a local server)" if current_spec.get("local") else "the key for this provider")}">'
         '<span class="field-h">Pasted here, stored, and never shown back. Leave it '
-        "blank to keep the key already in use.</span></label>"
+        "blank to keep this provider's key. A local server may need none."
+        "</span></label>"
+        '<details class="field-group"><summary><span class="field-k">Model and '
+        'address</span> <span class="field-opt">optional — provider default '
+        "otherwise</span></summary>"
+        '<label class="field"><span class="field-k">Model</span>'
+        '<input name="model" type="text" autocomplete="off" data-quoted '
+        f'placeholder="{esc(str(current_spec.get("default_model") or "provider default"))}">'
+        '<span class="field-h">Leave blank for the provider default. Switching '
+        "provider does not carry the old model name across.</span></label>"
+        '<label class="field"><span class="field-k">Base URL</span>'
+        '<input name="base_url" type="text" autocomplete="off" data-quoted '
+        f'placeholder="{esc(str(current_spec.get("base_url") or "provider default"))}">'
+        '<span class="field-h">Leave blank for the provider default. A custom '
+        "OpenAI-compatible server needs one, e.g. http://127.0.0.1:11434/v1."
+        "</span></label></details>"
         '<div class="form-actions">'
         '<button class="btn btn-primary" type="submit">Save</button>'
         f'<button class="btn" type="submit" name="action" value="clear" '
-        'formnovalidate>Forget the stored key</button>'
+        'formnovalidate>Forget every stored key</button>'
         "</div>"
         "</form>"
     )
@@ -2656,7 +2695,14 @@ def render_setup(
     # so they are repeated on every screen rather than only on the first: a
     # failed save that redirects to the key screen must say so there.
     sections = {
-        "key": ('<section><h2>Your key</h2>' + form + storage + "</section>"),
+        "key": (
+            '<section><h2>Your key</h2>'
+            + f'<p class="hint">In use: <code data-quoted>{esc(str(info.get("key_fingerprint", "")))}</code>'
+            + f' from <span data-quoted>{esc(str(info.get("key_source", "")))}</span>.</p>'
+            + form
+            + storage
+            + "</section>"
+        ),
         "model": (
             '<section><h2>In effect now</h2>'
             f'<dl class="kv setup-kv">{"".join(effective)}</dl>'

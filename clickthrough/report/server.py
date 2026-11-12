@@ -628,6 +628,7 @@ class _Handler(BaseHTTPRequestHandler):
             model=offered("model"),
             effort=offered("effort"),
             base_url=offered("base_url"),
+            provider=offered("provider"),
         )
         if error:
             self._html(

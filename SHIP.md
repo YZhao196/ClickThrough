@@ -13,11 +13,12 @@ all reproducible from this checkout:
 
 | Gate | Result |
 |---|---|
-| Unit and end-to-end suite, both extras installed | **734 passed, 0 skipped** |
+| Unit and end-to-end suite, both extras installed | **744 passed, 0 skipped** |
 | `verify` | **16/16 checks passed, 9/9 defects found** |
 | Adversarial pair | vulnerable twin: 1 validated finding; hardened twin: 0; out-of-scope click blocked; unattested refused — on the page model and through Chromium |
 | Clean-venv `pip install --no-deps .` (no extras) | installs; `verify --fast` reports 15/15, 9/9 |
 | Wheel contents | includes `adversarial.py`, `scope.py`, `retention.py`, `runner/scoped.py`, the adversarial fixtures |
+| Provider compatibility | 14 providers across two protocols; the OpenAI-compatible path passes its tests in a clean venv **without the Anthropic extra** |
 | Desktop installer | built at 132 MB; silent-installed to a temp directory; the installed app started its **own bundled interpreter**, loaded the page, and captured a 71 KB screenshot; uninstalled cleanly |
 | Desktop smoke from a checkout | passed after the launcher was fixed to probe interpreter candidates, so a stale `.venv` cannot block startup |
 
@@ -250,6 +251,15 @@ the trace store or a report — there are tests for each of those, including one
 that fails if any module under `clickthrough/report/` so much as mentions the raw
 field. The environment still wins, so an export for one command behaves as it
 always did.
+
+**One key per provider.** The file holds a map of provider → key, so switching
+from OpenAI to Anthropic and back does not require retyping either. The active
+provider's key is still written to the legacy `api_key` field, so a file from
+before providers existed loads and a reader written against the old shape still
+finds it. The settings page shows the provider, the fingerprint, and the source
+— never a key — and switching provider deliberately drops the previous
+provider's model and base URL rather than sending a Claude model name to
+OpenAI.
 
 **At rest it is protected wherever the platform offers a store this package can
 reach without a dependency**, and the module names which one is in force rather

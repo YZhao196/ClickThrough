@@ -223,7 +223,17 @@ class TestStoring(unittest.TestCase):
             )
             self.assertEqual(
                 sorted(stored),
-                sorted([key_field, "protection", "base_url", "effort", "model"]),
+                sorted(
+                    [
+                        key_field,
+                        "protection",
+                        "base_url",
+                        "effort",
+                        "model",
+                        "provider",
+                        "keys",
+                    ]
+                ),
             )
 
 
