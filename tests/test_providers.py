@@ -14,6 +14,7 @@ import os
 import threading
 import unittest
 from contextlib import contextmanager
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from clickthrough import credentials
@@ -50,8 +51,8 @@ class _Stub(BaseHTTPRequestHandler):
             isinstance(part, dict) and part.get("type") == "image_url"
             for part in (user if isinstance(user, list) else [])
         )
-        if has_image and "colour" in system.lower():
-            content = json.dumps({"colour": "teal"})
+        if has_image and "shape" in system.lower():
+            content = json.dumps({"colour": "red", "shape": "square"})
         elif "schema" in system.lower() or "json" in system.lower():
             content = json.dumps({"action": "done", "reasoning": "stub"})
         else:
@@ -148,6 +149,14 @@ class TheRegistryCoversTheField(unittest.TestCase):
 
 
 class AnOpenAiCompatibleEndpointWorks(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = patch(
+            "clickthrough.model.client._new_vision_question",
+            return_value=("red", "square"),
+        )
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
     def test_request_shape_auth_schema_and_images(self) -> None:
         with endpoint() as url, provider_env(url):
             config = ModelConfig.from_env()
@@ -175,7 +184,11 @@ class AnOpenAiCompatibleEndpointWorks(unittest.TestCase):
             self.assertEqual(sent["headers"]["Authorization"], "Bearer test-key")
             body = sent["body"]
             self.assertEqual(body["model"], "stub-model")
-            self.assertEqual(body["response_format"], {"type": "json_object"})
+            self.assertEqual(body["response_format"]["type"], "json_schema")
+            self.assertEqual(
+                body["response_format"]["json_schema"]["schema"]["required"],
+                ["action"],
+            )
             self.assertEqual(body["messages"][0]["role"], "system")
             self.assertIn("schema", body["messages"][0]["content"].lower())
 
@@ -183,16 +196,19 @@ class AnOpenAiCompatibleEndpointWorks(unittest.TestCase):
         with endpoint() as url, provider_env(url):
             client = ModelClient.from_env()
             reply = client.complete(
-                system="Name the colour.",
-                content="What colour?",
+                system="Name the colour and shape.",
+                content="What is shown?",
                 schema={
                     "type": "object",
-                    "properties": {"colour": {"type": "string"}},
-                    "required": ["colour"],
+                    "properties": {
+                        "colour": {"type": "string"},
+                        "shape": {"type": "string"},
+                    },
+                    "required": ["colour", "shape"],
                 },
                 images=[b"\x89PNG\r\n\x1a\nstub"],
             )
-            self.assertEqual(reply.data, {"colour": "teal"})
+            self.assertEqual(reply.data, {"colour": "red", "shape": "square"})
             user = _Stub.requests[-1]["body"]["messages"][-1]["content"]
             image = next(p for p in user if p.get("type") == "image_url")
             self.assertTrue(image["image_url"]["url"].startswith("data:image/png;base64,"))
@@ -229,7 +245,8 @@ class AnOpenAiCompatibleEndpointWorks(unittest.TestCase):
             self.assertTrue(check.ok, check.detail)
             self.assertTrue(check.structured_ok)
             self.assertTrue(check.vision_ok)
-            self.assertEqual(check.colour_answer, "teal")
+            self.assertIn("red", check.vision_answer)
+            self.assertIn("square", check.vision_answer)
 
     def test_a_401_is_reported_without_the_key(self) -> None:
         with endpoint(key="right-key") as url, provider_env(url, key="wrong-key"):
@@ -239,6 +256,60 @@ class AnOpenAiCompatibleEndpointWorks(unittest.TestCase):
             text = str(ctx.exception)
             self.assertIn("HTTP 401", text)
             self.assertNotIn("wrong-key", text)
+
+    def test_a_provider_that_only_knows_json_object_falls_back(self) -> None:
+        class JsonObjectOnly(_Stub):
+            calls = 0
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                type(self).calls += 1
+                if (body.get("response_format") or {}).get("type") == "json_schema":
+                    self._send(
+                        400,
+                        {"error": {"message": "response_format json_schema unsupported"}},
+                    )
+                    return
+                self._send(
+                    200,
+                    {
+                        "id": "r",
+                        "model": "stub",
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {"action": "done", "reasoning": "fallback"}
+                                    )
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                    },
+                )
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), JsonObjectOnly)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with provider_env(f"http://127.0.0.1:{server.server_port}/v1"):
+                reply = ModelClient.from_env().complete(
+                    system="s",
+                    content="c",
+                    schema={
+                        "type": "object",
+                        "properties": {"action": {"type": "string"}},
+                        "required": ["action"],
+                    },
+                )
+            self.assertEqual(reply.data, {"action": "done", "reasoning": "fallback"})
+            self.assertEqual(JsonObjectOnly.calls, 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
 
     def test_a_content_filter_is_a_refusal_not_a_retry(self) -> None:
         class Refusing(_Stub):

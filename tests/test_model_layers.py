@@ -18,6 +18,7 @@ from __future__ import annotations
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from clickthrough.apps.defect_suite import get_app, scenarios
 from clickthrough.judge.base import JudgeRequest, QuestionKind, QuestionSpec
@@ -326,9 +327,22 @@ class TheEndpointCheck(unittest.TestCase):
     been started to discover it, and after a run has been paid for.
     """
 
+    def setUp(self) -> None:
+        # The image's colour and shape are random per check; these fixtures
+        # answer red/square.
+        patcher = patch(
+            "clickthrough.model.client._new_vision_question",
+            return_value=("red", "square"),
+        )
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
     def test_both_capabilities_passing_is_what_ok_means(self) -> None:
         with StubModel(
-            scripted('{"action": "done", "reasoning": "ready"}', '{"colour": "teal"}')
+            scripted(
+                '{"action": "done", "reasoning": "ready"}',
+                '{"colour": "red", "shape": "square"}',
+            )
         ) as stub:
             check = client_for(stub).check_endpoint()
         self.assertTrue(check.structured_ok, check.detail)
@@ -358,12 +372,12 @@ class TheEndpointCheck(unittest.TestCase):
         blind. Every step then abstains, and a run of abstentions is a report
         saying nobody could navigate an application that is perfectly
         navigable. It is invisible from the reply — the model answers
-        confidently either way — so it is asked with a colour it cannot guess.
+        confidently either way — so it is asked for a random shape it cannot see.
         """
         with StubModel(
             scripted(
                 '{"action": "done", "reasoning": "ready"}',
-                '{"colour": "red"}',  # answered, wrongly: it could not see teal
+                '{"colour": "blue", "shape": "circle"}',  # not the red square
             )
         ) as stub:
             check = client_for(stub).check_endpoint()
@@ -371,7 +385,7 @@ class TheEndpointCheck(unittest.TestCase):
         self.assertFalse(check.vision_ok)
         self.assertFalse(check.ok, "answering is not seeing")
         self.assertIn("does not deliver images", check.detail)
-        self.assertEqual(check.colour_answer, "red")
+        self.assertIn("blue", check.vision_answer)
 
     def test_a_model_that_says_it_cannot_see_fails_the_check(self) -> None:
         with StubModel(
@@ -391,7 +405,7 @@ class TheEndpointCheck(unittest.TestCase):
         `deepseek-v4-pro`; every provenance claim downstream inherits that, so
         the check reports both rather than only the one that was asked for.
         """
-        both = '{"action": "done", "reasoning": "x", "colour": "teal"}'
+        both = '{"action": "done", "reasoning": "x", "colour": "red", "shape": "square"}'
         with StubModel(lambda _r: Reply(text=both, model="deepseek-v4-pro")) as stub:
             check = client_for(stub).check_endpoint()
         self.assertTrue(check.ok, check.detail)

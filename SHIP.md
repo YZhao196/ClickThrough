@@ -8,32 +8,36 @@ of what each does and does not claim.
 
 ## 0. Release status
 
-**The code and the package are release-ready as of 2026-11-12.** The evidence,
+**The code and the package are release-ready as of 2026-11-13.** The evidence,
 all reproducible from this checkout:
 
 | Gate | Result |
 |---|---|
-| Unit and end-to-end suite, both extras installed | **744 passed, 0 skipped** |
+| Unit and end-to-end suite, both extras installed | **745 passed, 0 skipped** |
 | `verify` | **16/16 checks passed, 9/9 defects found** |
 | Adversarial pair | vulnerable twin: 1 validated finding; hardened twin: 0; out-of-scope click blocked; unattested refused — on the page model and through Chromium |
+| **Live model, local Ollama `qwen2.5vl:7b`, no key** | capability check passed; **adversarial fixture: objective achieved in 1 step, finding replayed and validated**; **comprehension fixture: goal reached in 2 steps, efficiency 1.00, no findings on the clean baseline** |
+| Live pixel-only `explore` against `fixtures/demo_app` | reached the workspace in 2 steps, then did not declare completion and exhausted 40 steps — recorded as a timeout, not a success |
 | Clean-venv `pip install --no-deps .` (no extras) | installs; `verify --fast` reports 15/15, 9/9 |
 | Wheel contents | includes `adversarial.py`, `scope.py`, `retention.py`, `runner/scoped.py`, the adversarial fixtures |
 | Provider compatibility | 14 providers across two protocols; the OpenAI-compatible path passes its tests in a clean venv **without the Anthropic extra** |
 | Desktop installer | built at 132 MB; silent-installed to a temp directory; the installed app started its **own bundled interpreter**, loaded the page, and captured a 71 KB screenshot; uninstalled cleanly |
 | Desktop smoke from a checkout | passed after the launcher was fixed to probe interpreter candidates, so a stale `.venv` cannot block startup |
 
-Two acceptance items require inputs that are **not in the repository and cannot
-be produced by a build**. Neither changes the artifact:
+**A live model has now been run, with no API key**: a local Ollama server and
+`qwen2.5vl:7b`, selected through the same provider setting a customer would use.
+It is one model, on one machine, one run per path; it proves the live path end to
+end — capability check, real Chromium, trace, replay validation, report — and it
+does not establish a comprehension rate. The pixel-only `explore` run is the
+honest limit of a 7B model: it found the workspace and then repeated a click
+because it did not know it had finished, which the pipeline recorded as a
+timeout rather than dressing up as success.
 
-- **A live-model run** needs an operator-supplied key. That key can now belong
-  to any of the fourteen providers: Anthropic, OpenAI, DeepSeek, OpenRouter,
-  Groq, Together, Fireworks, Mistral, xAI, or a local Ollama/LM Studio/vLLM
-  server. The endpoint check confirms no key is configured on this machine, and
-  a dummy key is rejected with 401, so this is a credential rather than a code
-  path. With one, `model --check` and the command in §1.1 run unchanged.
-- **The participant study** is a research gate, not a software gate. §1.2
-  already forbids every user-behaviour claim until it runs, so shipping does not
-  depend on it; it is what would let a *later* version make a stronger claim.
+The one remaining acceptance item is **not a software gate**:
+
+- **The participant study** is research. §1.2 already forbids every
+  user-behaviour claim until it runs, so shipping does not depend on it; it is
+  what would let a *later* version make a stronger claim.
 
 Everything below is now either a deployment decision (isolation, signing,
 retention defaults) or the design's post-release validation work. None of it is
@@ -45,9 +49,10 @@ fixtures and a live production site.** Every comprehension path has been a clean
 one, and the site's owner knew the answer the model had to find, so nothing is
 known yet about a hard goal on an interface nobody involved has seen. The attack
 run type is verified against a purpose-built vulnerable application and its
-hardened twin in both substrates; it has not been run by a real model against a
-real application. Nothing below is a code defect; almost all of it is evidence
-that has to be gathered against a real application, and most of it is your call.
+hardened twin in both substrates, and has now been run by a real model — a local
+one, against the fixture, not against a customer application. Nothing below is a
+code defect; almost all of it is evidence that has to be gathered against a real
+application, and most of it is your call.
 
 | Designed | Code | Verified |
 |---|---|---|

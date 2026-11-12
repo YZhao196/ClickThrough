@@ -28,6 +28,20 @@
       "port": 8766
     },
     {
+      "name": "live-acceptance",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "clickthrough",
+        "serve",
+        "--runs",
+        "runs-live-ollama",
+        "--port",
+        "8769"
+      ],
+      "port": 8769
+    },
+    {
       "name": "adversarial-ui",
       "runtimeExecutable": "python",
       "runtimeArgs": [

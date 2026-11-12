@@ -360,8 +360,8 @@ def execute_explore(
             + f", images {'yes' if check.vision_ok else 'NO'}"
             + (f"\n  answer : {check.reply_text}" if check.reply_text else "")
             + (
-                f"\n  image  : answered {check.colour_answer!r}"
-                if check.colour_answer
+                f"\n  image  : read {check.vision_answer!r}"
+                if check.vision_answer
                 else ""
             )
             + "\n\nNothing was started and no run was recorded. `clickthrough "

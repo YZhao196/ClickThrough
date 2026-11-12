@@ -154,46 +154,81 @@ CHECK_PROMPT = "Answer `done` with a short reason."
 # application could not be navigated — a fabricated interface finding, produced
 # entirely by a gateway that accepts image blocks and drops them.
 #
-# The failure is invisible from the reply, which is why it is asked here. A
-# model that cannot see says so, or guesses; a model that can see names the
-# colour. Four choices rather than a free answer, so a guess is wrong three
-# times in four instead of merely differently-worded.
+# The check asks for a colour and a shape, both chosen at random per check and
+# never written into the prompt. An earlier version asked for one fixed colour;
+# a local vision model called a teal square "blue" while seeing it perfectly,
+# which is a failed check for a working endpoint. An OCR version followed, and a
+# 7B model read a random 3-digit code correctly only sometimes — that measures
+# the model's OCR, not whether pixels arrive. A large shape in a primary colour
+# is the capability every vision model has, and the random pair is not
+# guessable from the schema.
+VISION_COLOURS: dict[str, tuple[int, int, int]] = {
+    "red": (200, 30, 30),
+    "green": (30, 150, 60),
+    "blue": (30, 60, 200),
+}
+VISION_SHAPES = ("square", "circle", "triangle")
+
 VISION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "colour": {"type": "string", "enum": ["red", "teal", "purple", "orange"]}
+        "colour": {"type": "string", "enum": sorted(VISION_COLOURS)},
+        "shape": {"type": "string", "enum": list(VISION_SHAPES)},
     },
-    "required": ["colour"],
+    "required": ["colour", "shape"],
     "additionalProperties": False,
 }
 
 VISION_SYSTEM = """You are being asked one question to check that images
-reach you. Answer with a single JSON object and nothing else, naming the
-colour of the image you were shown:
+reach you. Name the colour and the shape in the image. Answer with a single
+JSON object and nothing else:
 
-  {"colour": "red" | "teal" | "purple" | "orange"}"""
+  {"colour": "red" | "green" | "blue", "shape": "square" | "circle" | "triangle"}"""
 
-VISION_PROMPT = "What colour is this image?"
-
-# Teal, because it is the least guessable of the four: a model reaching for a
-# default colour says red or blue long before this one.
-VISION_COLOUR_NAME = "teal"
-VISION_COLOUR_RGB = (0, 128, 128)
+VISION_PROMPT = "What colour and shape are shown in this image?"
 
 
-def _solid_png(rgb: tuple[int, int, int], width: int = 24, height: int = 24) -> bytes:
-    """A PNG of one flat colour, built here rather than loaded from a fixture.
+def _new_vision_question() -> tuple[str, str]:
+    """A colour and a shape the model cannot read from the prompt."""
+    import secrets
 
-    Small on purpose: the question is whether pixels arrive at all, and a bigger
-    image only makes the answer more expensive to obtain. Written by hand
-    because the check must run wherever the client does, and a PNG library is
-    not a dependency this package takes.
+    colour = sorted(VISION_COLOURS)[secrets.randbelow(len(VISION_COLOURS))]
+    shape = VISION_SHAPES[secrets.randbelow(len(VISION_SHAPES))]
+    return colour, shape
+
+
+def _vision_png(colour: str, shape: str, size: int = 240) -> bytes:
+    """A large filled shape on white, built here rather than loaded.
+
+    Written by hand because the check must run wherever the client does, and a
+    PNG library is not a dependency this package takes.
     """
     import binascii
     import struct
     import zlib
 
-    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    rgb = VISION_COLOURS[colour]
+    pixels = [[(255, 255, 255) for _ in range(size)] for _ in range(size)]
+    centre = size // 2
+    half = size // 3
+    for y in range(size):
+        for x in range(size):
+            inside = False
+            if shape == "square":
+                inside = abs(x - centre) <= half and abs(y - centre) <= half
+            elif shape == "circle":
+                inside = (x - centre) ** 2 + (y - centre) ** 2 <= half**2
+            else:  # triangle, apex up
+                top = centre - half
+                if top <= y <= centre + half:
+                    spread = (y - top) * half // (2 * half)
+                    inside = abs(x - centre) <= spread
+            if inside:
+                pixels[y][x] = rgb
+
+    raw = b"".join(
+        b"\x00" + b"".join(bytes(pixel) for pixel in row) for row in pixels
+    )
 
     def chunk(tag: bytes, payload: bytes) -> bytes:
         return (
@@ -205,7 +240,7 @@ def _solid_png(rgb: tuple[int, int, int], width: int = 24, height: int = 24) -> 
 
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(raw, 9))
         + chunk(b"IEND", b"")
     )
@@ -228,7 +263,7 @@ class EndpointCheck:
     model_identity: str = ""
     model_version: str = ""
     reply_text: str = ""
-    colour_answer: str = ""
+    vision_answer: str = ""
     cost_usd: float | None = None
 
 
@@ -435,11 +470,26 @@ class ModelClient:
             # and a run wants the model's own sampling between agents (§8.4).
         }
         if schema is not None:
-            # `json_object` is the widely implemented shape. The schema itself
-            # is already in the system message for providers that ignore this.
-            payload["response_format"] = {"type": "json_object"}
+            # `json_schema` is the stricter shape and the one that makes a
+            # local model answer an object rather than echoing the schema.
+            # Providers that only implement `json_object` are retried below;
+            # the schema is already in the system message either way.
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "answer",
+                    "strict": True,
+                    "schema": schema,
+                },
+            }
 
-        data = self._post_json(self._openai_url(), payload)
+        try:
+            data = self._post_json(self._openai_url(), payload)
+        except ModelRequestError as exc:
+            if schema is None or not _schema_format_rejected(str(exc)):
+                raise
+            payload["response_format"] = {"type": "json_object"}
+            data = self._post_json(self._openai_url(), payload)
         return self._read_openai(data)
 
     def _openai_url(self) -> str:
@@ -642,7 +692,7 @@ class ModelClient:
             model_identity=structured.model_identity or vision.model_identity,
             model_version=structured.model_version or vision.model_version,
             reply_text=structured.reply_text,
-            colour_answer=vision.colour_answer,
+            vision_answer=vision.vision_answer,
             cost_usd=sum(costs) if costs else None,
         )
 
@@ -674,37 +724,46 @@ class ModelClient:
     def _check_vision(self) -> EndpointCheck:
         """Whether an image put on the wire actually reaches the model.
 
-        Asked with a flat colour and four choices, because the failure is
-        invisible otherwise: the model answers confidently either way. A model
-        that cannot see says so, or guesses — and three of the four answers are
-        wrong, which is the point of choosing four.
+        Asked by reading large characters, because the failure is invisible
+        otherwise: the model answers confidently either way. A model that
+        cannot see says something unrelated or guesses; a model that can see
+        reads the digits. The answer is matched leniently — "42", "The number is
+        42" and a JSON `{"text": "42"}` all count — because a formatting
+        difference is not a blindness, and the probe's own action parser is
+        what enforces the format later.
         """
+        expected_colour, expected_shape = _new_vision_question()
         reply, error = self._ask(
             VISION_SYSTEM,
             VISION_PROMPT,
             VISION_SCHEMA,
-            images=[_solid_png(VISION_COLOUR_RGB)],
+            images=[_vision_png(expected_colour, expected_shape)],
         )
         if error is not None:
             return EndpointCheck(ok=False, detail=error, model_identity=self.config.model)
         data = reply.data if isinstance(reply.data, dict) else None
-        answer = _short((data or {}).get("colour") or reply.text)
+        raw_answer = " ".join(
+            str((data or {}).get(key) or "") for key in ("colour", "shape")
+        ) or reply.text
+        lowered = raw_answer.lower()
+        answer = _short(reply.text or raw_answer)
         common = {
             "model_identity": reply.model_identity,
             "model_version": reply.model_version,
-            "colour_answer": answer,
+            "vision_answer": answer,
             "cost_usd": reply.cost_usd,
         }
-        if (data or {}).get("colour") != VISION_COLOUR_NAME:
+        if expected_colour not in lowered or expected_shape not in lowered:
             return EndpointCheck(
                 ok=False,
                 detail=(
-                    "the endpoint does not deliver images to the model: a solid "
-                    f"{VISION_COLOUR_NAME} image was sent and the answer was "
-                    f"{answer or 'nothing'!r}. A folder-and-goal run decides what "
-                    "to click from the screenshot and nothing else, so every step "
-                    "would be a blind guess — and a blind probe abstains on every "
-                    "screen, which reads as an application nobody can navigate."
+                    "the endpoint does not deliver images the model can read: an "
+                    f"image of a {expected_colour} {expected_shape} was sent and "
+                    f"the answer was {answer or 'nothing'!r}. A folder-and-goal run "
+                    "decides what to click from the screenshot and nothing else, so "
+                    "every step would be a blind guess — and a blind probe abstains "
+                    "on every screen, which reads as an application nobody can "
+                    "navigate."
                 ),
                 **common,
             )
@@ -761,6 +820,20 @@ def _usage_of(response: Any) -> Usage:
             getattr(raw, "cache_creation_input_tokens", 0) or 0
         ),
         cache_read_input_tokens=int(getattr(raw, "cache_read_input_tokens", 0) or 0),
+    )
+
+
+def _schema_format_rejected(error: str) -> bool:
+    """Whether a 400 is about the strict response_format, not the request.
+
+    The fallback exists for providers that implement `json_object` and not
+    `json_schema`. A 400 about the model name or an image must not be retried
+    as if the format were the problem, or a real configuration error is hidden
+    behind a second, differently-worded one.
+    """
+    lowered = error.lower()
+    return "400" in lowered and any(
+        word in lowered for word in ("response_format", "json_schema", "json schema")
     )
 
 

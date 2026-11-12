@@ -462,7 +462,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 744 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 745 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -480,12 +480,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 744 passed and nothing skipped**,
+**With both extras installed the suite reports 745 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 744 with 66 skipped, and reports SKIP rather
+without the extras sees the same 745 with 66 skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -538,18 +538,20 @@ labelling loop, the browser substrate, repository retrieval, drift detection,
 scope enforcement, replay validation, and the model-backed probe, reviewer, and
 judge are all genuine and tested.
 
-Three of those have only ever been run against fixtures or a stub, and the
+Several of those have only ever been run against fixtures or a stub, and the
 distinction is the honest part:
 
 - The `explore` path — start your app from its folder, state a goal, let an
-  ignorant agent click — has been driven by a real model against the fixtures
-  and once against a live production site (`SHIP.md` §1.1). What has not been
-  done is the case a customer actually presents: a hard goal on an application
-  whose owner does not already know the answer. What is verified is the path:
-  that the agent is shown the screen and the goal and nothing else, that it acts
-  by coordinate, and that the trace records what it did. How well a model
-  navigates an application it has never seen, with nobody in the room who knows,
-  is still the thing worth measuring.
+  ignorant agent click — has been driven by a real model against the fixtures,
+  once against a live production site (`SHIP.md` §1.1), and once by a local
+  Ollama model against `fixtures/demo_app`: that run reached the workspace in
+  two steps, then repeated a click because it did not recognise completion, and
+  was recorded as a timeout. A 7B local model is not a stand-in for the frontier
+  models the product targets. What has not been done is the case a customer
+  actually presents: a hard goal on an application whose owner does not already
+  know the answer. What is verified is the path: the agent is shown the screen
+  and the goal and nothing else, it acts by coordinate, and the trace records
+  what it did.
 
 - The browser substrate renders the *fixture* applications as real HTML. It
   proves the runner, the trace, and the evidence survive a real engine. It does
@@ -557,21 +559,23 @@ distinction is the honest part:
 - Retrieval reads a *fixture* checkout. It proves the mechanism, the scope, the
   monorepo handling, and the guards. SSO is not attempted, and a real repository
   is not laid out the way `fixtures/northwind_repo` is.
-- The model layers are exercised against a **wire-protocol stub**, not a model.
-  That proves the plumbing — request shape, image encoding, schemas, parsing,
-  cost accounting, refusals, and every mapping between a model's answer and this
-  system's types — and proves nothing about a model's judgement. There is no API
-  key in this checkout, so no comprehension rate here was ever measured against
-  a real reasoner. The first run against a live model will move every number the
-  probe produces, and that movement is the product (§1.2, §3).
+- The model layers are exercised against a **wire-protocol stub** for the
+  deterministic suite. That proves the plumbing — request shape, image encoding,
+  schemas, parsing, cost accounting, refusals, and every mapping between a
+  model's answer and this system's types. A live local model was also run
+  end to end: `qwen2.5vl:7b` through Ollama, selected with the same provider
+  setting a customer would use, passed the capability check and drove both a
+  comprehension fixture (goal in 2 steps, efficiency 1.00, no findings on the
+  clean baseline) and the adversarial fixture (objective in 1 step, finding
+  replayed and validated). One model, one machine, one run per path: that proves
+  the live path, not a comprehension rate.
 - The adversarial run type is verified against the vulnerable/hardened twin
-  fixtures in both substrates — the page model and real Chromium. That proves
-  scope enforcement, attempt grouping, replay validation, and the negative
-  control, including an external href the scope layer has to refuse before the
-  click. **It has not been run by a real model against a real application**, and
-  a clean attack run here is a statement about the fixture, not about anyone's
-  production system. The no-assurance caveat is on every adversarial screen for
-  exactly this reason.
+  fixtures in both substrates — the page model and real Chromium — and has now
+  been driven by a real local model against the vulnerable twin, which it
+  reached in one step; the replay reproduced the objective. **It has not been
+  run against a customer's application**, and a clean attack run is a statement
+  about the fixture, not about anyone's production system. The no-assurance
+  caveat is on every adversarial screen for exactly this reason.
 
 Until §14's slice 6 — correlation against real participants — exists, every
 comprehension figure describes a probe and never a person (§1.2). That study's
@@ -599,7 +603,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 744 unit and end-to-end tests (66 skipped without the extras)
+tests/                 745 unit and end-to-end tests (66 skipped without the extras)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

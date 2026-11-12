@@ -302,7 +302,15 @@ class TheEndpointIsCheckedBeforeAnythingStarts(unittest.TestCase):
         store = TraceStore(root / "runs")
         scenario = Scenario(id="s", tenant_id="t", goal_text=GOAL, success_condition="x")
         with StubModel(replies("done — the connection is working.")) as stub:
-            env = {"ANTHROPIC_API_KEY": "stub-key", "ANTHROPIC_BASE_URL": stub.base_url}
+            env = {
+                "ANTHROPIC_API_KEY": "stub-key",
+                "ANTHROPIC_BASE_URL": stub.base_url,
+                # Hermetic: a provider stored in the real home (Ollama, say)
+                # would otherwise win over the stub and make this test depend
+                # on what is running on the machine.
+                "CLICKTHROUGH_PROVIDER": "anthropic",
+                "CLICKTHROUGH_HOME": str(root / "home"),
+            }
             with mock.patch.dict(os.environ, env, clear=False):
                 with self.assertRaises(RunUnavailable) as caught:
                     execute_explore(

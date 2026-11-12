@@ -1003,7 +1003,7 @@ def _check_endpoint() -> int:
     )
     print(
         "  images    : " + ("yes" if check.vision_ok else "NO")
-        + (f" — answered {check.colour_answer!r}" if check.colour_answer else "")
+        + (f" — read {check.vision_answer!r}" if check.vision_answer else "")
     )
     if check.cost_usd is not None:
         print(f"  cost      : ${check.cost_usd:.4f}")
