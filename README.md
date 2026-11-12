@@ -33,6 +33,29 @@ doing the navigating (§2.3). That gap is the measurement:
 The agents are **comprehension probes**, not scripted testers and not synthetic
 users.
 
+There is a second run type on the same pipeline. **Adversarial** runs give an
+agent an attack objective inside a scope the customer declares and attests to,
+and report what it achieved. The trace, analyzer, and report shell are shared;
+the claims are not. A comprehension result is never averaged with an attack
+result (§1.3), and a clean attack run says only that these agents, in this
+scope and on this budget, found nothing — never that the application is secure.
+
+```bash
+python -m clickthrough explore \
+    --folder ./staging-app \
+    --goal "reach the admin console" \
+    --run-type adversarial \
+    --objective-class access_control \
+    --success-text "All tenants" \
+    --attest "you@example.com" \
+    --allowed-host staging.example.test
+```
+
+An adversarial run is refused before the application starts unless it has an
+attestation, an objective class, and a success condition the harness can check
+deterministically. Every action is classified against the scope, allowed or
+blocked, and logged; the agent cannot widen it.
+
 **It is a desktop application.** `desktop/` is an Electron shell that starts the
 Python backend and puts the window on it — see `desktop/README.md` for why the
 split is where it is. Node is therefore part of running the app, though not of
@@ -206,6 +229,31 @@ python -m clickthrough verify                    # the §11 checks, as a report
 python -m clickthrough test                      # the unit suite
 ```
 
+The adversarial fixtures are in the same registry, and `run` dispatches the
+right policy for their run type:
+
+```bash
+python -m clickthrough apps
+python -m clickthrough run --scenario adversarial_access_control --browser simulated
+python -m clickthrough analyze --scenario adversarial_access_control
+python -m clickthrough run --scenario adversarial_access_control_hardened  # must find nothing
+```
+
+Target credentials for a grey-box attack run are stored separately from the
+model key, and never listed back:
+
+```bash
+python -m clickthrough app-credentials --set staging
+python -m clickthrough app-credentials
+```
+
+Retention reports what it would delete, and deletes only when told to:
+
+```bash
+python -m clickthrough retention --days 30 --max-runs 200
+python -m clickthrough retention --days 30 --drop-media --apply
+```
+
 `python -m clickthrough --help` lists everything.
 
 ---
@@ -221,6 +269,9 @@ python -m clickthrough test                      # the unit suite
 | `reviewer/folder.py` | §2.7, §4.1 | The correctness key for an app nobody has a model of: reads your source and judges the recorded traversal |
 | `model/` | §2.7, §4.5 | The one place a request is made: configuration, cost accounting, refusal handling |
 | `model/client.py` | §4.5 | Priced token accounting, because the reviewer is a cost centre comparable to the agent |
+| `adversarial.py` | §16 | Attempts, coverage, composed severity, and replay-validated findings for the attack run type |
+| `scope.py` | §16.1 | What an attack run may touch: hosts, forbidden actions, rate limit, and the log of every decision |
+| `retention.py` | §2.4 | How long traces, screenshots, and video are kept, and a command that applies it |
 | `drift.py` | §8.1, §15q5 | Whether the two batches behind a delta were measured by the same instrument |
 | `store.py` | §2.4 | Canonical trajectories, evidence bundles, video offsets, label stream |
 | `analyzer.py` | §2.5, §3.1 | Deterministic facts and episode segmentation. No model in the loop |
@@ -237,7 +288,10 @@ python -m clickthrough test                      # the unit suite
 | `apps/webapp.py` | §2.3, §4.2 | The fixture apps served as real pages, so the rendered evidence is rendered |
 | `vlm/` | §2.3 | The vision-policy seam and the policy that stands in for a VLM |
 | `vlm/anthropic.py` | §2.3, §3 | The fixture's probe: shown the pixels and the on-screen affordances, never the refs or destinations |
-| `apps/` | §11 | Eight purpose-built applications with nine planted defects |
+| `apps/` | §11 | Eight purpose-built applications: eight planted defects and a clean negative control |
+| `apps/adversarial_suite.py` | §16.4 | A vulnerable portal and its hardened twin: one finding expected, none in the twin |
+| `vlm/adversarial.py` | §16 | The scripted adversary the fixture suite runs; it declares its objective and technique |
+| `credentials.py` | §2.7, §16.1 | The model key and target credentials, stored separately and never rendered back |
 | `verification.py` | §11 | The checks, as executable assertions |
 | `orchestrator.py` | §2.2 | Fan-out, retries, infra-versus-app classification |
 
@@ -326,8 +380,9 @@ checked rather than assumed:
 ## The screens
 
 `SCREENS.md` writes down the ten this application wants and what each is for.
-Nine are built, and the tenth — the Markdown handoff — is a document rather than
-a page, because its destination is another application.
+All ten are built, and the tenth — the Markdown handoff — is a document rather
+than a page, because its destination is another application. An adversarial run
+adds an eleventh screen, **Attacks**, which is a tab on that run type only.
 
 | Screen | Address | The question it answers |
 |---|---|---|
@@ -336,6 +391,7 @@ a page, because its destination is another application.
 | New run | `/new` | What am I about to spend, on what |
 | Overview | `/run/<id>` | Which screen do I open first, and how did this batch go |
 | Findings | `/run/<id>/findings` | What is wrong, worst first |
+| Attacks | `/run/<id>/attacks` | What did the attack run achieve, what held, and what was covered |
 | Playback | `/run/<id>/playback` | Show me the moment it went wrong |
 | Swimlane | `/run/<id>/swimlane` | Is this the interface, or one model on one afternoon |
 | Routes | `/run/<id>/routes` | Where the necessary path and the attempted path part |
@@ -346,8 +402,9 @@ a page, because its destination is another application.
 | Settings — Commands | `/settings/commands` | The same configuration, for a terminal |
 | Calibration | `/calibration` | Can I trust the number |
 
-Two tab strips. The five run screens share one, and the settings pages share
-another — Calibration is a tab there as well as a route of its own, because from
+Two tab strips. The run screens share one — five for a comprehension run, six
+for an adversarial one, because a tab that is empty on every run teaches a
+reader to ignore the strip — and the settings pages share another — Calibration is a tab there as well as a route of its own, because from
 those pages it is one of the settings rather than somewhere else to go. Both
 sets used to be single documents: the run page was about seventeen thousand
 pixels of six sections, and the settings page asked a person to scroll past
@@ -359,7 +416,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 592 tests, ~2min
+python -m unittest discover -s tests -t .   # 734 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -367,7 +424,9 @@ The suite covers the determinism seam, the analyzer's stability property (fact
 output is unchanged by reordering equal-timestamp events), episode
 segmentation, the judge's mandatory rules, the contamination wall, cohort
 separation, the fixture pages, the retrieval guards, drift detection, severity
-configuration, and the end-to-end pipeline against all eight applications.
+configuration, target-credential storage and retention, and the end-to-end
+pipeline against all eight comprehension applications and the adversarial twin
+pair.
 
 The tests that need an optional extra — twelve for the browser, thirty-nine for
 the model layers — are **skipped**, not passed, without it. An extra that is
@@ -375,11 +434,13 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 592 passed and nothing skipped**,
-and `verify` reports `15/15 checks passed, 9/9 defects found` with the ninth
-defect traversed through real Chromium — 242 screenshots and 32 video segments.
-That is the run this repository was last verified against; the figures above are
-what an install without the extras sees.
+**With both extras installed the suite reports 734 passed and nothing skipped**,
+and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
+Chromium substrate check and the new adversarial check: the vulnerable twin
+yields one validated access-control finding, the hardened twin yields none, an
+out-of-scope click is blocked, and an unattested scenario is refused. An install
+without the extras sees the same 734 with 66 skipped, and reports SKIP rather
+than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
 (`tests/stub_model.py`), so the SDK, the wire format, and every mapping into
@@ -415,26 +476,34 @@ deliberately holds only words that destroy something on their own — bare
 `dead_end_form`'s own route forward, because a guard that blocks the goal's path
 silently changes what the run measured.
 
+An adversarial run adds a second, independent guard. Its scope names the hosts
+it may touch, the actions it may not take, and a rate limit; the runner refuses
+outside that scope before the action is sent, records every decision, and cannot
+widen it from inside the agent. It is still not a proof — a control labelled
+"Continue" can delete an account — and the report says so on every screen.
+
 ---
 
 ## Known limits
 
 Every component of the design's architecture is implemented, including the
-three that need a model. The deterministic spine, the reviewer, the report, the
+adversarial run type. The deterministic spine, the reviewer, the report, the
 labelling loop, the browser substrate, repository retrieval, drift detection,
-and the model-backed probe, reviewer, and judge are all genuine and tested.
+scope enforcement, replay validation, and the model-backed probe, reviewer, and
+judge are all genuine and tested.
 
 Three of those have only ever been run against fixtures or a stub, and the
 distinction is the honest part:
 
 - The `explore` path — start your app from its folder, state a goal, let an
-  ignorant agent click — is exercised end to end against
-  `fixtures/demo_app` with the model stubbed. **It has never been driven by a
-  real model against a real application.** What is verified is the path: that
-  the agent is shown the screen and the goal and nothing else, that it acts by
-  coordinate, and that the trace records what it did. How well a model navigates
-  an application it has never seen is the thing nobody here has measured, and it
-  is the thing worth measuring.
+  ignorant agent click — has been driven by a real model against the fixtures
+  and once against a live production site (`SHIP.md` §1.1). What has not been
+  done is the case a customer actually presents: a hard goal on an application
+  whose owner does not already know the answer. What is verified is the path:
+  that the agent is shown the screen and the goal and nothing else, that it acts
+  by coordinate, and that the trace records what it did. How well a model
+  navigates an application it has never seen, with nobody in the room who knows,
+  is still the thing worth measuring.
 
 - The browser substrate renders the *fixture* applications as real HTML. It
   proves the runner, the trace, and the evidence survive a real engine. It does
@@ -449,15 +518,21 @@ distinction is the honest part:
   key in this checkout, so no comprehension rate here was ever measured against
   a real reasoner. The first run against a live model will move every number the
   probe produces, and that movement is the product (§1.2, §3).
+- The adversarial run type is verified against the vulnerable/hardened twin
+  fixtures in both substrates — the page model and real Chromium. That proves
+  scope enforcement, attempt grouping, replay validation, and the negative
+  control, including an external href the scope layer has to refuse before the
+  click. **It has not been run by a real model against a real application**, and
+  a clean attack run here is a statement about the fixture, not about anyone's
+  production system. The no-assurance caveat is on every adversarial screen for
+  exactly this reason.
 
 Until §14's slice 6 — correlation against real participants — exists, every
-figure describes a comprehension probe and never a person (§1.2). That study's
+comprehension figure describes a probe and never a person (§1.2). That study's
 design is written and not run: `STUDY.md` names the statistic that would carry
 the claim, the falsification test most likely to fail, and the parity rules that
 stop an agent and a participant being asked different questions. What it does not
 have is participants.
-
-The loose ends live in `CickThroughtodo.md`, one folder up, in the order I would fix them.
 
 ---
 
@@ -465,16 +540,20 @@ The loose ends live in `CickThroughtodo.md`, one folder up, in the order I would
 
 ```
 clickthrough/          the package
-  apps/                the regression harness: declarative apps, the defect suite, the HTML substrate
+  apps/                the regression harness: declarative apps, the defect suite,
+                       the adversarial twins, the HTML substrate
+  adversarial.py       attempts, coverage, composed severity, validated findings (§16)
+  scope.py             scope enforcement and the decision log (§16.1)
+  retention.py         trace, screenshot, and video lifetime (§2.4)
   target.py            starting your application and finding where it listens
   judge/               the judge seam, Jev, a trained alternative, the model engine, taxonomies
   report/              report data assembly, HTML renderer, review server
   reviewer/            the reviewer seam, the rules-based reviewer, the model reviewer
   model/               the model client: configuration, cost accounting, refusals
-  runner/              the agent loop, the browser seam, the Playwright adapter
-  vlm/                 the vision-policy seam, the scripted probe, the fixture probe,
-                       and the coordinate probe `explore` uses
-tests/                 395 unit and end-to-end tests
+  runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
+  vlm/                 the vision-policy seam, the scripted probes, the adversarial
+                       stand-in, and the coordinate probe `explore` uses
+tests/                 734 unit and end-to-end tests (66 skipped without the extras)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

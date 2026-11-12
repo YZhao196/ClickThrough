@@ -15,7 +15,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import dataclass, field
 
-from clickthrough.analytics import MIN_STEPS_TO_RANK, compute
+from clickthrough.analytics import MIN_STEPS_TO_RANK, compute, controls_never_used
 from clickthrough.schema import Action, ActionKind, DOMDelta, Outcome, Run, Step
 
 
@@ -264,6 +264,40 @@ class PointerTravel(unittest.TestCase):
         self.assertEqual(a.screens[0].travel, 912)
         self.assertEqual(a.screens[0].longest_hop, 902)
         self.assertNotEqual(a.screens[0].mean_hop, a.screens[0].longest_hop)
+
+
+class ControlsNobodyTouched(unittest.TestCase):
+    """ANALYTICS.md §12: the join, with the noise filter it needs."""
+
+    def _ax(self) -> str:
+        import json
+
+        return json.dumps(
+            {
+                "children": [
+                    {"ref": "n1", "role": "button", "name": "Save", "disabled": False},
+                    {"ref": "n2", "role": "button", "name": "Delete", "disabled": False},
+                    {"ref": "n3", "role": "heading", "name": "Account", "disabled": False},
+                    {"ref": "n4", "role": "button", "name": "Disabled", "disabled": True},
+                ]
+            }
+        )
+
+    def test_only_interactive_untouched_controls_are_reported(self) -> None:
+        a = analysis(run(step(0, believed="Save")))
+        rows = controls_never_used(a, read_ax=lambda run_id, index: self._ax())
+        self.assertEqual([r["control"] for r in rows], ["Delete"])
+        self.assertEqual(rows[0]["role"], "button")
+        self.assertEqual(rows[0]["runs_visiting"], 1)
+
+    def test_the_actual_hit_label_counts_as_use(self) -> None:
+        a = analysis(run(step(0, believed="something else", hit="Delete")))
+        rows = controls_never_used(a, read_ax=lambda run_id, index: self._ax())
+        self.assertEqual([r["control"] for r in rows], ["Save"])
+
+    def test_no_reader_means_no_rows_rather_than_a_guess(self) -> None:
+        a = analysis(run(step(0)))
+        self.assertEqual(controls_never_used(a), [])
 
 
 if __name__ == "__main__":

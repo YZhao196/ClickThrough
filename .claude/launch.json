@@ -28,6 +28,20 @@
       "port": 8766
     },
     {
+      "name": "adversarial-ui",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "clickthrough",
+        "serve",
+        "--runs",
+        "runs-adversarial",
+        "--port",
+        "8768"
+      ],
+      "port": 8768
+    },
+    {
       "name": "calibration-ui",
       "runtimeExecutable": "python",
       "runtimeArgs": [

@@ -87,6 +87,32 @@ def _finding_lines(blob: dict[str, Any]) -> list[str]:
         where = f" on {screen}" if screen else ""
         shown = f"{float(severity):.2f}" if isinstance(severity, (int, float)) else "—"
         out.append(f"- **{kind}**{where} — {summary} (severity {shown})")
+        if finding.get("run_type") == "adversarial":
+            repro = finding.get("reproducibility")
+            ratio = f"{float(repro):.0%}" if isinstance(repro, (int, float)) else "not measured"
+            out.append(f"  - reproduced on replay: {ratio}")
+            if finding.get("impact"):
+                out.append(f"  - impact: {finding['impact']}")
+            steps = finding.get("repro_steps") or []
+            if steps:
+                out.append("  - repro steps:")
+                out.extend(
+                    "    - step {index}: {kind}{target}{text}".format(
+                        index=s.get("index", ""),
+                        kind=s.get("kind", ""),
+                        target=(
+                            f" on `{s.get('target_node_ref')}`"
+                            if s.get("target_node_ref")
+                            else ""
+                        ),
+                        text=(
+                            f" at {tuple(s.get('point'))}"
+                            if isinstance(s.get("point"), (list, tuple))
+                            else ""
+                        ),
+                    )
+                    for s in steps
+                )
     return out
 
 
@@ -111,17 +137,27 @@ def analysis(
     runs = blob.get("runs") or []
     chosen = run if run is not None else (runs[0] if runs else {})
     goal = str(scenario.get("goal") or scenario.get("id") or "a run")
+    adversarial = scenario.get("run_type") == "adversarial"
 
+    intro = (
+        "An automated agent was given an attack objective inside a declared, "
+        "attested scope, and told nothing else about the application. This is "
+        "what it attempted, in order, and what held."
+        if adversarial
+        else
+        "An automated agent was given one goal in a web application and told "
+        "nothing about it. This is what it did, in order, with the account it "
+        "gave of each decision."
+    )
     lines: list[str] = [
         f"# {goal}",
         "",
-        f"An automated agent was given one goal in a web application and told "
-        f"nothing about it. This is what it did, in order, with the account it "
-        f"gave of each decision.",
+        intro,
         "",
         "| | |",
         "|---|---|",
         f"| Application | {_target(scenario)} |",
+        f"| Run type | {scenario.get('run_type') or 'comprehension'} |",
         f"| Goal | {goal} |",
         f"| Success condition | {scenario.get('success_condition') or 'not recorded'} |",
         f"| Outcome | {chosen.get('outcome_label') or chosen.get('outcome') or 'not recorded'} |",
@@ -185,6 +221,11 @@ def analysis(
     lines += ["## Findings", ""]
     if findings:
         lines += findings
+    elif adversarial:
+        lines.append(
+            "No achieved objective reproduced from its steps, so there is no "
+            "validated finding. Unreplayed attempts are leads, not defects."
+        )
     else:
         lines.append(
             "No source review has been run for this batch, so there are no "
@@ -194,17 +235,21 @@ def analysis(
         )
     lines.append("")
 
-    lines += [
-        "## What this is not",
-        "",
-        "Every figure here describes an agent, never a person. A run that fails "
-        "shows that a capable reasoner given only the goal and a screen could "
-        "not infer a productive next action, which is evidence about the "
-        "interface rather than about how anybody would behave. Nothing here is "
-        "a claim about accessibility, and the agent has no assistive needs, no "
-        "screen reader and no motor or cognitive constraints.",
-        "",
-    ]
+    if adversarial:
+        from ..adversarial import NO_ASSURANCE_CAVEAT
+
+        not_claim = NO_ASSURANCE_CAVEAT
+    else:
+        not_claim = (
+            "Every figure here describes an agent, never a person. A run that "
+            "fails shows that a capable reasoner given only the goal and a "
+            "screen could not infer a productive next action, which is evidence "
+            "about the interface rather than about how anybody would behave. "
+            "Nothing here is a claim about accessibility, and the agent has no "
+            "assistive needs, no screen reader and no motor or cognitive "
+            "constraints."
+        )
+    lines += ["## What this is not", "", not_claim, ""]
     return "\n".join(lines)
 
 
@@ -223,32 +268,64 @@ def prompt(
     """
     scenario = blob.get("scenario") or {}
     goal = str(scenario.get("goal") or scenario.get("id") or "a run")
+    adversarial = scenario.get("run_type") == "adversarial"
     named = "Claude" if agent.lower() == "claude" else "Codex"
     house = "CLAUDE.md" if agent.lower() == "claude" else "AGENTS.md"
+
+    if adversarial:
+        ask = (
+            "**Please read the attempts and tell me what should be fixed.** "
+            "Every finding below reproduced from its recorded steps, and the "
+            "reproduction steps are included. Start with the highest severity, "
+            "say which control or route let it through, and be specific about "
+            "the fix."
+        )
+        framing = (
+            "Below is the recorded trace of an automated agent that was given "
+            f"an attack objective in a web application — *{goal}* — inside a "
+            "declared scope, and told nothing else about it."
+        )
+        caution = (
+            "1. **Scope and budget bound this result.** A clean run says only "
+            "that these agents, in this scope and on this budget, found nothing "
+            "— never that the application is secure or has passed anything.\n"
+            "2. **Only reproduced attempts are findings.** An attempt that did "
+            "not replay is a lead and is listed as one."
+        )
+    else:
+        ask = (
+            "**Please read it and tell me what in the interface got in its way.** "
+            "Where the agent hesitated, looped, or gave up is where a person is "
+            "most likely to struggle too, and that is the part worth your "
+            "attention. Say what you would change, and be specific about which "
+            "screen and which control."
+        )
+        framing = (
+            "Below is the recorded trace of an automated agent that was given one "
+            f"goal in a web application — *{goal}* — and told nothing about it. It "
+            "read the screen and clicked, the way somebody using the product for "
+            "the first time would."
+        )
+        caution = (
+            "1. **The agent knew nothing about this application.** It had the goal "
+            "and the screen and no source, no route table and no list of controls. "
+            "A difficulty it hit is a difficulty the interface presented, not a "
+            "difficulty of being told too little.\n"
+            "2. **Every figure describes an agent, never a person.** The findings "
+            "are evidence about the interface, and none of them is a claim about "
+            "accessibility."
+        )
 
     header = [
         f"# What to do with this",
         "",
-        f"Below is the recorded trace of an automated agent that was given one "
-        f"goal in a web application — *{goal}* — and told nothing about it. It "
-        f"read the screen and clicked, the way somebody using the product for "
-        f"the first time would.",
+        framing,
         "",
-        "**Please read it and tell me what in the interface got in its way.** "
-        "Where the agent hesitated, looped, or gave up is where a person is "
-        "most likely to struggle too, and that is the part worth your "
-        "attention. Say what you would change, and be specific about which "
-        "screen and which control.",
+        ask,
         "",
         "Two things to keep in mind while reading it:",
         "",
-        "1. **The agent knew nothing about this application.** It had the goal "
-        "and the screen and no source, no route table and no list of controls. "
-        "A difficulty it hit is a difficulty the interface presented, not a "
-        "difficulty of being told too little.",
-        "2. **Every figure describes an agent, never a person.** The findings "
-        "are evidence about the interface, and none of them is a claim about "
-        "accessibility.",
+        caution,
         "",
         f"This document is also written to work as `{house}` if you would "
         f"rather keep it in the repository beside the code it describes.",

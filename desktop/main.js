@@ -115,7 +115,17 @@ function pythonExecutable() {
   candidates.push(onWindows ? 'python.exe' : 'python3', 'python');
   for (const candidate of candidates) {
     if (candidate.includes(path.sep) && !fs.existsSync(candidate)) continue;
-    return candidate;
+    // Existing is not the same as working. A checkout's `.venv` can survive a
+    // Python uninstall as a launcher pointing at a path that no longer exists —
+    // the file is there, the interpreter is not — and choosing it turns a
+    // working machine into "the backend exited before it was listening". Probe
+    // the candidate before trusting it.
+    const probe = spawnSync(
+      candidate,
+      ['-c', 'import sys; print(sys.version)'],
+      { encoding: 'utf8', timeout: 5000 }
+    );
+    if (probe.status === 0) return candidate;
   }
   return 'python';
 }
@@ -380,9 +390,33 @@ async function smoke(win) {
   // backend started, the URL was parsed, the page loaded, and it rendered
   // something. It is the only way to test a desktop shell without a person
   // looking at it, and it is what `npm run smoke` does.
-  const image = await win.webContents.capturePage();
+  //
+  // A hidden window does not always paint, and `capturePage()` then returns an
+  // empty image. The DOM still answers, so a check that only read `document`
+  // would pass while the screenshot it promises was zero bytes — which is what
+  // the packaged build did. Show the window off-screen for the capture, retry
+  // once, and fail rather than report success with no pixels.
+  let image = await win.webContents.capturePage();
+  if (image.isEmpty()) {
+    win.showInactive();
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    image = await win.webContents.capturePage();
+  }
   fs.mkdirSync(path.dirname(SMOKE_OUT), { recursive: true });
   fs.writeFileSync(SMOKE_OUT, image.toPNG());
+  if (image.isEmpty() || fs.statSync(SMOKE_OUT).size === 0) {
+    report({
+      ok: false,
+      stage: 'capture',
+      message: 'the window did not paint, so the smoke screenshot is empty',
+      python: pythonExecutable(),
+      url: readyUrl,
+      screenshot: SMOKE_OUT,
+      screenshotBytes: 0,
+    });
+    app.exit(1);
+    return;
+  }
   const title = await win.webContents.executeJavaScript('document.title');
   const nav = await win.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('nav a')).map(a => a.textContent).join(', ')"

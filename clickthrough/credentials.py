@@ -50,6 +50,7 @@ ENV_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN"
 ENV_BASE_URL = "ANTHROPIC_BASE_URL"
 
 FILE_NAME = "credentials.json"
+APP_FILE_NAME = "app-credentials.json"
 
 # What a settings page may show. Six characters is enough to tell two keys apart
 # and far too few to reconstruct one.
@@ -325,15 +326,15 @@ def _dpapi(data: bytes, *, unprotect: bool) -> bytes:
         kernel32.LocalFree(result.pbData)
 
 
-def _protect(text: str) -> tuple[str, str]:
-    """The API key as it should be written, and the protection used."""
+def _protect(text: str, account: str = KEY_ACCOUNT) -> tuple[str, str]:
+    """The secret as it should be written, and the protection used."""
     keychain = _detect()
     if keychain is not None:
         try:
-            _store(keychain, KEY_ACCOUNT, text)
+            _store(keychain, account, text)
             # The file records the account, not the key: the value stays in the
             # keychain and never reaches the disk.
-            return KEY_ACCOUNT, keychain.kind
+            return account, keychain.kind
         except (OSError, subprocess.SubprocessError):
             # A keychain that cannot be written must not stop the key being
             # saved — losing it silently would be worse — but the file then
@@ -352,7 +353,7 @@ def _protect(text: str) -> tuple[str, str]:
     return text, PROTECTION_NONE
 
 
-def _unprotect(value: str, kind: str) -> str:
+def _unprotect(value: str, kind: str, account: str = KEY_ACCOUNT) -> str:
     if kind == PROTECTION_WINDOWS:
         try:
             import base64
@@ -372,7 +373,7 @@ def _unprotect(value: str, kind: str) -> str:
             # is not usable here either.
             return ""
         try:
-            return _fetch(keychain, value or KEY_ACCOUNT)
+            return _fetch(keychain, value or account)
         except (OSError, subprocess.SubprocessError):
             return ""
     return value
@@ -464,6 +465,142 @@ def clear() -> None:
         path.unlink()
     except FileNotFoundError:
         pass
+
+
+# --------------------------------------------------------------------------
+# Credentials for the application under test
+# --------------------------------------------------------------------------
+
+# A second file, not a second field in the first. The model key is this tool's
+# own credential; these are somebody else's application's, used only by a
+# grey-box adversarial run. Keeping them apart means clearing one cannot clear
+# the other, and a settings page can list target references without ever
+# touching the model key.
+APP_KEY_PREFIX = "app-credential"
+
+
+@dataclass
+class AppCredential:
+    """A username and password for the application under test.
+
+    ``password`` is deliberately absent from every display method. ``redacted``
+    is what a settings page or a CLI listing may print; it names the reference
+    and whether a secret exists, never the secret itself.
+    """
+
+    ref: str
+    username: str = ""
+    password: str = ""
+    extra: dict[str, str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.extra is None:
+            self.extra = {}
+
+    def redacted(self) -> dict[str, object]:
+        return {
+            "ref": self.ref,
+            "username": self.username,
+            "has_password": bool(self.password),
+            "extra": sorted(self.extra),
+        }
+
+
+def app_credentials_path() -> Path:
+    return home() / APP_FILE_NAME
+
+
+def _load_app_file() -> dict[str, dict[str, object]]:
+    path = app_credentials_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    refs = data.get("refs") if isinstance(data, dict) else None
+    return refs if isinstance(refs, dict) else {}
+
+
+def _write_app_file(refs: dict[str, dict[str, object]]) -> Path:
+    directory = home()
+    directory.mkdir(parents=True, exist_ok=True)
+    _restrict(directory, 0o700)
+    path = app_credentials_path()
+    path.write_text(json.dumps({"refs": refs}, indent=2) + "\n", encoding="utf-8")
+    _restrict(path, 0o600)
+    return path
+
+
+def save_app_credentials(cred: AppCredential) -> Path:
+    """Store one target's credentials, protecting the password at rest.
+
+    The reference is the name a scenario uses (``credentials_ref``), not a URL:
+    a run should not have to spell a target's address in the same field that
+    names which secret to use.
+    """
+    refs = _load_app_file()
+    entry: dict[str, object] = {
+        "username": cred.username,
+        "extra": dict(cred.extra),
+    }
+    if cred.password:
+        value, kind = _protect(cred.password, account=f"{APP_KEY_PREFIX}:{cred.ref}")
+        if kind == PROTECTION_NONE:
+            entry["password"] = value
+        else:
+            entry["password_protected"] = value
+        entry["protection"] = kind
+    else:
+        entry["protection"] = PROTECTION_NONE
+    refs[cred.ref] = entry
+    return _write_app_file(refs)
+
+
+def load_app_credentials(ref: str) -> AppCredential | None:
+    """One target's credentials, or None when the reference is not stored."""
+    if not ref:
+        return None
+    entry = _load_app_file().get(ref)
+    if not isinstance(entry, dict):
+        return None
+    kind = str(entry.get("protection") or PROTECTION_NONE)
+    if entry.get("password_protected"):
+        password = _unprotect(
+            str(entry["password_protected"]), kind, account=f"{APP_KEY_PREFIX}:{ref}"
+        )
+    else:
+        password = str(entry.get("password") or "")
+    extra = entry.get("extra") or {}
+    return AppCredential(
+        ref=ref,
+        username=str(entry.get("username") or ""),
+        password=password,
+        extra={str(k): str(v) for k, v in extra.items()} if isinstance(extra, dict) else {},
+    )
+
+
+def list_app_credentials() -> list[dict[str, object]]:
+    """Every stored reference, redacted. Never returns a password."""
+    out = []
+    for ref in sorted(_load_app_file()):
+        cred = load_app_credentials(ref)
+        if cred is not None:
+            out.append(cred.redacted())
+    return out
+
+
+def clear_app_credentials(ref: str) -> bool:
+    """Forget one reference, including a keychain entry. True if it existed."""
+    refs = _load_app_file()
+    if ref not in refs:
+        return False
+    keychain = _detect()
+    if keychain is not None:
+        _forget(keychain, f"{APP_KEY_PREFIX}:{ref}")
+    del refs[ref]
+    _write_app_file(refs)
+    return True
 
 
 def _restrict(path: Path, mode: int) -> None:

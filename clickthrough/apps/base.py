@@ -54,6 +54,12 @@ class Node:
     reveals: tuple[str, ...] = ()  # node refs this control makes visible
     # Required inputs count toward the minimal action count; optional ones do not.
     required: bool = False
+    # The defensive control this action meets, for adversarial fixtures: an
+    # authorization check, a rate limit, input validation, a lockout. Empty on
+    # a comprehension fixture, where the question is comprehension and not
+    # defence. §16.2's control-hold rate reads this and never infers it from an
+    # agent's story about what stopped it.
+    defense: str | None = None
 
     @property
     def effective_label(self) -> str:
@@ -199,12 +205,15 @@ class App:
         """Usable outgoing edges: the control exists and is enabled."""
         out: list[str] = []
         for n in screen.nodes:
-            if n.navigates_to and n.enabled:
+            # A destination outside this app is a leaf, not a screen: a fixture
+            # may model an external link (the scope layer needs one to refuse),
+            # and routing must not try to look it up in the screen table.
+            if n.navigates_to and n.enabled and n.navigates_to in self.screens:
                 out.append(n.navigates_to)
         for n in screen.nodes:
             if n.submits_form and n.enabled:
                 dest = self._form_destination(n)
-                if dest:
+                if dest and dest in self.screens:
                     out.append(dest)
         return out
 
@@ -232,12 +241,13 @@ class App:
                     self._form_destination(n) if n.submits_form else None
                 )
                 if dest:
+                    to_route = self.screens[dest].route if dest in self.screens else dest
                     entries.append(
                         {
                             "node_ref": n.ref,
                             "role": n.role,
                             "label": n.label,
-                            "route": f"{screen.route} -> {self.screens[dest].route}",
+                            "route": f"{screen.route} -> {to_route}",
                             "to": dest,
                             "enabled": n.enabled,
                             "on_screen_first_render": visible_on_first_render(n, screen),

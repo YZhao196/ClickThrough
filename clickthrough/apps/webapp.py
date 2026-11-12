@@ -73,7 +73,17 @@ class _Renderer:
         self.route_of = {sid: s.route for sid, s in app.screens.items()}
 
     def route_to(self, screen_id: str | None) -> str | None:
-        return self.route_of.get(screen_id) if screen_id else None
+        if not screen_id:
+            return None
+        if screen_id in self.route_of:
+            return self.route_of[screen_id]
+        # An external destination is a real href, not a missing route: the
+        # adversarial fixture needs one so the scope layer has something to
+        # refuse before the click, and a browser cannot be asked to leave a host
+        # the page never linked to.
+        if "://" in screen_id or screen_id.startswith("//"):
+            return screen_id
+        return None
 
     def overlay_top(self, screen: Screen) -> int:
         """Where the overlay begins, from the model's own occlusion facts."""

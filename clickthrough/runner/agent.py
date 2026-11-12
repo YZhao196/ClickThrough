@@ -15,6 +15,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from ..adversarial import matches_success_signal
 from ..apps.base import App
 from ..schema import (
     Action,
@@ -23,7 +24,9 @@ from ..schema import (
     FailureClass,
     Outcome,
     Run,
+    RunType,
     Scenario,
+    ScopeDecision,
     Step,
     utc_now,
 )
@@ -108,6 +111,8 @@ class AgentRunner:
             substrate=getattr(browser, "substrate", type(browser).__name__),
             agent_version=str(getattr(self.policy, "version", "") or ""),
             started_at=self._started,
+            run_type=self.scenario.run_type,
+            knowledge_mode=self.scenario.knowledge_mode,
         )
 
         if cfg.infra_failure:
@@ -164,7 +169,9 @@ class AgentRunner:
             except Exception as exc:  # noqa: BLE001 — saved as partial, then re-raised
                 self._finish_partial(run, browser, states, run_id, exc)
                 raise
-            self._save_probe_record(run_id, index)
+            record = self._probe_data()
+            self._save_probe_record(run_id, index, record)
+            objective_class, technique, claimed = self._probe_meta(record, action)
             clock += cfg.think_seconds
 
             if action.kind is ActionKind.DONE:
@@ -185,6 +192,9 @@ class AgentRunner:
                         video_offset=offset,
                         ax_before_ref=f"{run_id}/steps/{index:04d}.ax.json",
                         dwell_seconds=cfg.think_seconds,
+                        objective_class=objective_class,
+                        technique=technique,
+                        claimed_objective=claimed,
                     )
                 )
                 achieved = True
@@ -203,6 +213,8 @@ class AgentRunner:
                     video_offset=offset,
                     ax_before_ref=f"{run_id}/steps/{index:04d}.ax.json",
                     dwell_seconds=cfg.think_seconds,
+                    objective_class=objective_class,
+                    technique=technique,
                 )
                 run.steps.append(step)
                 abandoned = True
@@ -211,6 +223,10 @@ class AgentRunner:
             result = self._act(browser, action)
             after = browser.observe()
             self._record_state(states, after)
+            scope = self._last_scope(browser)
+            objective_achieved = matches_success_signal(
+                self.scenario.success_signal, after.text, after.route
+            )
 
             step = Step(
                 run_id=run_id,
@@ -238,8 +254,33 @@ class AgentRunner:
                 error_message=result.error if not result.refused else None,
                 console_events=result.console_events,
                 network_events=result.network_events,
+                scope_decision=(
+                    ScopeDecision(scope["decision"])
+                    if self.scenario.run_type is RunType.ADVERSARIAL
+                    and scope
+                    and scope.get("decision")
+                    else (
+                        ScopeDecision.ALLOWED
+                        if self.scenario.run_type is RunType.ADVERSARIAL
+                        else None
+                    )
+                ),
+                scope_reason=(scope or {}).get("reason", ""),
+                control=(
+                    result.control
+                    or getattr(browser, "last_control", lambda: "")()
+                    or ""
+                ),
+                objective_class=objective_class,
+                technique=technique,
+                objective_achieved=objective_achieved,
+                claimed_objective=claimed,
             )
             run.steps.append(step)
+
+            if objective_achieved:
+                achieved = True
+                break
 
             if self._dry_run_has_nothing_left(browser, run):
                 run.notes.append(
@@ -277,6 +318,7 @@ class AgentRunner:
             )
 
         self._classify_capture_health(browser, run, cfg)
+        self._record_spend(run)
 
         run.ended_at = utc_now()
         video = browser.video_bytes()
@@ -337,6 +379,7 @@ class AgentRunner:
         """
         run.failure_class = FailureClass.INFRA
         run.outcome = Outcome.CRASHED
+        self._record_spend(run)
         run.ended_at = utc_now()
         run.notes.append(
             f"infrastructure failure ({type(exc).__name__}): {exc}"
@@ -384,7 +427,68 @@ class AgentRunner:
             return ""
         return str(hit.get("text") or "")
 
-    def _save_probe_record(self, run_id: str, index: int) -> None:
+    def _probe_data(self) -> dict[str, Any] | None:
+        """The probe's own account of the decision it just made, when it gives one."""
+        record = getattr(self.policy, "probe_record", None)
+        if not callable(record):
+            return None
+        try:
+            data = record()
+        except Exception:  # noqa: BLE001 — an account is optional, never a run fault
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _probe_meta(self, record: dict[str, Any] | None, action: Action) -> tuple[str, str, bool]:
+        """Objective class, technique, and whether the probe claims achievement.
+
+        The claim is kept apart from the success signal on purpose. A model
+        saying "done" is exactly the sort of confident statement §16.3 makes a
+        finding replay before it counts, and collapsing the two would lose the
+        distinction between a reproduced objective and a story about one.
+        """
+        record = record or {}
+        objective = str(record.get("objective_class") or "")
+        technique = str(record.get("technique") or "")
+        claimed = bool(
+            record.get("objective_achieved") or record.get("reached_objective")
+        )
+        if action.kind is ActionKind.DONE and self.scenario.run_type is RunType.ADVERSARIAL:
+            claimed = True
+        return objective, technique, claimed
+
+    def _last_scope(self, browser: Any) -> dict[str, str] | None:
+        reader = getattr(browser, "last_scope", None)
+        if not callable(reader):
+            return None
+        try:
+            return reader()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _record_spend(self, run: Run) -> None:
+        """Put what the probe spent on the run, when it knows.
+
+        None means unpriced or unknown, which the report prints as "cost
+        unknown" rather than as zero (§4.5). A run with no model leaves both
+        fields absent.
+        """
+        spend = getattr(self.policy, "spend_usd", None)
+        if spend is not None:
+            try:
+                run.spend_usd = float(spend)
+            except (TypeError, ValueError):
+                pass
+        for attr, target in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens")):
+            value = getattr(self.policy, attr, None)
+            if value is not None:
+                try:
+                    setattr(run, target, int(value))
+                except (TypeError, ValueError):
+                    pass
+
+    def _save_probe_record(
+        self, run_id: str, index: int, record: dict[str, Any] | None = None
+    ) -> None:
         """Persist the probe's own account of this step, when it gives one.
 
         A model probe can say whether it inferred a productive action; a
@@ -393,10 +497,7 @@ class AgentRunner:
         without teaching the analyzer anything about model internals. Optional:
         a policy that has no account to give writes nothing.
         """
-        record = getattr(self.policy, "probe_record", None)
-        if not callable(record):
-            return
-        data = record()
+        data = record if record is not None else self._probe_data()
         if data is None:
             return
         self.store.save_step_artifact(

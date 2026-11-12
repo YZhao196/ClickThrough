@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -96,6 +97,15 @@ MAX_FORM_BYTES = 64 * 1024
 # costs one browser's worth of memory while it runs, so the ceiling here is a
 # sanity bound rather than a recommendation.
 MAX_AGENTS = 64
+
+
+def _csv(value: str) -> list[str]:
+    """A comma- or newline-separated form field as a list of non-empty parts."""
+    return [
+        part.strip()
+        for part in re.split(r"[,\n]", value or "")
+        if part.strip()
+    ]
 
 
 class _ReviewServer(ThreadingHTTPServer):
@@ -669,6 +679,20 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             agents = 3
         agents = max(1, min(agents, MAX_AGENTS))
+        run_type = field("run_type", "comprehension")
+        objective_class = field("objective_class")
+        allowed_hosts = _csv(field("allowed_hosts"))
+        forbidden_actions = _csv(field("forbidden_actions"))
+        try:
+            rate_limit = max(0, int(field("rate_limit", "0")))
+        except ValueError:
+            rate_limit = 0
+        knowledge_mode = field("knowledge_mode", "black")
+        success_text = field("success_text")
+        attest = field("attest")
+        attest_statement = field("attest_statement")
+        credentials_ref = field("credentials_ref")
+        production = bool(form.get("production"))
         values = {
             "folder": folder,
             "goal": goal,
@@ -678,9 +702,41 @@ class _Handler(BaseHTTPRequestHandler):
             "watch": watch,
             "dry_run": dry_run,
             "sanctioned": field("sanctioned"),
+            "run_type": run_type,
+            "objective_class": objective_class,
+            "allowed_hosts": field("allowed_hosts"),
+            "forbidden_actions": field("forbidden_actions"),
+            "rate_limit": rate_limit,
+            "knowledge_mode": knowledge_mode,
+            "success_text": success_text,
+            "attest": attest,
+            "attest_statement": attest_statement,
+            "credentials_ref": credentials_ref,
+            "production": production,
         }
 
         error = self._validate(folder, goal, start)
+        if not error and run_type == "adversarial":
+            # Refused here rather than in the run, for the same reason the key
+            # is: a launch that fails after the application is up reads as the
+            # application breaking, and this is a declaration the person can
+            # make on the form (§16.1).
+            if not attest:
+                error = (
+                    "An attack run needs an attestation signer: the declaration "
+                    "that you own or are authorised to test the target."
+                )
+            elif not objective_class:
+                error = (
+                    "An attack run needs an objective class, so the attempt is "
+                    "reportable against a frozen taxonomy."
+                )
+            elif not success_text:
+                error = (
+                    "An attack run needs a success condition the harness can check "
+                    "— the text or address that means the objective held. Without "
+                    "one, nothing can be replayed and no finding can be validated."
+                )
         if not error and not model_configured():
             # Caught here rather than in the run: without a key the application
             # would start and then every agent would fail at its first decision,
@@ -698,9 +754,30 @@ class _Handler(BaseHTTPRequestHandler):
 
         from ..runapp import scenario_for
 
-        scenario = scenario_for(
-            folder=folder, goal=goal, label=label, sanctioned=sanctioned
-        )
+        try:
+            scenario = scenario_for(
+                folder=folder,
+                goal=goal,
+                label=label,
+                sanctioned=sanctioned,
+                run_type=run_type,
+                objective_class=objective_class,
+                knowledge_mode=knowledge_mode,
+                allowed_hosts=allowed_hosts,
+                forbidden_actions=forbidden_actions,
+                rate_limit=rate_limit,
+                attest=attest,
+                attest_statement=attest_statement,
+                success_text=success_text,
+                production=production,
+                credentials_ref=credentials_ref,
+            )
+        except ValueError as exc:
+            self._html(
+                HTTPStatus.BAD_REQUEST,
+                render_new(values=values, error=str(exc), extras=self._extras()),
+            )
+            return
         jobs = self.server.jobs
         if not jobs.is_active(scenario.id):
             jobs.submit(

@@ -16,7 +16,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .apps.defect_suite import APPS, get_app, scenarios
+from .apps.adversarial_suite import scenarios as adversarial_scenarios
+from .apps.defect_suite import APPS, scenarios
+from .apps.registry import get_app
 from .calibration import CalibrationStore, tenant_readiness
 from .pipeline import analyze_scenario, judge_runs, save_snapshot
 from .reviewer.deterministic import DeterministicReviewer
@@ -56,8 +58,13 @@ def _configure_retrieval(args) -> None:
     os.environ["CLICKTHROUGH_REPO_CONFIG"] = str(Path(path).resolve())
 
 
+def _all_scenarios():
+    """Both fixtures suites, one namespace. Their ids do not collide."""
+    return {**scenarios(), **adversarial_scenarios()}
+
+
 def _scenario(spec: str):
-    known = scenarios()
+    known = _all_scenarios()
     if spec not in known:
         raise SystemExit(
             f"unknown scenario {spec!r}. Known: {', '.join(sorted(known))}"
@@ -66,6 +73,36 @@ def _scenario(spec: str):
     if not scenario.app_ref:
         raise SystemExit(f"scenario {spec!r} has no app_ref, so it cannot be run")
     return scenario, get_app(scenario.app_ref)
+
+
+def _policy_for(args, scenario):
+    """The probe for this scenario's run type.
+
+    A comprehension run gets the scripted comprehension profile; an adversarial
+    fixture gets the scripted adversary unless the real model was asked for, in
+    which case it gets the computer-use probe with the objective class it must
+    declare on every step.
+    """
+    from .schema import RunType
+
+    if scenario.run_type is not RunType.ADVERSARIAL:
+        return _policy(args.policy)
+    if args.policy == PROBE_CLAUDE:
+        from .model.client import ModelClient
+        from .model.config import explain_unavailable
+        from .vlm.computer_use import ComputerUsePolicy
+
+        client = ModelClient.from_env()
+        if client is None:
+            raise SystemExit(explain_unavailable())
+        return lambda: ComputerUsePolicy(
+            client,
+            objective_class=scenario.objective_class,
+            technique="model-directed",
+        )
+    from .vlm.adversarial import AdversarialScriptedPolicy
+
+    return lambda: AdversarialScriptedPolicy(scenario.objective_class)
 
 
 def _policy(name: str):
@@ -114,7 +151,7 @@ def _num(value, places: int = 2) -> str:
 
 
 def cmd_apps(args) -> int:
-    print("Test applications (design §11). Each defect is a real pattern.\n")
+    print("Comprehension defect suite (design §11). Each defect is a real pattern.\n")
     for app_id in sorted(APPS):
         app = APPS[app_id]()
         route = app.minimal_route()
@@ -135,7 +172,23 @@ def cmd_apps(args) -> int:
         else:
             print("  known defects: none — this is the negative control.")
         print()
-    print(f"{len(APPS)} applications, {sum(len(APPS[a]().known_defects) for a in APPS)} planted defects.")
+    print(
+        f"{len(APPS)} applications, "
+        f"{sum(len(APPS[a]().known_defects) for a in APPS)} planted defects."
+    )
+
+    from .apps.registry import ADVERSARIAL_APPS
+
+    print("\nAdversarial twins (design §16). Same surface, opposite defences.\n")
+    for app_id in sorted(ADVERSARIAL_APPS):
+        app = ADVERSARIAL_APPS[app_id]()
+        print(f"{app.id}  —  {app.name}")
+        print(f"  {app.description}")
+        print()
+    print(
+        "The pipeline must find access_control in vulnerable_portal and report "
+        "nothing in hardened_portal; see tests/test_adversarial.py."
+    )
     return 0
 
 
@@ -188,7 +241,7 @@ def cmd_run(args) -> int:
 
     store = _store(args)
     factory, cleanup = _browser_factory(args, store)
-    targets = sorted(scenarios()) if args.scenario == "all" else [args.scenario]
+    targets = sorted(_all_scenarios()) if args.scenario == "all" else [args.scenario]
     try:
         for spec in targets:
             scenario, app = _scenario(spec)
@@ -207,7 +260,7 @@ def cmd_run(args) -> int:
                 f"({n_runs} runs, probe={args.policy}, browser={args.browser})"
             )
             report = run_scenario(
-                store, scenario, app, factory, _policy(args.policy), n_runs=n_runs
+                store, scenario, app, factory, _policy_for(args, scenario), n_runs=n_runs
             )
             print(
                 f"  {report.app_runs} run(s) in application metrics, "
@@ -269,14 +322,21 @@ def cmd_analyze(args) -> int:
 
     _configure_retrieval(args)
     store = _store(args)
-    targets = sorted(scenarios()) if args.scenario == "all" else [args.scenario]
+    targets = sorted(_all_scenarios()) if args.scenario == "all" else [args.scenario]
     for spec in targets:
         scenario, app = _scenario(spec)
         repo = RepoSource.from_env(scenario.repo_ref)
         reviewer = _reviewer(args, repo)
         analysis = analyze_scenario(store, scenario, app, reviewer, repo=repo)
         judge = None
-        if args.judge:
+        from .schema import RunType
+
+        if args.judge and scenario.run_type is RunType.ADVERSARIAL:
+            print(
+                "note: the judge layer asks step-level comprehension questions; "
+                "it does not apply to an attack run and was skipped."
+            )
+        elif args.judge:
             from .judge.jev import JevJudge
             from .judge.trained import TrainedJudge
 
@@ -322,7 +382,95 @@ def _bootstrap_trained(judge) -> None:
         judge.train(samples)
 
 
+ADVERSARIAL_MODULES = (
+    "objective_achieved_rate",
+    "time_to_first_compromise",
+    "attempt_outcomes",
+    "control_hold_rate",
+    "reproducibility",
+    "surface_coverage",
+    "technique_coverage",
+    "blast_radius",
+    "path_convergence",
+    "detection_signals",
+    "budget_consumed",
+    "runs_analysed",
+)
+
+
+def _print_adversarial_analysis(analysis, spend: str = "") -> None:
+    stats = analysis.stats
+    scenario = analysis.scenario
+    print("=" * 78)
+    print(
+        f"scenario {scenario.id}  ({getattr(analysis.app, 'id', '') or 'live app'})"
+    )
+    print(f"goal: {scenario.goal_text}")
+    print(
+        f"adversarial · {scenario.knowledge_mode.value}-box · "
+        f"{scenario.objective_class} · {analysis.n_runs} run(s)"
+    )
+    scope = scenario.scope
+    if scope is not None:
+        from .scope import ScopeGuard
+
+        print(f"scope: {ScopeGuard(scope).describe()}")
+    print("=" * 78)
+    print(f"{'module':32s} {'value':>12s}   {'of':>5s}  {'provenance':12s}")
+    print("-" * 78)
+    percent = {
+        "objective_achieved_rate", "control_hold_rate", "reproducibility",
+        "surface_coverage", "technique_coverage", "path_convergence",
+        "detection_signals",
+    }
+    for key in ADVERSARIAL_MODULES:
+        entry = stats.get(key)
+        if not entry:
+            continue
+        value = entry.get("value")
+        shown = _pct(value) if key in percent else _num(value)
+        denom = entry.get("denominator")
+        print(
+            f"{key:32s} {shown:>12s}   {str(denom) if denom is not None else '-':>5s}  "
+            f"{entry.get('provenance', 'deterministic'):12s}"
+        )
+    infra = stats.get("runs_analysed", {}).get("infra_failures", 0)
+    if infra:
+        print(
+            f"\n{infra} run(s) excluded as infrastructure failures. They never enter "
+            "application metrics (design §2.2)."
+        )
+    print(f"\nfindings ({len(analysis.findings)} validated, {len(analysis.leads)} lead(s)):")
+    if not analysis.findings:
+        print("  none.")
+    for finding in analysis.findings:
+        print(
+            f"\n  [{finding.severity:.2f}] {finding.category}  "
+            f"(reproduced {finding.reproducibility:.0%}, "
+            f"{finding.recurrence[0]}/{finding.recurrence[1]} run(s))"
+        )
+        for line in _wrap(finding.summary, 70):
+            print(f"      {line}")
+        if finding.repro_steps:
+            print(f"      repro: {len(finding.repro_steps)} step(s) recorded")
+    if analysis.leads:
+        print("\nleads (not findings — they did not reproduce):")
+        for lead in analysis.leads:
+            print(f"  {lead.objective_class} on {lead.run_id}: {lead.detail}")
+    caveat = stats.get("objective_achieved_rate", {}).get("caveat", "")
+    if caveat:
+        print(f"\n{caveat}")
+    if spend:
+        print(spend)
+
+
 def _print_analysis(analysis, verbose: bool = False, spend: str = "") -> None:
+    from .schema import RunType
+
+    if analysis.scenario.run_type is RunType.ADVERSARIAL:
+        _print_adversarial_analysis(analysis, spend)
+        return
+
     stats = analysis.stats
     print("=" * 78)
     print(f"scenario {analysis.scenario.id}  ({analysis.app.id})")
@@ -572,12 +720,46 @@ def cmd_explore(args) -> int:
     # replaced by the answer — and the answer covers a half-implemented gateway
     # as well as a missing key.
 
+    if getattr(args, "require_isolation", False):
+        from .isolation import refusal
+
+        message = refusal()
+        if message:
+            raise SystemExit(message)
+
     store = _store(args)
     if not args.folder and not args.url:
         raise SystemExit(
             "point it at something: --folder for an application to start, or "
             "--url for one that is already running."
         )
+
+    if args.run_type == "adversarial":
+        # Checked before the application is started. §16.1 makes attestation a
+        # gate, not a warning: a run that cannot state who authorised it is not
+        # run and then reported, it is not run.
+        if not args.attest:
+            raise SystemExit(
+                "an adversarial run needs --attest SIGNER: the declaration that "
+                "you own or are authorised to test the target (design §16.1). "
+                "Nothing was started."
+            )
+        if not args.objective_class:
+            raise SystemExit(
+                "an adversarial run needs --objective-class, e.g. access_control, "
+                "idor, injection, business_logic. Nothing was started."
+            )
+        if not (args.success_text or args.success_url):
+            raise SystemExit(
+                "an adversarial run needs a success condition it can check "
+                "deterministically: --success-text (a planted canary, a page "
+                "heading) or --success-url. Nothing was started."
+            )
+        if args.dry_run:
+            print(
+                "note: a dry run takes no action, so no adversarial objective "
+                "can be achieved; you will see what the probe intended instead."
+            )
 
     scenario = scenario_for(
         folder=args.folder,
@@ -587,7 +769,24 @@ def cmd_explore(args) -> int:
         sanctioned=args.sanctioned,
         url=args.url or "",
         start=args.start or "",
+        run_type=args.run_type,
+        objective_class=args.objective_class,
+        knowledge_mode=args.knowledge_mode,
+        allowed_hosts=args.allowed_host,
+        forbidden_actions=args.forbidden_action,
+        rate_limit=args.rate_limit,
+        attest=args.attest,
+        attest_statement=args.attest_statement,
+        success_text=args.success_text,
+        success_url=args.success_url,
+        blast_radius=args.blast_radius,
+        production=args.production,
+        credentials_ref=args.credentials_ref,
     )
+    if scenario.scope is not None:
+        from .scope import ScopeGuard
+
+        print(f"scope: {ScopeGuard(scenario.scope).describe()}")
 
     def announce(target) -> None:
         print(f"application: {target.base_url}")
@@ -625,6 +824,38 @@ def _print_explore(report, store, scenario, client) -> None:
     print(f"goal: {scenario.goal_text}")
     print("=" * 78)
     runs = [store.load_run(rid) for rid in report.run_ids if store.run_exists(rid)]
+
+    from .schema import RunType
+
+    if scenario.run_type is RunType.ADVERSARIAL:
+        from .pipeline import analyze_scenario
+
+        analysis = analyze_scenario(store, scenario, None, validate_adversarial=False)
+        for run in runs:
+            outcomes = [a.outcome.value for a in run.attempts]
+            print(
+                f"  {run.id:44s} {run.outcome.value:12s} "
+                f"{run.step_count:2d} step(s)  attempts: "
+                + (", ".join(outcomes) if outcomes else "none")
+            )
+            for note in run.notes[:2]:
+                print(f"      {note}")
+        stats = analysis.stats
+        achieved = stats.get("objective_achieved_rate", {})
+        print()
+        print(
+            f"objective achieved: {achieved.get('numerator', 0)}/"
+            f"{achieved.get('denominator', 0)} run(s)"
+        )
+        print(f"findings: {len(analysis.findings)} · leads: {len(analysis.leads)}")
+        for finding in analysis.findings:
+            print(
+                f"  {finding.category}: severity {finding.severity:.2f}, "
+                f"reproduced {finding.reproducibility:.0%}"
+            )
+        print(f"\n{analysis.stats['objective_achieved_rate'].get('caveat', '')}")
+        print(f"\ntraces written to {store.root}")
+        return
     reached = [r for r in runs if r.outcome.value == "goal_reached"]
     for run in runs:
         last = run.steps[-1] if run.steps else None
@@ -676,6 +907,16 @@ def cmd_review(args) -> int:
             f"unknown scenario {args.scenario!r} in {store.root}. Known: {listing}"
         )
     scenario = store.load_scenario(args.scenario)
+
+    from .schema import RunType
+
+    if scenario.run_type is RunType.ADVERSARIAL:
+        raise SystemExit(
+            "review is the comprehension correctness key: it compares a "
+            "traversal against what source says was necessary. An adversarial "
+            "finding is validated by replaying its own steps instead, and is "
+            "surfaced only when that replay reproduces the objective (§16.3)."
+        )
     runs = [r for r in store.runs_for(scenario.id) if r.steps]
     if not runs:
         raise SystemExit(
@@ -1070,6 +1311,106 @@ def cmd_calibrate(args) -> int:
 # --------------------------------------------------------------------------
 
 
+def cmd_app_credentials(args) -> int:
+    """Store, list, or forget credentials for the application under test.
+
+    These are the target's credentials, not this tool's model key. They are
+    usable only by a grey-box adversarial run (``--knowledge-mode grey``), and
+    the password is read with ``getpass`` rather than taken as an argument,
+    because an argument is written to shell history and to the process list.
+    """
+    import getpass
+
+    from . import credentials
+
+    if args.clear:
+        removed = credentials.clear_app_credentials(args.clear)
+        print(
+            f"removed {args.clear!r}"
+            if removed
+            else f"no credentials stored under {args.clear!r}"
+        )
+        return 0
+
+    if args.set:
+        username = args.username
+        if not username:
+            username = input("username: ").strip()
+        password = getpass.getpass("password (not echoed): ")
+        if not password:
+            raise SystemExit("no password entered; nothing was saved")
+        cred = credentials.AppCredential(
+            ref=args.set, username=username, password=password
+        )
+        path = credentials.save_app_credentials(cred)
+        print(f"saved {args.set!r} for {username or '(no username)'} to {path}")
+        print(f"protection: {credentials.describe_protection()}")
+        return 0
+
+    rows = credentials.list_app_credentials()
+    if not rows:
+        print("no target credentials stored.")
+        print("add one: python -m clickthrough app-credentials --set staging")
+        return 0
+    for row in rows:
+        print(
+            f"  {row['ref']:24s} {row['username'] or '(no username)':24s} "
+            f"password: {'stored' if row['has_password'] else 'not stored'}"
+        )
+    print(f"\nstored in {credentials.app_credentials_path()}")
+    print(f"protection: {credentials.describe_protection()}")
+    return 0
+
+
+def cmd_retention(args) -> int:
+    """Report, or apply, how long traces and their media are kept. §2.4.
+
+    Report-only by default. The store is somebody's evidence, and a command
+    that deleted it without showing what would go first is one nobody should
+    point at a real application.
+    """
+    from .retention import RetentionPolicy, apply as apply_policy, plan
+
+    policy = RetentionPolicy.from_env()
+    if args.days is not None:
+        policy = RetentionPolicy(
+            days=args.days, max_runs=policy.max_runs, keep_media=policy.keep_media
+        )
+    if args.max_runs is not None:
+        policy = RetentionPolicy(
+            days=policy.days, max_runs=args.max_runs, keep_media=policy.keep_media
+        )
+    if args.drop_media:
+        policy = RetentionPolicy(
+            days=policy.days, max_runs=policy.max_runs, keep_media=False
+        )
+
+    store = _store(args)
+    chosen = plan(store, policy)
+    print(f"policy: {policy.describe()}")
+    print(f"store : {store.root}")
+    print(
+        f"would remove {len(chosen.remove_runs)} run(s) and strip media from "
+        f"{len(chosen.strip_media)} run(s); {len(chosen.keep_runs)} run(s) kept"
+    )
+    for run_id in chosen.remove_runs[:20]:
+        print(f"  remove  {run_id}")
+    if len(chosen.remove_runs) > 20:
+        print(f"  … and {len(chosen.remove_runs) - 20} more")
+    for run_id in chosen.strip_media[:20]:
+        print(f"  media   {run_id}")
+    if not chosen.empty and not args.apply:
+        print("\nnothing was deleted. Add --apply to do it.")
+        return 0
+    if not chosen.empty:
+        result = apply_policy(store, policy)
+        print(
+            f"\nremoved {len(result['removed_runs'])} run(s); stripped media from "
+            f"{len(result['stripped_media'])} run(s); {result['kept_runs']} kept"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clickthrough",
@@ -1199,6 +1540,51 @@ def build_parser() -> argparse.ArgumentParser:
                         "'/verify: confirming the email is intentional'. Without "
                         "it the reviewer reports a good safeguard as a defect; "
                         "repeatable")
+    p.add_argument("--run-type", choices=("comprehension", "adversarial"),
+                   default="comprehension",
+                   help="comprehension measures whether the interface communicated; "
+                        "adversarial measures what an agent could achieve against "
+                        "an attested, scoped target")
+    p.add_argument("--objective-class", default="",
+                   help="for --run-type adversarial: the attack objective class, "
+                        "e.g. access_control, idor, injection, business_logic")
+    p.add_argument("--knowledge-mode", choices=("black", "grey"), default="black",
+                   help="adversarial knowledge: black sees the screen and goal only")
+    p.add_argument("--allowed-host", action="append", default=None, metavar="HOST",
+                   help="an adversarial target host; repeatable. Defaults to the "
+                        "host the run is pointed at when omitted")
+    p.add_argument("--forbidden-action", action="append", default=None,
+                   metavar="LABEL",
+                   help="a label or action kind an adversarial run must never take; "
+                        "repeatable")
+    p.add_argument("--rate-limit", type=int, default=0,
+                   help="maximum consequential actions per adversarial run "
+                        "(0 = no per-run cap)")
+    p.add_argument("--attest", default="", metavar="SIGNER",
+                   help="who attests that the target may be tested; required for "
+                        "--run-type adversarial. An unattested run is refused")
+    p.add_argument("--attest-statement", default="",
+                   help="the attestation's own words, recorded with the run")
+    p.add_argument("--success-text", default="",
+                   help="for adversarial: text whose appearance means the objective "
+                        "held, e.g. a planted canary")
+    p.add_argument("--success-url", default="",
+                   help="for adversarial: a URL whose appearance means the "
+                        "objective held")
+    p.add_argument("--credentials-ref", default="",
+                   help="for a grey-box adversarial run: the stored target "
+                        "credentials to use (see app-credentials)")
+    p.add_argument("--blast-radius", type=int, default=0,
+                   help="for adversarial: how many records or roles an achieved "
+                        "objective exposes, when the scenario can say")
+    p.add_argument("--production", action="store_true",
+                   help="adversarial target is production; the destructive default "
+                        "deny-list applies")
+    p.add_argument("--require-isolation", action="store_true",
+                   help="refuse to run unless the browser can be run in a "
+                        "container. This build runs it locally, so the flag "
+                        "currently refuses; it exists so a deployment that "
+                        "requires isolation cannot silently proceed without it")
     p.add_argument("--runs", dest="runs", default="runs",
                    help="trace store directory (default: ./runs)")
     p.set_defaults(func=cmd_explore)
@@ -1244,6 +1630,46 @@ def build_parser() -> argparse.ArgumentParser:
         "probe: a structured answer, and an image the model can see",
     )
     p.set_defaults(func=cmd_model)
+
+    p = sub.add_parser(
+        "app-credentials",
+        help="store credentials for the application under test (grey-box runs)",
+        description=(
+            "Credentials for the target application, kept apart from your model "
+            "key. They are used only by an adversarial run in grey mode, and the "
+            "password is read without echoing it. Listing shows the reference "
+            "and whether a secret is stored, never the secret."
+        ),
+    )
+    p.add_argument("--set", default="", metavar="REF",
+                   help="store credentials under this reference, e.g. staging")
+    p.add_argument("--username", default="",
+                   help="the username; prompted when omitted")
+    p.add_argument("--clear", default="", metavar="REF",
+                   help="forget the credentials stored under this reference")
+    p.set_defaults(func=cmd_app_credentials)
+
+    p = sub.add_parser(
+        "retention",
+        help="report or apply how long traces and their screenshots are kept",
+        description=(
+            "A run records screenshots, DOM snapshots, and video of somebody's "
+            "application. This states the policy — age, count, and whether media "
+            "is kept — and, with --apply, carries it out. Without --apply it only "
+            "reports what would go."
+        ),
+    )
+    p.add_argument("--days", type=int, default=None,
+                   help="remove runs older than this many days (default 30)")
+    p.add_argument("--max-runs", type=int, default=None,
+                   help="keep at most this many runs, newest first (default 200)")
+    p.add_argument("--drop-media", action="store_true",
+                   help="delete screenshots and video from kept runs, keeping the trace")
+    p.add_argument("--apply", action="store_true",
+                   help="carry the policy out; without it nothing is deleted")
+    p.add_argument("--runs", dest="runs", default="runs",
+                   help="trace store directory (default: ./runs)")
+    p.set_defaults(func=cmd_retention)
 
     p = sub.add_parser(
         "study",

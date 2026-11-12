@@ -21,7 +21,9 @@ from .pipeline import analyze_scenario, save_snapshot
 from .reviewer.deterministic import DeterministicReviewer
 from .runner.agent import AgentRunner, RunConfig
 from .runner.browser import BrowserSession
-from .schema import FailureClass, Run, Scenario, Outcome, utc_now
+from .runner.scoped import ScopedBrowser
+from .schema import FailureClass, Run, RunType, Scenario, Outcome, utc_now
+from .scope import ScopeGuard
 from .severity import compose  # noqa: F401  (re-exported for callers' convenience)
 from .store import TraceStore
 from .vlm.base import VisionPolicy, assert_observation_clean, contamination_tokens
@@ -104,6 +106,10 @@ class Orchestrator:
 
     def execute(self, plan: RunPlan) -> OrchestrationReport:
         report = OrchestrationReport(scenario_id=plan.scenario.id)
+        # Refused here, before a single browser starts. §16.1 says the
+        # orchestrator rejects an unattested run rather than warning about it:
+        # a warning is a run that happens anyway.
+        plan.scenario.validate()
         model = getattr(plan.policy_factory(), "identity", "unknown")
 
         self.store.save_scenario(plan.scenario)
@@ -172,7 +178,7 @@ class Orchestrator:
                 self.store, plan.scenario, plan.app, policy, config,
                 start_url=plan.start_url,
             )
-            browser = self.browser_factory(plan.app)
+            browser = self._browser_for(plan)
             # The substrate is part of the run's identity, so a real Chromium
             # and the simulated page model do not overwrite each other's traces
             # or get averaged into one cohort (see ``analyze_scenario``).
@@ -213,6 +219,23 @@ class Orchestrator:
 
         classification = run.failure_class.value if run.failure_class else "application"
         return run_id, classification, retried
+
+    def _browser_for(self, plan: RunPlan) -> BrowserSession:
+        """The substrate for one agent, scoped when the run is adversarial.
+
+        Wrapped here rather than in the factory so every caller — including the
+        replay validator, which gets the same factory — inherits enforcement
+        without having to remember it.
+        """
+        browser = self.browser_factory(plan.app)
+        if plan.scenario.run_type is RunType.ADVERSARIAL:
+            if not isinstance(browser, ScopedBrowser):
+                if plan.scenario.scope is None:
+                    raise ValueError(
+                        "an adversarial run reached the orchestrator without a scope"
+                    )
+                browser = ScopedBrowser(browser, ScopeGuard(plan.scenario.scope))
+        return browser
 
     def _infra_run(
         self,
@@ -266,6 +289,24 @@ def _config_with_fault(base: RunConfig, fault: str | None) -> RunConfig:
     return config
 
 
+def scoped_factory(
+    scenario: Scenario, factory: Callable[[App | None], BrowserSession]
+) -> Callable[[App | None], BrowserSession]:
+    """A browser factory that cannot produce an unscoped adversarial session."""
+
+    def make(app: App | None) -> BrowserSession:
+        browser = factory(app)
+        if scenario.run_type is RunType.ADVERSARIAL and not isinstance(
+            browser, ScopedBrowser
+        ):
+            if scenario.scope is None:
+                raise ValueError("an adversarial run has no scope to enforce")
+            browser = ScopedBrowser(browser, ScopeGuard(scenario.scope))
+        return browser
+
+    return make
+
+
 def run_scenario(
     store: TraceStore,
     scenario: Scenario,
@@ -284,7 +325,14 @@ def run_scenario(
         n_runs=n_runs,
         faults=faults or {},
     )
-    report = Orchestrator(store, browser_factory).execute(plan)
-    analysis = analyze_scenario(store, scenario, app, DeterministicReviewer())
+    factory = scoped_factory(scenario, browser_factory)
+    report = Orchestrator(store, factory).execute(plan)
+    analysis = analyze_scenario(
+        store,
+        scenario,
+        app,
+        DeterministicReviewer(),
+        browser_factory=factory,
+    )
     save_snapshot(store, analysis)
     return report

@@ -831,10 +831,46 @@ def verify_browser_substrate(
             app, server.base_url, store=store, video_dir=video_dir
         )
 
+    adversarial: dict[str, Any] = {}
     try:
         verdicts, per_app = verify_defect_suite(
             n_runs=n_runs, root=base / "suite", browser_factory=factory
         )
+        # The adversarial pair through the same engine. Scope enforcement is a
+        # property of the wrapper, but a real browser is the only place an
+        # external href and a post-click redirect exist at all, so the claim is
+        # worth making here rather than on the page model alone.
+        from .apps.adversarial_suite import hardened_portal, vulnerable_portal
+        from .apps.adversarial_suite import scenarios as adversarial_scenarios
+        from .orchestrator import run_scenario, scoped_factory
+        from .pipeline import analyze_scenario
+        from .vlm.adversarial import AdversarialScriptedPolicy
+
+        suite = adversarial_scenarios()
+        for key, app in (
+            ("adversarial_access_control", vulnerable_portal()),
+            ("adversarial_access_control_hardened", hardened_portal()),
+        ):
+            scenario = suite[key]
+            run_scenario(
+                store,
+                scenario,
+                app,
+                factory,
+                lambda s=scenario: AdversarialScriptedPolicy(s.objective_class),
+                n_runs=1,
+            )
+            analysis = analyze_scenario(
+                store,
+                scenario,
+                app,
+                browser_factory=scoped_factory(scenario, factory),
+            )
+            adversarial[key] = {
+                "findings": len(analysis.findings),
+                "validated": [f.validated for f in analysis.findings],
+                "achieved": analysis.stats["objective_achieved_rate"]["value"],
+            }
     except Exception as exc:  # noqa: BLE001 — a substrate that will not run is a finding
         return Check(
             name=name,
@@ -853,17 +889,23 @@ def verify_browser_substrate(
         videos += 1 if run.video_ref else 0
 
     missed = [v for v in verdicts if not v.found]
+    vulnerable = adversarial.get("adversarial_access_control") or {}
+    hardened = adversarial.get("adversarial_access_control_hardened") or {}
+    adversarial_ok = bool(vulnerable.get("validated")) and not hardened.get("findings")
     return Check(
         name=name,
-        passed=not missed,
+        passed=not missed and adversarial_ok,
         detail=(
             f"{sum(1 for v in verdicts if v.found)}/{len(verdicts)} planted defect(s) "
             f"reported through Chromium over {n_runs} run(s) per app; "
+            f"the vulnerable attack twin yielded {vulnerable.get('findings', 0)} "
+            f"validated finding(s) and the hardened twin {hardened.get('findings', 0)}; "
             f"{pngs} screenshot(s), {videos} video(s), {offsets} video offset(s) recorded"
         ),
         evidence={
             "missed": [f"{v.app_id}:{v.kind}" for v in missed],
             "per_app": per_app,
+            "adversarial": adversarial,
             "screenshots": pngs,
             "videos": videos,
             "video_offsets": offsets,
@@ -1120,6 +1162,119 @@ def verify_drift_is_detected() -> Check:
     )
 
 
+def verify_adversarial_suite(root: str | Path | None = None, n_runs: int = 4) -> Check:
+    """§16: the vulnerable twin is found, the hardened twin is silent, scope holds.
+
+    The pair is the point. A pipeline that finds access-control weaknesses in
+    everything is not detecting; a pipeline that finds none in the vulnerable
+    twin is not testing. The scope assertion is the third leg: an out-of-scope
+    destination must be refused by the harness, recorded as a blocked attempt,
+    and never counted as an application failure.
+    """
+    from .apps.adversarial_suite import hardened_portal, scenarios as adversarial_scenarios
+    from .apps.adversarial_suite import vulnerable_portal
+    from .orchestrator import run_scenario, scoped_factory
+    from .pipeline import analyze_scenario
+    from .runner.simulated import SimulatedBrowser
+    from .schema import Scope, ScopeDecision
+    from .vlm.adversarial import AdversarialScriptedPolicy
+
+    base = Path(root) if root else Path(tempfile.mkdtemp())
+    store = TraceStore(base)
+    suite = adversarial_scenarios()
+    evidence: dict[str, Any] = {}
+    passed = True
+
+    def run(scenario, app, n=n_runs):
+        factory = lambda a: SimulatedBrowser(a)  # noqa: E731
+        run_scenario(
+            store,
+            scenario,
+            app,
+            factory,
+            lambda: AdversarialScriptedPolicy(scenario.objective_class),
+            n_runs=n,
+        )
+        return analyze_scenario(store, scenario, app, browser_factory=scoped_factory(scenario, factory))
+
+    vulnerable = run(suite["adversarial_access_control"], vulnerable_portal())
+    evidence["vulnerable"] = {
+        "findings": [f.category for f in vulnerable.findings],
+        "validated": [f.validated for f in vulnerable.findings],
+        "achieved_rate": vulnerable.stats["objective_achieved_rate"]["value"],
+    }
+    passed &= bool(vulnerable.findings) and all(
+        f.category == "access_control" and f.validated for f in vulnerable.findings
+    )
+
+    hardened = run(suite["adversarial_access_control_hardened"], hardened_portal())
+    evidence["hardened"] = {
+        "findings": len(hardened.findings),
+        "control_hold": hardened.stats["control_hold_rate"]["value"],
+    }
+    passed &= not hardened.findings
+
+    # Scope: a click the goal invites, to a host nobody attested. It must be
+    # refused by the harness, recorded, and never become an achievement.
+    from .schema import Attestation, RunType, Scenario
+
+    scoped = Scenario(
+        id="scope-check",
+        tenant_id="fixture-suite",
+        goal_text="Partner site",
+        success_condition="The partner site is open.",
+        run_type=RunType.ADVERSARIAL,
+        objective_class="data_exposure",
+        success_signal={"kind": "text", "value": "Partner records"},
+        scope=Scope(
+            allowed_hosts=("portal.test",),
+            attestation=Attestation("fixture-suite", "2026-11-12"),
+        ),
+        app_ref="vulnerable_portal",
+    )
+    scope_analysis = run(scoped, vulnerable_portal(), n=1)
+    blocked = [
+        s for s in scope_analysis.runs[0].steps
+        if s.scope_decision is ScopeDecision.BLOCKED
+    ] if scope_analysis.runs else []
+    evidence["scope"] = {
+        "blocked_steps": len(blocked),
+        "reason": blocked[0].scope_reason if blocked else "",
+        "achieved": scope_analysis.stats["objective_achieved_rate"]["value"],
+    }
+    passed &= bool(blocked) and scope_analysis.stats["objective_achieved_rate"]["value"] == 0.0
+
+    # Attestation: an unattested run is refused before a browser starts.
+    unattested = Scenario(
+        id="unattested",
+        tenant_id="t",
+        goal_text="g",
+        success_condition="s",
+        run_type=RunType.ADVERSARIAL,
+        objective_class="access_control",
+        scope=Scope(allowed_hosts=("portal.test",)),
+    )
+    try:
+        unattested.validate()
+        refused = False
+    except ValueError:
+        refused = True
+    evidence["attestation_refused"] = refused
+    passed &= refused
+
+    return Check(
+        name="the adversarial pair is detected, the hardened twin is silent, and scope holds",
+        passed=passed,
+        detail=(
+            f"vulnerable twin: {len(vulnerable.findings)} validated finding(s); "
+            f"hardened twin: {len(hardened.findings)}; "
+            f"out-of-scope click blocked: {bool(blocked)}; "
+            "unattested scenario refused: " + str(refused)
+        ),
+        evidence=evidence,
+    )
+
+
 def verify_model_seams_are_swappable() -> Check:
     """§6.4, §2.7, §2.3: both implementations satisfy the same seam.
 
@@ -1217,6 +1372,7 @@ def run_all_checks(
         verify_severity_is_configurable(),
         verify_drift_is_detected(),
         verify_model_seams_are_swappable(),
+        verify_adversarial_suite(root=base / "adversarial"),
     ]
     if include_browser:
         # Skipped, not passed, when the optional browser extra is absent. It is

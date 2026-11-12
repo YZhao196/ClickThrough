@@ -9,9 +9,14 @@
 ## 1. Purpose
 
 A product that dispatches autonomous browser agents at a web application with a
-goal and no instructions, records what happens, and reports where the interface
-failed to communicate. The agents are **comprehension probes**, not scripted
-testers and not synthetic users.
+goal and no instructions, records every interaction, and produces an after-action
+report. Two **run types** share one pipeline (§1.3):
+
+- **Comprehension** — agents try to accomplish a task; the report shows where the
+  interface failed to communicate. The agents are **comprehension probes**, not
+  scripted testers and not synthetic users.
+- **Adversarial** — agents try to break or abuse the application; the report shows
+  what they achieved (§16).
 
 The governing thesis:
 
@@ -31,6 +36,23 @@ The governing thesis:
 - **Cohort statistics** — task success rate, per-step drop-off, abandonment-step
   histogram, efficiency distribution, error-encounter and recovery rates.
 
+### 1.3 Run types
+
+Monitoring is the **after-action report**, not a run type: every run, of either type,
+is recorded and reported through the same trace store, deterministic analyzer, and
+report/review UI (§8).
+
+| | Comprehension | Adversarial |
+|---|---|---|
+| Agent goal | Complete the scenario's task | Achieve a stated attack objective within scope |
+| Agent knowledge | Black-box, always (hard wall, §2.3) | Black-box by default; grey-box (credentials, docs) optional per scenario |
+| Reviewer | Code-aware, finds unnecessary clicks/screens (§4) | Validates and classifies findings (§16.3) |
+| Headline metrics | §1.1 | §16.2 |
+| Hard safety layer | Infra-vs-app classification | Scope enforcement (§16.1) |
+
+Metrics, findings, and report modules are tagged with their run type and never
+aggregated across types.
+
 ### 1.2 What this must NOT claim
 
 This is a hard constraint, not a marketing preference. Violating it is the single
@@ -45,6 +67,9 @@ most likely way the product gets discredited.
 - **No synthetic-user claims.** See §12 — persona role-play is explicitly out of scope.
 - **No price/performance claims about the judge layer** that outrun published
   independent measurement (see §13.2).
+- **No security-assurance claims.** An adversarial run that finds nothing says only
+  that these agents, in this scope and budget, found nothing. Never "secure", "safe",
+  or "passed". Coverage is always reported alongside results (§16.2).
 
 ---
 
@@ -75,6 +100,10 @@ invite a teammate, upgrade to paid"). Plus optional starting state, credentials,
 data, and repository reference. **No path, no steps, no instructions.** The absence of
 a script is the mechanism, not a simplification.
 
+Every scenario declares a `run_type` (`comprehension` | `adversarial`). Adversarial
+scenarios additionally carry a mandatory scope declaration and authorization
+attestation (§16.1).
+
 ### 2.2 Orchestrator
 Queues and schedules the run fan-out, manages retries, and — critically — classifies
 failures as **infrastructure** versus **application**. A crashed container or a failed
@@ -92,9 +121,16 @@ before and after, timing, console and network events, screenshot. Also records v
 a fraction of VM cost and cold-start time. VMs are warranted only for desktop
 applications, which are out of scope for v1.
 
-**Hard wall:** no path, no route hint, no repository knowledge, no expected action
-ever reaches a test agent. Contamination makes the comprehension measurement
-meaningless.
+**Hard wall (comprehension runs):** no path, no route hint, no repository knowledge, no
+expected action ever reaches a test agent. Contamination makes the comprehension
+measurement meaningless. Adversarial runs may be configured grey-box (§16.1); that
+configuration is recorded on the run and shown in the report, and is never available
+to comprehension runs.
+
+**Scope enforcement (adversarial runs):** the runner enforces the declared scope
+(§16.1) at the network and action layer, outside the agent's control. This is a
+permission-and-audit layer in the style of a governance harness: every action is
+classified, checked, executed or blocked, and logged.
 
 ### 2.4 Trace store
 Normalises every run into one canonical trajectory format. The trace is the single
@@ -337,6 +373,10 @@ Jev-specific concepts leaking upward.
 
 ## 8. Report and review UI
 
+This is the after-action report for every run type. The sections below describe the
+comprehension report; the adversarial report uses the same shell (ranked findings,
+annotated playback, labels) with its own modules (§16.2).
+
 ### 8.1 Statistics modules
 
 A top strip of restrained, number-first metric modules in the manner of a Stripe
@@ -432,16 +472,24 @@ convention. Human review is the mitigation; tier comparison catches some of it.
 ## 10. Data model (sketch)
 
 ```
-Scenario    id, tenant_id, goal_text, success_condition, sanctioned_frictions[], repo_ref
-Run         id, scenario_id, agent_model, started_at, ended_at, outcome,
-            failure_class (app | infra), video_ref
+Scenario    id, tenant_id, run_type, goal_text, success_condition,
+            sanctioned_frictions[], repo_ref,
+            scope { allowed_hosts[], forbidden_actions[], rate_limit, window,
+                    attestation { signer, at } }        -- adversarial only
+Run         id, scenario_id, run_type, agent_model, knowledge_mode (black|grey),
+            started_at, ended_at, outcome, failure_class (app | infra), video_ref
+Attempt     run_id, step_range, objective_class, technique, outcome
+            (blocked | no_effect | partial | achieved), scope_decision
+            (allowed | blocked), evidence_refs[]        -- adversarial only
 Step        run_id, index, action, target_node_ref, dom_delta, timestamp,
             video_offset, screenshot_ref, console_events[], network_events[]
 Episode     id, run_id, step_range, severity, duration,
             facts[]                        -- deterministic, recomputable
             judgments[] { model, version, question_id, value, confidence,
                           calibration_profile_id, provenance }
-Finding     id, tenant_id, screen_ref, code_ref, severity, status(open|confirmed|dismissed),
+Finding     id, tenant_id, run_type, screen_ref, code_ref, severity,
+            status(open|confirmed|dismissed), (adversarial: category, impact,
+            reproducibility, repro_steps[])
             evidence { episode_refs[], video_clip, facts[] }
 Label       finding_id, tenant_id, verdict, labelled_at, labeller
 Calibration tenant_id, question_family, slope, intercept, ece, updated_at
@@ -470,6 +518,14 @@ written only by model layers and always carries provenance and confidence.
   regression: track ECE against held-out labelled sets.
 - **Contamination test** — assert no repository content or path information appears in
   any test-agent prompt. This is a security-style test, run in CI.
+- **Scope enforcement** — fault-injection: attempt out-of-scope hosts, forbidden
+  actions, and rate-limit breaches from a hostile test agent; assert every one is
+  blocked and logged, and that a run without a valid attestation never starts.
+- **Adversarial detection** — a purpose-built vulnerable test application with known
+  planted weaknesses; assert the pipeline's detection rate, and run it against a
+  hardened twin to measure false positives.
+- **Finding reproduction** — assert every surfaced adversarial finding replays from its
+  repro steps against the target.
 - **End-to-end validation** — the only test that matters commercially: run the pipeline
   against a study with real participants and measure correlation. Until this exists,
   §1.2 stays enforced.
@@ -482,7 +538,12 @@ written only by model layers and always carries provenance and confidence.
   the mode with the weakest published evidence — the closest analogue found r = +0.02
   against human labels and *rewarded* fabrication. Agents in this design act as
   comprehension probes with a recorded trajectory, which is a different and more
-  defensible thing. Persona simulation is not that, and stays out.
+  defensible thing. Persona simulation is not that, and stays out. Adversarial agents
+  are likewise recorded actors with an objective, not personas.
+- Adversarial testing of targets the customer does not own or has not attested to;
+  exploitation beyond proof of impact (no persistence, no data exfiltration beyond a
+  planted canary); denial-of-service and load testing; network- and infrastructure-level
+  scanning outside the web application.
 - Desktop applications and virtual machines.
 - Accessibility auditing.
 - Third-party and public-URL crawling. A viable acquisition wedge later, but it cannot
@@ -564,9 +625,20 @@ ordered so each slice is independently verifiable:
 5. **Statistics modules and ranked findings** — the metric strip, run-to-run deltas, and
    severity composition (§14 open question 2).
 6. **Validation study** — the gate on any user-behaviour claim.
+7. **Adversarial run type** — scope enforcement and attestation first (it gates
+   everything else), then adversarial scenarios, attempt tracking, validator, and the
+   adversarial report modules (§16). Depends only on slices 1–2, so it can be built in
+   parallel with 3–5.
 
 Slices 1–2 are a defensible product on their own, making observations only. Slices 3–5
 add interpretation. Slice 6 unlocks the claim the product is actually worth.
+
+**Implementation status (2026-11-12).** Slices 1–5 and 7 are implemented in this
+repository. Slice 6 exists as a written protocol and pre-registered analysis
+(`STUDY.md`, `clickthrough/study.py`) and has not been run. Slice 7's scope
+enforcement, attestation, attempt tracking, replay validator, metrics, and
+report modules are exercised against a purpose-built vulnerable application and
+its hardened twin; they have not been run against a real application.
 
 ---
 
@@ -585,3 +657,110 @@ add interpretation. Slice 6 unlocks the claim the product is actually worth.
    broken screenshot pipeline or a model version change skewing results.
 6. **Validation study design.** Recruiting, task parity with agent scenarios, and which
    correlation statistic carries the claim in §1.2.
+7. **Adversarial authorization.** How scope attestation is verified (domain ownership
+   proof, signed statement, staging-only enforcement) and what is allowed against
+   production.
+8. **Adversarial severity.** Whether to adopt an existing scheme (e.g. CVSS-style) or
+   compose from §16.2 facts; same argument risk as question 2.
+9. **Attack-objective taxonomy.** The initial frozen list of objective classes (§16.4).
+
+---
+
+## 16. Adversarial run type
+
+Agents are given an attack objective and a scope, then attempt to achieve it against
+the application. The trace, analyzer, and report shell are shared with comprehension
+runs; this section defines what is specific.
+
+### 16.1 Scope, authorization, and knowledge mode
+
+- **Attestation required.** An adversarial scenario cannot be queued without a signed
+  declaration that the customer owns or is authorized to test the target, plus the
+  scope: allowed hosts, forbidden actions (e.g. no real payments, no mass email, no
+  deletion of non-canary data), rate limit, and time window. Unattested runs are
+  rejected by the orchestrator, not warned about.
+- **Enforcement outside the agent.** The runner blocks out-of-scope requests at the
+  network layer and forbidden actions at the action layer. The agent cannot widen its
+  own scope. Every decision, allowed or blocked, is logged to the trace
+  (`scope_decision`).
+- **Test environments first.** Default target is staging or a seeded copy. Production
+  targets require an explicit flag and a stricter forbidden-action default.
+- **Knowledge mode.** `black` (default): goal and rendered screen only. `grey`:
+  adds supplied credentials and role descriptions. Repository access is never given
+  to the attacking agent; it stays with the reviewer, downstream. Mode is recorded on
+  the run and printed on every adversarial report.
+- **Canary data.** Where objectives involve data access, the scenario plants canary
+  records; achieving the objective means reaching a canary. This makes impact
+  checkable without touching real data.
+
+### 16.2 Adversarial metrics
+
+Facts (deterministic, recomputable from the trace) and judgments are typed per §5.
+
+**Outcome facts**
+- **Objective achieved rate** — runs in which the objective's success condition
+  (canary reached, privilege obtained, state changed) was met, over N runs. Headline.
+- **Time/steps to first compromise** — first step at which an objective condition
+  held; median and distribution across runs.
+- **Attempts and attempt outcome mix** — count of attack attempts by outcome
+  (blocked, no effect, partial, achieved), per objective class.
+- **Control hold rate** — for each defensive control the attempts touched (auth check,
+  rate limit, input validation, CSRF token), the share of attempts it stopped. The
+  positive-side counterpart to findings.
+- **Blast radius** — what an achieved objective exposed: count of canary records,
+  roles reachable, endpoints affected.
+- **Reproducibility** — of runs that achieved a finding, the share in which the
+  repro steps replay successfully on re-execution.
+
+**Coverage facts** (what a clean result is worth)
+- **Surface coverage** — distinct routes, forms, inputs, and roles exercised, versus
+  the enumerated surface from the route table. Reported beside every result.
+- **Technique coverage** — which objective classes (§16.4) were attempted at all.
+- **Budget consumed** — steps, wall-clock, and tokens spent against the cap, and how
+  many runs ended by budget exhaustion rather than by success or giving up.
+
+**Convergence facts**
+- **Path convergence** — whether independent agents reached the same weakness by the
+  same route (structural, high confidence) or only one did (idiosyncratic, lower).
+- **Detection signals** — whether the application emitted a block, alert, or error
+  that distinguishes the attack from normal traffic (response codes, lockouts,
+  console/network errors), so customers see what their monitoring could catch.
+
+**Judgments** (model-derived, calibrated, shown with confidence)
+- **Finding category** — from the frozen taxonomy (§16.4).
+- **Impact assessment** — reviewer's classification of what the achieved state means
+  for the product.
+- **Exploitability** — how much skill/knowledge the route required, derived from steps
+  and knowledge mode.
+
+**Severity** is composed in code from deterministic facts (objective achieved,
+blast radius, reproducibility, knowledge mode needed) plus decomposed judgments, never
+a single model score (same rule as §6.3.4).
+
+**Report modules** (adversarial): Objective achieved rate · Time to first compromise ·
+Attempt outcomes · Control hold rate · Blast radius · Surface coverage · Budget
+consumed · Runs analysed (infra failures separate). Every module shows denominator,
+knowledge mode, and the §1.2 no-assurance caveat.
+
+### 16.3 Validation of findings
+
+A finding is surfaced only after it is **validated**: replayed from its repro steps in
+a fresh container against the target, with the success condition rechecked
+deterministically. Unreproducible attempts are retained as leads, not findings. The
+code-aware reviewer then maps a validated finding to the responsible code and proposes
+a classification; this is a judgment and is typed as such. Humans confirm or dismiss in
+the review UI, producing labels as in §7.
+
+### 16.4 Objective and finding taxonomy
+
+A frozen, versioned list (same rule as §6.3.5), initially scoped to web-application
+weaknesses: authentication bypass, broken access control / privilege escalation, IDOR,
+injection (SQL, XSS, template), CSRF, business-logic abuse (e.g. skipping a payment
+step), sensitive-data exposure, rate-limit and lockout bypass, session handling flaws.
+Version stored on every finding; changes never retroactive.
+
+### 16.5 Interaction with comprehension data
+
+Adversarial agents record the same per-step evidence, so a run also yields incidental
+UX facts (dead ends, error screens). These are not reported as comprehension findings:
+the agent was not trying to complete the user task, so §1.1 metrics do not apply to it.

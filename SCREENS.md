@@ -192,6 +192,34 @@ so the fix happens somewhere that can see the source.
 
 ---
 
+## 11. Attacks — what an adversarial run achieved
+
+**Exists** (`/run/<id>/attacks`), on an adversarial run only. §16.2 specifies
+its modules; it is the sixth tab of a run, and the other five are the
+comprehension screens above.
+
+**The question.** What did they get, what held, and how much of the surface was
+actually tried.
+
+**What it shows.** The scope the run was held to and who attested it; every
+attempt grouped from the trace, with its objective class, technique, outcome,
+scope decision, and the defensive control the application named; the coverage
+figures beside the result; and the leads — achieved or claimed attempts whose
+steps did not replay — separately, because §16.3 says a claim that does not
+reproduce is not a finding.
+
+**The one rule.** The no-assurance caveat is at the top, not in a footnote. A
+clean attack run most likely to be misread is the one that found nothing, and
+the page says what that does and does not mean before it shows the zero.
+
+**Why it is not one of the ten.** The ten answer questions about an interface
+somebody is trying to use. This one describes an agent trying to abuse it, on a
+run type that has its own attestation and scope. Folding it into the
+comprehension screens would invite exactly the cross-type aggregation §1.3
+forbids.
+
+---
+
 ## What is deliberately not here
 
 **A score.** Nine screens, no single number. A score is what gets screenshotted

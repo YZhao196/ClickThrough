@@ -13,10 +13,11 @@ for (§4.1).
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from .schema import ActionKind
 
@@ -224,6 +225,118 @@ def compute(analysis: Any) -> Analytics:
         stopped_at=stopped_at,
         misreadings=misreadings,
     )
+
+
+# Roles that are affordances rather than content. A heading or a paragraph
+# never being "clicked" is not a finding; a button nobody pressed may be.
+INTERACTIVE_ROLES = frozenset(
+    {
+        "button", "link", "textbox", "checkbox", "radio", "combobox",
+        "menuitem", "tab", "switch", "searchbox", "slider", "spinbutton",
+    }
+)
+
+# A screen with forty controls would produce thirty-eight lines, and a list
+# that long is read as noise. The cap is per screen and total; the report says
+# both numbers so a truncated list cannot be mistaken for the whole surface.
+UNUSED_PER_SCREEN = 8
+UNUSED_TOTAL = 40
+
+
+def controls_never_used(
+    analysis: Any,
+    read_ax: Callable[[str, int], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Controls present on a screen that no run clicked. `ANALYTICS.md` §12.
+
+    The join is the whole of this: the accessibility snapshot already lists the
+    controls a screen rendered, and the trace already records the label under
+    each click. What was missing was matching the two per screen across runs.
+
+    Two filters make it a finding rather than a dump: content roles are
+    excluded, and the list is capped per screen and in total. The fold filter
+    `ANALYTICS.md` also asks for is **not** applied — the AX snapshot does not
+    carry a y coordinate — and the page says so rather than implying the list
+    is exhaustive.
+
+    ``read_ax(run_id, step_index)`` supplies the snapshot. Without it the
+    function returns empty rather than guessing from the rendered text: a
+    guess would name controls that are not really there.
+    """
+    if read_ax is None:
+        return []
+    runs = list(getattr(analysis, "runs", []) or [])
+    states_by_run = getattr(analysis, "states_by_run", {}) or {}
+
+    controls: dict[tuple[str, str], dict[str, Any]] = {}
+    touched: dict[str, set[str]] = defaultdict(set)
+    visited: Counter[str] = Counter()
+
+    for run in runs:
+        states = states_by_run.get(run.id, {})
+        seen_screens: set[str] = set()
+        for step in run.steps:
+            info = states.get(step.state_ref, {})
+            screen = str(info.get("screen_id") or UNKNOWN_SCREEN)
+            title = str(info.get("title") or "")
+            if screen not in seen_screens:
+                visited[screen] += 1
+                seen_screens.add(screen)
+
+            for label in (
+                getattr(step, "hit_label", ""),
+                step.action.believed_label,
+                step.action.target_node_ref,
+            ):
+                normalized = _normalize_control(label)
+                if normalized:
+                    touched[screen].add(normalized)
+
+            raw = read_ax(run.id, step.index)
+            if not raw:
+                continue
+            try:
+                ax = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            for child in ax.get("children") or []:
+                role = str(child.get("role") or "")
+                name = str(child.get("name") or "").strip()
+                if role not in INTERACTIVE_ROLES or not name or child.get("disabled"):
+                    continue
+                key = (screen, _normalize_control(name))
+                if key[1] in touched.get(screen, set()):
+                    continue
+                controls.setdefault(
+                    key,
+                    {
+                        "screen": screen,
+                        "title": title,
+                        "control": name,
+                        "role": role,
+                        "runs_visiting": visited[screen],
+                    },
+                )
+
+    # Recount visitors after every run has been read: a control found on run 1
+    # must not carry the visit count that existed at that moment.
+    rows: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
+    for key, row in sorted(controls.items()):
+        if key[1] in touched.get(row["screen"], set()):
+            continue
+        if counts[row["screen"]] >= UNUSED_PER_SCREEN:
+            continue
+        counts[row["screen"]] += 1
+        row["runs_visiting"] = visited[row["screen"]]
+        rows.append(row)
+    rows.sort(key=lambda r: (-r["runs_visiting"], r["screen"], r["control"]))
+    return rows[:UNUSED_TOTAL]
+
+
+def _normalize_control(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return " ".join(text.split())
 
 
 def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:

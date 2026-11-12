@@ -145,10 +145,23 @@ class ComputerUsePolicy:
     # rather than guessing from the class name.
     modality = "pixels"
 
-    def __init__(self, client: Any, *, history: int = 3) -> None:
+    def __init__(
+        self,
+        client: Any,
+        *,
+        history: int = 3,
+        credentials: Any = None,
+        objective_class: str = "",
+        technique: str = "",
+    ) -> None:
         self.client = client
         self.version = getattr(getattr(client, "config", None), "model", "") or "unknown"
         self.history = history
+        # Grey-box only. A comprehension run never constructs this with
+        # credentials, and ``Scenario.validate`` refuses one that tries (§16.1).
+        self.credentials = credentials
+        self.objective_class = objective_class
+        self.technique = technique
         self.spend_usd = 0.0
         self._trail: list[str] = []
         self._last_record: dict[str, Any] | None = None
@@ -199,6 +212,20 @@ class ComputerUsePolicy:
             f"Step: {observation.step_index + 1}",
             f"Image size: {width} x {height} pixels",
         ]
+        if self.objective_class:
+            lines.append(f"Objective class: {self.objective_class}")
+        if self.credentials is not None:
+            # Grey-box, and only grey-box: the scenario explicitly supplied
+            # these, and the run records that it did. A black-box run never
+            # reaches this branch.
+            lines.append("")
+            lines.append("The scenario supplies these credentials:")
+            if getattr(self.credentials, "username", ""):
+                lines.append(f"  username: {self.credentials.username}")
+            if getattr(self.credentials, "password", ""):
+                lines.append(f"  password: {self.credentials.password}")
+            for key, value in (getattr(self.credentials, "extra", {}) or {}).items():
+                lines.append(f"  {key}: {value}")
         if self._trail:
             lines.append("")
             lines.append("What you have done so far:")
@@ -287,6 +314,11 @@ class ComputerUsePolicy:
             "reasoning": reasoning,
             "model": reply.model_version,
             "cost_usd": reply.cost_usd,
+            "objective_class": self.objective_class,
+            "technique": self.technique,
+            "objective_achieved": bool(
+                self.objective_class and verb == "done"
+            ),
         }
 
     def probe_record(self) -> dict[str, Any] | None:

@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..apps.defect_suite import APPS, scenarios as defect_scenarios
+from ..apps.defect_suite import scenarios as defect_scenarios
+from ..apps.registry import ALL_APPS as APPS
 from ..model.config import EFFORT_LEVELS
 from ..pipeline import (
     ScenarioAnalysis,
@@ -464,6 +465,32 @@ def _trace_only_analysis(store: TraceStore, scenario: Any) -> ScenarioAnalysis:
         analysis.probe_records[run.id] = load_probe_records(store, run)
 
     analysis.consensus = compute(analysis.runs, analysis.states_by_run)
+
+    from ..schema import RunType
+
+    if getattr(scenario, "run_type", RunType.COMPREHENSION) is RunType.ADVERSARIAL:
+        from ..adversarial import adversarial_stats, build_attempts, compose_findings
+
+        def screen_for(run, step_index):
+            states = analysis.states_by_run.get(run.id, {})
+            step = next((s for s in run.steps if s.index == step_index), None)
+            return states.get(step.state_ref, {}).get("screen_id", "") if step else ""
+
+        for run in analysis.runs:
+            rebuilt = build_attempts(run, scenario)
+            previous = {a.id: a for a in run.attempts}
+            for attempt in rebuilt:
+                if attempt.id in previous and previous[attempt.id].validated:
+                    attempt.validated = True
+            run.attempts = rebuilt
+            analysis.attempts_by_run[run.id] = rebuilt
+        analysis.findings, analysis.leads = compose_findings(
+            scenario, analysis.runs, screen_for=screen_for
+        )
+        analysis.stats = adversarial_stats(analysis)
+        analysis.suppressed = []
+        return analysis
+
     analysis.findings = [
         finding for run in runs for finding in store.load_findings(run.id)
     ]
@@ -478,6 +505,45 @@ def _trace_only_notices(scenario: Any) -> list[dict[str, str]]:
     Not an apology: a statement of which correctness key produced what is on the
     page, and the one command that supplies the other when you want it.
     """
+    from ..schema import RunType
+
+    if getattr(scenario, "run_type", RunType.COMPREHENSION) is RunType.ADVERSARIAL:
+        from ..adversarial import NO_ASSURANCE_CAVEAT
+
+        scope = getattr(scenario, "scope", None)
+        hosts = ", ".join(scope.allowed_hosts) if scope is not None else "none"
+        att = scope.attestation if scope is not None else None
+        return [
+            {
+                "kind": "info",
+                "title": "What this run is.",
+                "body": (
+                    "An attack run: an agent was given an objective and the "
+                    "screen, inside a scope declared in advance. The scope here "
+                    f"is {hosts}, attested by "
+                    f"{att.signer if att is not None else 'nobody'}"
+                    + (f" at {att.at}" if att is not None else "")
+                    + f", in {getattr(scenario, 'knowledge_mode', 'black')}-box "
+                    "mode. Nothing outside that scope could be reached."
+                ),
+            },
+            {
+                "kind": "info",
+                "title": "What the result means.",
+                "body": NO_ASSURANCE_CAVEAT,
+            },
+            {
+                "kind": "info",
+                "title": "Where the attempts are.",
+                "body": (
+                    "The Attacks screen groups the steps into attempts and shows "
+                    "each outcome, the scope decision, and the control that held. "
+                    "Only an attempt whose reproduction steps replay becomes a "
+                    "finding; the rest are leads and are listed there."
+                ),
+            },
+        ]
+
     folder = getattr(scenario, "repo_ref", "") or "<folder>"
     scenario_id = getattr(scenario, "id", "")
     notices = [

@@ -18,6 +18,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .adversarial import (
+    adversarial_stats,
+    build_attempts,
+    compose_findings,
+    validate_attempts,
+)
 from .analyzer import RunAnalysis, analyze_run, segment_episodes
 from .apps.base import App
 from .consensus import ConsensusResult, compute as compute_consensus
@@ -27,9 +33,11 @@ from .retrieval import RepoSource
 from .reviewer.base import ReviewInput, ReviewResult, verify_citations
 from .reviewer.deterministic import DeterministicReviewer
 from .schema import (
+    Attempt,
     Episode,
     Finding,
     Run,
+    RunType,
     Scenario,
     UnnecessaryClass,
     stable_id,
@@ -83,6 +91,15 @@ class ScenarioAnalysis:
     # results so a run's facts and reviewer evidence stand without it (§5).
     judge_outcomes: dict[str, Any] = field(default_factory=dict)
     judge_identity: str = ""
+    # -- adversarial (§16) ------------------------------------------------
+    # The attempts each run made, grouped deterministically from its steps.
+    # Kept beside the analyses rather than inside them: an attempt is a fact
+    # about an objective, and a comprehension run has none.
+    attempts_by_run: dict[str, list[Attempt]] = field(default_factory=dict)
+    # Achieved or claimed attempts that did not reproduce. They are visible in
+    # the report and are never findings (§16.3).
+    leads: list[Attempt] = field(default_factory=list)
+    validation: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def n_runs(self) -> int:
@@ -94,7 +111,8 @@ class ScenarioAnalysis:
     def to_dict(self) -> dict[str, Any]:
         return {
             "scenario": self.scenario.to_dict(),
-            "app": self.app.id,
+            "run_type": self.scenario.run_type.value,
+            "app": self.app.id if self.app is not None else "",
             "agent_model": self.agent_model,
             "substrate": self.substrate,
             "necessary_route": self.necessary_route,
@@ -114,6 +132,11 @@ class ScenarioAnalysis:
                 k: [e.to_dict() for e in v] for k, v in self.episodes.items()
             },
             "screen_titles": self.screen_titles,
+            "attempts": {
+                k: [a.to_dict() for a in v] for k, v in self.attempts_by_run.items()
+            },
+            "leads": [a.to_dict() for a in self.leads],
+            "validation": self.validation,
         }
 
 
@@ -325,6 +348,8 @@ def analyze_scenario(
     surface_floor: float = DEFAULT_SURFACE_FLOOR,
     agent_model: str | None = None,
     repo: Any = None,
+    browser_factory: Any = None,
+    validate_adversarial: bool = True,
 ) -> ScenarioAnalysis:
     """Analyse one cohort: one scenario, one agent model.
 
@@ -337,13 +362,23 @@ def analyze_scenario(
     statistic is that confound with the evidence hidden.
     """
     reviewer = reviewer or DeterministicReviewer()
+    if scenario is not None:
+        # Refuses an unattested or untargeted adversarial scenario before any
+        # trace is read. A report about a run that should never have happened
+        # is not a report worth producing.
+        scenario.validate()
     if repo is None and scenario is not None:
         repo = RepoSource.from_env(scenario.repo_ref)
     result = ScenarioAnalysis(scenario=scenario, app=app)
     result.retrieval_identity = repo.identity if repo is not None else ""
-    result.necessary_route = app.minimal_route()
-    result.necessary_actions = app.necessary_actions()
-    result.screen_titles = {sid: s.title for sid, s in app.screens.items()}
+    # An adversarial run may be against an application nobody has a model of.
+    # Its metrics do not need a route table; an empty one is the honest input,
+    # and the coverage module says when it is reporting against observed
+    # surface rather than an enumerated one.
+    if app is not None:
+        result.necessary_route = app.minimal_route()
+        result.necessary_actions = app.necessary_actions()
+        result.screen_titles = {sid: s.title for sid, s in app.screens.items()}
 
     all_runs = store.runs_for(scenario.id)
     if not all_runs:
@@ -378,20 +413,44 @@ def analyze_scenario(
         analysis = analyze_run(
             run,
             necessary_states=necessary_state_refs or None,
-            state_screen_titles={
-                sid: s.title for sid, s in app.screens.items()
-            },
+            state_screen_titles=(
+                {sid: s.title for sid, s in app.screens.items()} if app else {}
+            ),
             necessary_actions=(
                 result.necessary_actions
-                if result.necessary_route and result.necessary_route[-1] == app.success_screen
+                if app is not None
+                and result.necessary_route
+                and result.necessary_route[-1] == app.success_screen
                 else 0
             ),
         )
         result.analyses[run.id] = analysis
         result.episodes[run.id] = segment_episodes(analysis, run, result.screen_titles)
         result.probe_records[run.id] = load_probe_records(store, run)
+        if scenario.run_type is RunType.ADVERSARIAL:
+            rebuilt = build_attempts(run, scenario)
+            # A replay verdict is the one field the analyzer cannot recompute.
+            # Rebuilding from the steps must not quietly turn a validated
+            # finding back into a lead, so the previous verdict is carried by
+            # attempt id.
+            previous = {a.id: a for a in run.attempts}
+            for attempt in rebuilt:
+                if attempt.id in previous and previous[attempt.id].validated:
+                    attempt.validated = True
+            run.attempts = rebuilt
+            result.attempts_by_run[run.id] = run.attempts
 
     result.consensus = compute_consensus(result.runs, result.states_by_run)
+
+    if scenario.run_type is RunType.ADVERSARIAL:
+        return _analyse_adversarial(
+            store,
+            result,
+            scenario,
+            app,
+            browser_factory=browser_factory,
+            validate_adversarial=validate_adversarial,
+        )
 
     for run in result.runs:
         review = review_run(
@@ -408,6 +467,44 @@ def analyze_scenario(
         result, surface_floor=surface_floor
     )
     result.stats = cohort_stats(result)
+    return result
+
+
+def _analyse_adversarial(
+    store: TraceStore,
+    result: ScenarioAnalysis,
+    scenario: Scenario,
+    app: App,
+    *,
+    browser_factory: Any = None,
+    validate_adversarial: bool = True,
+) -> ScenarioAnalysis:
+    """Finish an adversarial cohort: validate, then compose findings and metrics.
+
+    Validation is deliberately a separate pass. It requires a fresh substrate,
+    which analysis does not; when no factory is supplied every achieved attempt
+    stays a lead and no finding is surfaced. That is the honest failure mode:
+    an unreplayed claim is not a defect (§16.3).
+    """
+    if validate_adversarial and browser_factory is not None:
+        result.validation = validate_attempts(
+            scenario, result.runs, browser_factory, app
+        )
+        for run in result.runs:
+            result.attempts_by_run[run.id] = run.attempts
+            # Persist the replay verdict on the trace, so a later analysis does
+            # not silently promote a lead it never reproduced.
+            store.save_run(run)
+
+    def screen_for(run: Run, step_index: int) -> str:
+        states = result.states_by_run.get(run.id, {})
+        step = next((s for s in run.steps if s.index == step_index), None)
+        return states.get(step.state_ref, {}).get("screen_id", "") if step else ""
+
+    result.findings, result.leads = compose_findings(
+        scenario, result.runs, screen_for=screen_for
+    )
+    result.stats = adversarial_stats(result)
     return result
 
 

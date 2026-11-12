@@ -1,8 +1,9 @@
 # What is worth measuring about an interface
 
-Written 2026-09-30, after the tool had been pointed at real applications. This
-is the reasoning for the analytics the product computes, including the ones it
-does not yet compute and why.
+Written 2026-09-30, after the tool had been pointed at real applications, and
+updated 2026-11-12 when the twelfth measurement landed. This is the reasoning
+for the analytics the product computes, including the ones it deliberately does
+not compute and why.
 
 The question behind all of them: **somebody has built a page, and wants to know
 what is wrong with it.** They are not asking for a score. They are asking where
@@ -164,7 +165,7 @@ reading — so `_same_label` accepts either label containing the other. And an
 absent reading is not a disagreement: a substrate that records no label is
 scored as silent, not as wrong.
 
-## The one that is now computable and is not computed
+## The one that needed a filter, and now has one
 
 ### 12. Controls nobody touched
 
@@ -173,22 +174,25 @@ scored as silent, not as wrong.
 **Why it matters.** An affordance nobody used is either invisible, or not
 believed to be interactive, and both are defects worth knowing about.
 
-**What is missing.** Nothing to record — item 11 supplies the hit label, and
-the rendered page's controls are already captured per step in the accessibility
-snapshot. What is missing is the join: matching a per-step accessibility
-snapshot's controls against the labels hit on that screen across every run, and
-reporting the ones never pressed. It is deliberately not in this version,
-because on a screen with forty controls it produces thirty-eight lines, and a
-list that long is read as noise rather than as a finding. It needs a filter —
-only controls above the fold, only controls that look interactive — before it
-earns a place on the page.
+**How.** Item 11 supplies the hit label, and the accessibility snapshot already
+lists the controls the screen rendered. The join matches those controls against
+every label hit on that screen across every run and reports the ones never
+pressed. `clickthrough/analytics.py:controls_never_used` is the join; the page
+is rendered beside the other measurements.
+
+**What keeps it from being noise.** Only interactive roles are included, and
+the list is capped per screen and in total. The fold filter this note originally
+asked for is **not** applied, because the accessibility snapshot carries no y
+coordinate; the page says so rather than implying the list is exhaustive. A
+control below the fold is included, and a reader deciding what to fix should
+scroll before concluding a control is invisible.
 
 ---
 
 ## Where these appear
 
-The ten above and item 11 are rendered, worst screen first, in the **Where to
-look** section of a run's page — `clickthrough/report/html.py:_analytics_html`,
+The ten above, item 11, and the controls-nobody-touched list are rendered in the
+**Where to look** section of a run's page — `clickthrough/report/html.py:_analytics_html`,
 computed by `clickthrough/report/data.py:_analytics`. Every rate is shown beside
 the count it was taken over, and a screen with fewer than `MIN_STEPS_TO_RANK`
 steps is reported in the same table and marked unranked rather than given a

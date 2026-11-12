@@ -17,12 +17,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..analytics import MIN_STEPS_TO_RANK, compute as compute_analytics
+from ..adversarial import (
+    ATTACK_OBJECTIVES,
+    NO_ASSURANCE_CAVEAT,
+    TAXONOMY_VERSION,
+    leads_payload,
+    objective_label,
+)
+from ..analytics import (
+    MIN_STEPS_TO_RANK,
+    controls_never_used,
+    compute as compute_analytics,
+)
 from ..consensus import screen_sequence
 from ..drift import detect as detect_drift
 from ..drift import probe_of_analysis, probe_of_snapshot
 from ..pipeline import ScenarioAnalysis, previous_stats
-from ..schema import FactKind, Finding, stable_id
+from ..schema import FactKind, Finding, RunType, stable_id
 from ..severity import tier_label
 
 # How an outcome reads to a person. `goal_reached` is a token for a program to
@@ -87,8 +98,73 @@ MODULE_FORMAT = {
 }
 
 
+ADVERSARIAL_MODULE_ORDER = [
+    "objective_achieved_rate",
+    "time_to_first_compromise",
+    "attempt_outcomes",
+    "control_hold_rate",
+    "reproducibility",
+    "surface_coverage",
+    "technique_coverage",
+    "blast_radius",
+    "path_convergence",
+    "detection_signals",
+    "budget_consumed",
+    "runs_analysed",
+]
+
+ADVERSARIAL_MODULE_LABELS = {
+    "objective_achieved_rate": "Objective achieved rate",
+    "time_to_first_compromise": "Steps to first compromise",
+    "attempt_outcomes": "Attempts achieved",
+    "control_hold_rate": "Control hold rate",
+    "reproducibility": "Reproducibility",
+    "surface_coverage": "Surface coverage",
+    "technique_coverage": "Technique coverage",
+    "blast_radius": "Blast radius",
+    "path_convergence": "Path convergence",
+    "detection_signals": "Detection signals",
+    "budget_consumed": "Steps consumed",
+    "runs_analysed": "Runs analysed",
+}
+
+ADVERSARIAL_MODULE_FORMAT = {
+    "objective_achieved_rate": "percent",
+    "time_to_first_compromise": "number",
+    "attempt_outcomes": "number",
+    "control_hold_rate": "percent",
+    "reproducibility": "percent",
+    "surface_coverage": "percent",
+    "technique_coverage": "percent",
+    "blast_radius": "number",
+    "path_convergence": "percent",
+    "detection_signals": "percent",
+    "budget_consumed": "number",
+    "runs_analysed": "number",
+}
+
+# What each denominator counts. A run is not the unit for every module, and a
+# page that says "4 of 4 runs" under an attempt count has stated a denominator
+# that is not the one the figure was taken over.
+ADVERSARIAL_DENOMINATOR = {
+    "objective_achieved_rate": "runs",
+    "time_to_first_compromise": "achieved runs",
+    "attempt_outcomes": "attempts",
+    "control_hold_rate": "control encounters",
+    "reproducibility": "achieved attempts",
+    "surface_coverage": "enumerated routes",
+    "technique_coverage": "objective classes",
+    "blast_radius": "achieved runs",
+    "path_convergence": "achieved attempts",
+    "detection_signals": "steps",
+    "budget_consumed": "runs",
+    "runs_analysed": "runs",
+}
+
+
 def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]:
     """Everything the review UI needs, in one blob."""
+    adversarial = analysis.scenario.run_type is RunType.ADVERSARIAL
     # Detected where the delta is about to be computed, because that is the
     # claim drift corrupts: §8.1's deploy-regression view is only a release
     # signal if the same probe produced both batches (§15 q5). Absent from the
@@ -119,10 +195,28 @@ def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]
                 {"screen": sf.screen_ref, "description": sf.description}
                 for sf in analysis.scenario.sanctioned_frictions
             ],
+            "run_type": analysis.scenario.run_type.value,
+            "knowledge_mode": analysis.scenario.knowledge_mode.value,
+            "objective_class": analysis.scenario.objective_class,
+            "objective_label": objective_label(analysis.scenario.objective_class),
+            "success_signal": analysis.scenario.success_signal,
+            "scope": (
+                analysis.scenario.scope.to_dict()
+                if analysis.scenario.scope is not None
+                else None
+            ),
         },
-        "caveat": AGENT_CAVEAT,
-        "analytics": _analytics(analysis),
-        "modules": _modules(store, analysis),
+        "caveat": NO_ASSURANCE_CAVEAT if adversarial else AGENT_CAVEAT,
+        # The comprehension analytics answer "which screen do I open first".
+        # An attack run has a different first question — "what did they get" —
+        # and the modules below answer it. Computing the comprehension table
+        # for an attack run would rank screens by a goal the agent was not
+        # pursuing (§1.3).
+        "analytics": {} if adversarial else _analytics(analysis, store),
+        "modules": (
+            _adversarial_modules(analysis) if adversarial else _modules(store, analysis)
+        ),
+        "adversarial": _adversarial_blob(analysis) if adversarial else None,
         "findings": [_finding(f, analysis) for f in analysis.findings],
         "suppressed": [
             {
@@ -176,7 +270,7 @@ def report_data(store: TraceStore, analysis: ScenarioAnalysis) -> dict[str, Any]
 SURFACE_FLOOR = 0.2
 
 
-def _analytics(analysis: ScenarioAnalysis) -> dict[str, Any]:
+def _analytics(analysis: ScenarioAnalysis, store: TraceStore) -> dict[str, Any]:
     """Where to look first, computed here and rendered by :func:`_analytics_html`.
 
     Serialised to plain dictionaries so the standalone report and the served page
@@ -225,6 +319,104 @@ def _analytics(analysis: ScenarioAnalysis) -> dict[str, Any]:
         "first_wrong_turn": measured.first_wrong_turn,
         "stopped_at": measured.stopped_at,
         "misreadings": measured.misreadings,
+        # §12 of ANALYTICS.md: the join that was previously missing. The page
+        # says the fold filter is not applied, because the AX snapshot carries
+        # no y coordinate and claiming otherwise would make the list look
+        # exhaustive when it is only interactive-and-named.
+        "unused_controls": controls_never_used(
+            analysis,
+            read_ax=lambda run_id, index: store.read_artifact(
+                f"{run_id}/steps/{index:04d}.ax.json", ""
+            ),
+        ),
+    }
+
+
+def _adversarial_modules(analysis: ScenarioAnalysis) -> list[dict[str, Any]]:
+    """The attack-run modules, in the order a reader should meet them.
+
+    Deliberately the same shape as the comprehension strip so the page renders
+    them with the same component: every figure carries its denominator, its
+    provenance, and the caveat. The claim they support is different, and the
+    caveat is what says so.
+    """
+    out: list[dict[str, Any]] = []
+    for key in ADVERSARIAL_MODULE_ORDER:
+        stats = analysis.stats.get(key)
+        if not stats:
+            continue
+        value = stats.get("value")
+        out.append(
+            {
+                "key": key,
+                "label": ADVERSARIAL_MODULE_LABELS[key],
+                "value": value,
+                "format": ADVERSARIAL_MODULE_FORMAT[key],
+                "delta": None,
+                "history": [value] if value is not None else [],
+                "provenance": stats.get("provenance", "deterministic"),
+                "denominator": stats.get("denominator"),
+                "denominator_label": ADVERSARIAL_DENOMINATOR.get(key, "runs"),
+                "numerator": stats.get("numerator"),
+                "also": _adversarial_also(stats),
+                "description": stats.get("description", ""),
+                "per_screen": None,
+            }
+        )
+    return out
+
+
+def _adversarial_also(stats: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    counts = stats.get("counts")
+    if isinstance(counts, dict):
+        out.extend(f"{k.replace('_', ' ')}: {v}" for k, v in counts.items())
+    for control, info in (stats.get("per_control") or {}).items():
+        out.append(
+            f"{control}: stopped {info.get('held', 0)} of {info.get('touched', 0)}"
+        )
+    if stats.get("wall_clock") is not None:
+        out.append(f"wall clock: {stats['wall_clock']}s")
+    if stats.get("tokens"):
+        out.append(f"tokens: {stats['tokens']}")
+    if "spend_usd" in stats:
+        if stats["spend_usd"] is None:
+            out.append("cost unknown — no price for the model (§4.5)")
+        else:
+            out.append(f"spend: ${stats['spend_usd']:.4f}")
+    if stats.get("budget_exhausted_runs") is not None:
+        out.append(f"budget exhausted: {stats['budget_exhausted_runs']}")
+    if stats.get("attempted"):
+        out.append("attempted: " + ", ".join(stats["attempted"]))
+    if stats.get("routes"):
+        out.append(f"routes exercised: {len(stats['routes'])}")
+    if stats.get("distribution"):
+        shown = ", ".join(str(x) for x in stats["distribution"][:8])
+        out.append(f"step numbers: {shown}")
+    return out
+
+
+def _adversarial_blob(analysis: ScenarioAnalysis) -> dict[str, Any]:
+    scenario = analysis.scenario
+    attempts = [
+        {
+            **attempt.to_dict(),
+            "objective_label": objective_label(attempt.objective_class),
+        }
+        for run in analysis.runs
+        for attempt in run.attempts
+    ]
+    return {
+        "taxonomy_version": TAXONOMY_VERSION,
+        "objective_class": scenario.objective_class,
+        "objective_label": objective_label(scenario.objective_class),
+        "knowledge_mode": scenario.knowledge_mode.value,
+        "caveat": NO_ASSURANCE_CAVEAT,
+        "scope": scenario.scope.to_dict() if scenario.scope is not None else None,
+        "attempts": attempts,
+        "leads": leads_payload(analysis.leads, analysis.runs),
+        "objectives_taxonomy": dict(ATTACK_OBJECTIVES),
+        "validation": analysis.validation,
     }
 
 
@@ -370,6 +562,16 @@ def _finding(f: Finding, analysis: ScenarioAnalysis) -> dict[str, Any]:
         "recurrence": {"observed": f.recurrence[0], "of": f.recurrence[1]},
         "is_structural": f.is_structural,
         "support": f.support,
+        "run_type": f.run_type.value,
+        "category": f.category,
+        "category_label": objective_label(f.category) if f.category else "",
+        "objective_class": f.objective_class,
+        "impact": f.impact,
+        "reproducibility": round(f.reproducibility, 4),
+        "validated": f.validated,
+        "repro_steps": f.repro_steps,
+        "knowledge_mode": f.knowledge_mode.value,
+        "control": f.control,
         "evidence": evidence,
         "facts": [
             {

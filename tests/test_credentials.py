@@ -573,5 +573,79 @@ class TestTheKeyReachesTheWire(unittest.TestCase):
             self.assertIn("authentication", str(ctx.exception).lower())
 
 
+class TargetCredentialsAreSeparateAndNeverShown(unittest.TestCase):
+    """The application's credentials, distinct from this tool's model key."""
+
+    def test_round_trip_and_the_secret_is_not_in_the_file(self) -> None:
+        with sandbox():
+            cred = credentials.AppCredential(
+                ref="staging", username="tester@example.test", password=SECRET
+            )
+            path = credentials.save_app_credentials(cred)
+            self.assertTrue(path.exists())
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn(SECRET, raw)
+
+            loaded = credentials.load_app_credentials("staging")
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.username, "tester@example.test")
+            self.assertEqual(loaded.password, SECRET)
+
+    def test_listing_names_the_reference_and_never_the_password(self) -> None:
+        with sandbox():
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="prod", username="u", password=SECRET)
+            )
+            rows = credentials.list_app_credentials()
+            self.assertEqual(rows[0]["ref"], "prod")
+            self.assertEqual(rows[0]["username"], "u")
+            self.assertTrue(rows[0]["has_password"])
+            self.assertNotIn("password", rows[0])
+            self.assertNotIn(SECRET, json.dumps(rows))
+
+    def test_references_are_isolated(self) -> None:
+        with sandbox():
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="one", password="first")
+            )
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="two", password="second")
+            )
+            self.assertEqual(credentials.load_app_credentials("one").password, "first")
+            self.assertEqual(credentials.load_app_credentials("two").password, "second")
+
+    def test_clear_removes_only_that_reference(self) -> None:
+        with sandbox():
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="one", password="first")
+            )
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="two", password="second")
+            )
+            self.assertTrue(credentials.clear_app_credentials("one"))
+            self.assertIsNone(credentials.load_app_credentials("one"))
+            self.assertIsNotNone(credentials.load_app_credentials("two"))
+            self.assertFalse(credentials.clear_app_credentials("missing"))
+
+    def test_clearing_the_target_does_not_touch_the_model_key(self) -> None:
+        with sandbox():
+            credentials.save(StoredCredentials(api_key=SECRET))
+            credentials.save_app_credentials(
+                credentials.AppCredential(ref="one", password="first")
+            )
+            credentials.clear_app_credentials("one")
+            self.assertEqual(credentials.load().api_key, SECRET)
+
+    def test_a_comprehension_scenario_cannot_carry_target_credentials(self) -> None:
+        from clickthrough.schema import Scenario
+
+        scenario = Scenario(
+            id="c", tenant_id="t", goal_text="g", success_condition="s",
+            credentials_ref="staging",
+        )
+        with self.assertRaises(ValueError):
+            scenario.validate()
+
+
 if __name__ == "__main__":
     unittest.main()

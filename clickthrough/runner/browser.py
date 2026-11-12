@@ -31,6 +31,10 @@ class ActionResult:
     # and counting it as either would report our own guard as the interface
     # failing (§2.2, `safety.py`).
     refused: str = ""
+    # The defensive control that stopped this action, when the application
+    # named one (401/403/429, a validation error, a lockout). Empty when
+    # nothing stopped it. §16.2's control-hold rate is built on this.
+    control: str = ""
     added: int = 0
     removed: int = 0
     changed: int = 0

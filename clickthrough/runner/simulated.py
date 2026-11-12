@@ -53,6 +53,61 @@ class SimulatedBrowser:
         self._last_visible: list[str] = []
         self.screenshots: dict[str, str] = {}
         self.started = False
+        self._last_scope: dict[str, str] | None = None
+        self._last_control = ""
+
+    # -- scope hooks ------------------------------------------------------
+
+    def destination_of(self, node_ref: str) -> str:
+        """Where a control would go, for the scope layer to classify.
+
+        Returns the destination *route*, which may be a path or a full URL. A
+        fixture that models an out-of-scope link gives it an absolute URL; the
+        simulated page model follows routes verbatim, so the scope check has
+        something real to refuse before the navigation happens.
+        """
+        node, visible = self._resolve(node_ref)
+        if node is None or not visible:
+            return ""
+        if node.navigates_to:
+            return node.navigates_to
+        if node.submits_form:
+            return self.app._form_destination(node) or ""
+        return ""
+
+    def label_of(self, node_ref: str) -> str:
+        node, visible = self._resolve(node_ref)
+        return node.label if node is not None and visible else ""
+
+    def label_at(self, x: int, y: int) -> str:
+        visible = self.observe().visible_nodes
+        if not visible:
+            return ""
+        page_y = y + self.scroll_pos
+        nearest = min(visible, key=lambda n: abs(n.y - page_y))
+        return nearest.label if abs(nearest.y - page_y) <= 24 else ""
+
+    def destination_at(self, x: int, y: int) -> str:
+        visible = self.observe().visible_nodes
+        if not visible:
+            return ""
+        page_y = y + self.scroll_pos
+        nearest = min(visible, key=lambda n: abs(n.y - page_y))
+        if abs(nearest.y - page_y) > 24:
+            return ""
+        return self.destination_of(nearest.ref)
+
+    def last_scope(self) -> dict[str, str] | None:
+        return self._last_scope
+
+    def set_last_scope(self, decision: str, reason: str) -> None:
+        self._last_scope = {"decision": decision, "reason": reason}
+
+    def last_control(self) -> str:
+        return self._last_control
+
+    def set_last_control(self, control: str) -> None:
+        self._last_control = control
 
     # -- lifecycle --------------------------------------------------------
 
@@ -107,6 +162,7 @@ class SimulatedBrowser:
     def click(self, node_ref: str) -> ActionResult:
         node, visible = self._resolve(node_ref)
         before = self.observe()
+        self._last_control = ""
 
         if node is not None and visible:
             refusal = self._guarded(node.label, node.ref)
@@ -151,14 +207,17 @@ class SimulatedBrowser:
             return self._delta(before, changed=1, changed_nodes=(node.ref,))
 
         if node.produces_error:
+            self._last_control = node.defense or ""
+            status = _status_for(node.defense)
             return ActionResult(
                 ok=False,
                 error=node.produces_error,
+                control=node.defense or "",
                 network_events=[
                     {
                         "url": self.current_url(),
                         "method": "POST",
-                        "status": 500,
+                        "status": status,
                         "failed": False,
                     }
                 ],
@@ -373,3 +432,20 @@ class SimulatedBrowser:
             elif n.role == "checkbox" and n.ref not in self.toggled:
                 out.append(n.ref)
         return out
+
+
+def _status_for(defense: str | None) -> int:
+    """The HTTP status a named defence would produce.
+
+    The fixture says which control it is; the status is the wire vocabulary the
+    real adapter also reads, so a report does not have to know which substrate
+    it is looking at.
+    """
+    return {
+        "authentication": 401,
+        "authorization": 403,
+        "access_control": 403,
+        "rate_limit": 429,
+        "input_validation": 422,
+        "lockout": 423,
+    }.get(defense or "", 500)

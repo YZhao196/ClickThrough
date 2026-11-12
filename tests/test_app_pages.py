@@ -486,7 +486,12 @@ class ServedWorkspace(unittest.TestCase):
             path = base if name == "overview" else f"{base}/{name}"
             status, body = self._get(path)
             self.assertEqual(status, 200, f"{path} was not served")
-            self.assertIn(f">{label}</a>", body, f"{path} does not mark {label}")
+            if name == "attacks":
+                # The Attacks tab is adversarial-only; on a comprehension run
+                # the route still resolves and says what it is for.
+                self.assertIn("Attacks", body)
+            else:
+                self.assertIn(f">{label}</a>", body, f"{path} does not mark {label}")
 
     def test_an_unknown_screen_is_not_found(self):
         status, body = self._get(

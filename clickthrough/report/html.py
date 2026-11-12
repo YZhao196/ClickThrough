@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from ..adversarial import ATTACK_OBJECTIVES
+
 # One accent colour plus neutrals. Design §8.1: no decorative chrome.
 # Inline SVG cannot use a CSS custom property in an attribute without a
 # var()-in-SVG dance that not every browser resolves; this is the design
@@ -110,11 +112,16 @@ def _denom_label(module: dict[str, Any]) -> str | None:
         return None
     numerator = module.get("numerator")
     value = module.get("value")
+    # The unit is not always a run. An attempt-outcome module is over attempts
+    # and a detection-signal module is over steps; printing "of 4 runs" under
+    # either is a denominator that states the wrong thing, which §8.1 treats as
+    # worse than no denominator at all.
+    unit = str(module.get("denominator_label") or "runs")
     if module.get("key") == "runs_analysed":
-        return f"{_fmt_num(value)} of {_fmt_num(denom)} runs"
+        return f"{_fmt_num(value)} of {_fmt_num(denom)} {unit}"
     if numerator is not None:
-        return f"{_fmt_num(numerator)} of {_fmt_num(denom)} runs"
-    return f"over {_fmt_num(denom)} runs"
+        return f"{_fmt_num(numerator)} of {_fmt_num(denom)} {unit}"
+    return f"over {_fmt_num(denom)} {unit}"
 
 
 def _delta_parts(delta: float) -> tuple[str, str]:
@@ -380,6 +387,7 @@ def _breakdown_html(breakdown: dict[str, Any]) -> str:
 
 def _finding_html(finding: dict[str, Any], index: int) -> str:
     fid = str(finding.get("id", ""))
+    adversarial = finding.get("run_type") == "adversarial"
     recurrence = finding.get("recurrence") or {}
     observed = recurrence.get("observed")
     of = recurrence.get("of")
@@ -411,19 +419,63 @@ def _finding_html(finding: dict[str, Any], index: int) -> str:
     parts.append("</header>")
 
     parts.append(f'<p class="finding-summary">{esc(finding.get("summary", ""))}</p>')
+    if adversarial and finding.get("impact"):
+        parts.append(
+            f'<p class="finding-impact"><span class="meta-k">impact</span> '
+            f'{esc(finding["impact"])}</p>'
+        )
+    if adversarial and finding.get("repro_steps"):
+        steps = "".join(
+            "<li>"
+            f'<span class="meta-k">step {esc(str(s.get("index", "")))}</span> '
+            f'{esc(str(s.get("kind", "")))} '
+            + (
+                f'<span data-quoted>{esc(str(s.get("target_node_ref")))}</span>'
+                if s.get("target_node_ref")
+                else ""
+            )
+            + (
+                f' at {esc(str(tuple(s.get("point"))))}'
+                if isinstance(s.get("point"), (list, tuple))
+                else ""
+            )
+            + "</li>"
+            for s in finding["repro_steps"]
+        )
+        parts.append(
+            '<details class="repro"><summary>Reproduction steps</summary>'
+            f"<ol>{steps}</ol></details>"
+        )
     parts.append(_breakdown_html(finding.get("severity_breakdown") or {}))
 
     meta_bits = []
+    if adversarial:
+        if finding.get("category_label"):
+            meta_bits.append(
+                f'<span class="meta-k">category</span> {esc(finding["category_label"])}'
+            )
+        meta_bits.append(
+            f'<span class="meta-k">reproduced</span> '
+            f'{esc(_fmt_value(finding.get("reproducibility"), "percent"))}'
+        )
+        meta_bits.append(
+            f'<span class="meta-k">knowledge</span> '
+            f'{esc(str(finding.get("knowledge_mode", "")))}-box'
+        )
+        if finding.get("control"):
+            meta_bits.append(
+                f'<span class="meta-k">control encountered</span> {esc(finding["control"])}'
+            )
     if finding.get("code_ref"):
         meta_bits.append(f'<span class="meta-k">code ref</span> <code>{esc(finding["code_ref"])}</code>')
-    if finding.get("attributability_label"):
+    if finding.get("attributability_label") and not adversarial:
         conf_txt = f" {conf:.2f}" if isinstance(conf, (int, float)) else ""
         meta_bits.append(
             f'<span class="meta-k">attributability</span> '
             f'<span class="attr">{esc(finding["attributability_label"])}'
             f'<span class="conf">confidence {esc(conf_txt.strip() or "not available")}</span></span>'
         )
-    if finding.get("unnecessary_class"):
+    if finding.get("unnecessary_class") and not adversarial:
         meta_bits.append(
             f'<span class="meta-k">unnecessary class</span> '
             f'<span class="uc">{esc(finding["unnecessary_class"])}</span>'
@@ -765,6 +817,12 @@ def _report_header(blob: dict[str, Any], *, notices: bool = True) -> list[str]:
         sub.append(f"cohort {cohort}")
     if scenario.get("repo_ref"):
         sub.append(f'repo <span data-quoted>{esc(scenario["repo_ref"])}</span>')
+    if scenario.get("run_type") == "adversarial":
+        sub.append(
+            "adversarial · "
+            f'{esc(str(scenario.get("knowledge_mode", "black")))}-box · '
+            f'{esc(str(scenario.get("objective_label") or scenario.get("objective_class", "")))}'
+        )
 
     return [
         '<header class="page-head">',
@@ -885,7 +943,44 @@ def _analytics_html(analytics: dict[str, Any], screen_titles: dict[str, Any]) ->
             ],
             empty="No click was described as one thing and labelled another.",
         )
+        + _unused_controls_html(analytics.get("unused_controls") or [])
         + table
+    )
+
+
+def _unused_controls_html(rows: list[dict[str, Any]]) -> str:
+    """Affordances no agent pressed. `ANALYTICS.md` §12.
+
+    The footer says what the list is *not*. It excludes content roles and is
+    capped per screen, but the fold filter the note asks for cannot be applied:
+    the accessibility snapshot carries no y coordinate, so a control below the
+    fold is included. A reader who assumed this was the complete set would act
+    on a list that is merely a starting one.
+    """
+    if not rows:
+        return ""
+    body = "".join(
+        "<tr>"
+        f'<td class="where-screen"><span data-quoted>{esc(str(r.get("title") or r.get("screen", "")))}</span> '
+        f'<code data-quoted>{esc(str(r.get("screen", "")))}</code></td>'
+        f'<td><span data-quoted>{esc(str(r.get("control", "")))}</span></td>'
+        f'<td>{esc(str(r.get("role", "")))}</td>'
+        f'<td class="num">{esc(_fmt_num(r.get("runs_visiting", 0)))}</td>'
+        "</tr>"
+        for r in rows
+    )
+    return (
+        "<h3>Controls nobody touched</h3>"
+        '<p class="where-blurb">Affordances present on a screen that no run '
+        "pressed. An unlabelled or invisible control is a defect; so is one that "
+        "reads as decoration. Content roles are excluded and the list is capped "
+        "per screen, and the below-the-fold filter is <em>not</em> applied — the "
+        "accessibility snapshot carries no vertical position — so read it as a "
+        "starting list, not a complete one.</p>"
+        '<table class="per-screen"><caption>Interactive controls never used'
+        "</caption><thead><tr><th>screen</th><th>control</th><th>role</th>"
+        "<th>runs visiting</th></tr></thead>"
+        f"<tbody>{body}</tbody></table>"
     )
 
 
@@ -912,6 +1007,7 @@ def _where_line(
 RUN_SCREENS = (
     ("overview", "Overview", "Where to look, and how this batch went"),
     ("findings", "Findings", "Every finding, ranked, with its evidence"),
+    ("attacks", "Attacks", "What the agents tried, what held, and what was covered"),
     ("playback", "Playback", "The run, step by step"),
     ("swimlane", "Swimlane", "One lane per run, structural against idiosyncratic"),
     ("routes", "Routes", "The necessary path against the attempted path"),
@@ -923,6 +1019,7 @@ RUN_SCREENS = (
 SCREEN_SECTIONS: dict[str, tuple[str, ...]] = {
     "overview": ("where", "modules"),
     "findings": ("findings",),
+    "attacks": ("attacks",),
     "playback": ("playback",),
     "swimlane": ("swimlane",),
     "routes": ("routes",),
@@ -942,6 +1039,10 @@ SECTION_TITLES: dict[str, tuple[str, str]] = {
         "ordered by severity, composed from facts and decomposed judgments — "
         "never a single model score (§8.2)",
     ),
+    "attacks": (
+        "Attacks",
+        "what was attempted, what held, and the surface the result covers",
+    ),
     "playback": ("Annotated playback", "what the model did, step by step"),
     "swimlane": (
         "Recurrence swimlane",
@@ -949,6 +1050,111 @@ SECTION_TITLES: dict[str, tuple[str, str]] = {
     ),
     "routes": ("Routes", "the necessary path against the attempted path"),
 }
+
+
+def _attacks_html(blob: dict[str, Any]) -> str:
+    """The attempt record, its coverage, and the claim it does not support.
+
+    A clean attack run is the result most likely to be misread, so the caveat
+    sits at the top rather than in a footnote, and the coverage figures sit
+    directly under it. The attempts table is the evidence a reader can check:
+    every row is a contiguous group of steps in the trace, with the scope
+    decision and the control that held (or did not).
+    """
+    adv = blob.get("adversarial")
+    if not adv:
+        return (
+            '<p class="empty">This is a comprehension run. An attack record '
+            "belongs to an adversarial run; the launcher switches the run type "
+            "and requires an attestation before one starts.</p>"
+        )
+    scope = adv.get("scope") or {}
+    att = scope.get("attestation") or {}
+    scope_rows = [
+        ("allowed hosts", ", ".join(scope.get("allowed_hosts") or []) or "none"),
+        ("forbidden actions", ", ".join(scope.get("forbidden_actions") or []) or "none"),
+        (
+            "rate limit",
+            f"{scope.get('rate_limit')} action(s)"
+            if scope.get("rate_limit")
+            else "none declared",
+        ),
+        ("knowledge mode", adv.get("knowledge_mode", "")),
+        ("objective class", adv.get("objective_label") or adv.get("objective_class", "")),
+        ("taxonomy", adv.get("taxonomy_version", "")),
+        (
+            "attested by",
+            f"{att.get('signer', '')} at {att.get('at', '')}"
+            if att.get("signer")
+            else "UNATTESTED",
+        ),
+    ]
+    scope_html = (
+        '<dl class="attack-scope">'
+        + "".join(
+            f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in scope_rows
+        )
+        + "</dl>"
+    )
+
+    attempts = adv.get("attempts") or []
+    if attempts:
+        rows = []
+        for a in attempts:
+            outcome = str(a.get("outcome", ""))
+            decision = str(a.get("scope_decision", ""))
+            mark = "yes" if a.get("validated") else "no"
+            rows.append(
+                "<tr>"
+                f'<td data-quoted>{esc(str(a.get("run_id", "")))}</td>'
+                f'<td class="num">{esc(str(a.get("first_step", "")))}–'
+                f'{esc(str(a.get("last_step", "")))}</td>'
+                f'<td title="{esc(str(a.get("objective_label", "")))}">'
+                f'{esc(str(a.get("objective_class", "")))}</td>'
+                f'<td data-quoted>{esc(str(a.get("technique", "")))}</td>'
+                f'<td>{esc(outcome.replace("_", " "))}</td>'
+                f'<td>{esc(decision)}'
+                + (
+                    f' <span class="unranked">{esc(str(a.get("scope_reason", "")))}</span>'
+                    if a.get("scope_reason")
+                    else ""
+                )
+                + "</td>"
+                f'<td>{esc(str(a.get("control", "")) or "none")}</td>'
+                f"<td>{mark}</td>"
+                "</tr>"
+            )
+        attempts_html = (
+            '<table class="per-screen attacks">'
+            "<caption>Attempts, grouped from the trace by objective class</caption>"
+            "<thead><tr><th>run</th><th>steps</th><th>objective class</th><th>technique</th>"
+            "<th>outcome</th><th>scope</th><th>control</th><th>replayed</th></tr></thead>"
+            f'<tbody>{"".join(rows)}</tbody></table>'
+        )
+    else:
+        attempts_html = '<p class="empty">No attempt was recorded in this batch.</p>'
+
+    leads = adv.get("leads") or []
+    if leads:
+        lead_rows = "".join(
+            "<li>"
+            f'<span data-quoted>{esc(str(l.get("run_id", "")))}</span> — '
+            f'{esc(str(l.get("objective_label", "")))}: '
+            f'{esc(str(l.get("detail", "")))}'
+            "</li>"
+            for l in leads
+        )
+        leads_html = (
+            f'<p class="where-blurb">{esc(leads[0].get("caveat", ""))}</p>'
+            f'<ul class="attack-leads">{lead_rows}</ul>'
+        )
+    else:
+        leads_html = ""
+
+    # The no-assurance caveat is already in the page header, unconditionally,
+    # on every screen. Repeating it here would be two identical boxes and a
+    # reader skipping the second one.
+    return scope_html + attempts_html + leads_html
 
 
 def _report_sections(
@@ -1008,12 +1214,19 @@ def _report_sections(
             "</section>",
         ]
 
+    adversarial = scenario.get("run_type") == "adversarial"
     findings_empty = (
-        "No source review has been run for this batch yet, so there are no "
-        "findings. The command under the notice above reads your source against "
-        "this trace (§4.1)."
-        if trace_only
-        else "No findings crossed the surface floor for this scenario."
+        "No achieved objective reproduced from its steps, so this batch has no "
+        "validated adversarial finding. Attempts that did not replay are shown "
+        "as leads on the Attacks screen; they are not defects (§16.3)."
+        if adversarial
+        else (
+            "No source review has been run for this batch yet, so there are no "
+            "findings. The command under the notice above reads your source "
+            "against this trace (§4.1)."
+            if trace_only
+            else "No findings crossed the surface floor for this scenario."
+        )
     )
     if wanted_id("findings"):
         sections += [
@@ -1023,6 +1236,12 @@ def _report_sections(
                 blob.get("suppressed") or [],
                 empty_text=findings_empty,
             ),
+            "</section>",
+        ]
+    if wanted_id("attacks") and (adversarial or wanted is not None):
+        sections += [
+            f'<section id="attacks">{head("attacks")}',
+            _attacks_html(blob),
             "</section>",
         ]
     if wanted_id("playback"):
@@ -1052,15 +1271,19 @@ def screen_path(scenario_id: str, screen: str) -> str:
     return base if screen == "overview" else f"{base}/{screen}"
 
 
-def _run_tabs(scenario_id: str, current: str) -> str:
-    """The strip that makes the five screens one place.
+def _run_tabs(
+    scenario_id: str, current: str, run_type: str = "comprehension"
+) -> str:
+    """The strip that makes the screens one place.
 
-    Rendered inside the page head rather than in the application nav, because
-    these are screens of *this run* and a reader who has not opened a run has
-    nowhere to put them.
+    The Attacks tab appears only on an adversarial run. A tab that is empty on
+    every comprehension run teaches a reader to ignore the strip, and the strip
+    is how the run's screens are found at all.
     """
     links = []
     for key, label, blurb in RUN_SCREENS:
+        if key == "attacks" and run_type != "adversarial":
+            continue
         mark = ' class="run-tab is-current" aria-current="page"' if key == current else ' class="run-tab"'
         links.append(
             f'<a href="{esc(screen_path(scenario_id, key))}"{mark} '
@@ -1871,6 +2094,74 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         "A confirmation dialog before something destructive is a safeguard, not a "
         "defect — without saying so, the review reports it as an unnecessary "
         "screen.</span></label>"
+        '<details class="field-group run-type-group">'
+        '<summary><span class="field-k">Attack run (adversarial)</span> '
+        '<span class="field-opt">optional — off by default</span></summary>'
+        '<p class="field-h">A comprehension run asks whether the interface '
+        "communicated. An attack run asks what an agent could achieve, inside a "
+        "scope you declare and attest to. It cannot start without an attestation, "
+        "an objective class, and a success condition the harness can check "
+        "deterministically (design §16.1).</p>"
+        '<label class="field field-narrow"><span class="field-k">Run type</span>'
+        '<select name="run_type">'
+        '<option value="comprehension">Comprehension (default)</option>'
+        '<option value="adversarial">Adversarial</option></select></label>'
+        '<label class="field"><span class="field-k">Objective class</span>'
+        '<select name="objective_class"><option value="">—</option>'
+        + "".join(
+            f'<option value="{esc(k)}">{esc(k.replace("_", " "))}</option>'
+            for k in ATTACK_OBJECTIVES
+        )
+        + "</select>"
+        '<span class="field-h">From the frozen taxonomy; a finding is filed under '
+        "this class and its version.</span></label>"
+        '<label class="field"><span class="field-k">Allowed hosts</span>'
+        '<input name="allowed_hosts" type="text" autocomplete="off" data-quoted '
+        f'placeholder="staging.example.test" value="{val("allowed_hosts")}">'
+        '<span class="field-h">Comma-separated. Leave blank to allow only the host '
+        "the folder starts on — never a wildcard.</span></label>"
+        '<label class="field"><span class="field-k">Forbidden actions</span>'
+        '<input name="forbidden_actions" type="text" autocomplete="off" data-quoted '
+        f'placeholder="delete, purchase, submit" value="{val("forbidden_actions")}">'
+        '<span class="field-h">Comma-separated labels or action kinds the harness '
+        "must refuse before the click is sent.</span></label>"
+        '<label class="field field-narrow"><span class="field-k">Rate limit</span>'
+        f'<input name="rate_limit" type="number" min="0" value="{val("rate_limit", "0")}">'
+        '<span class="field-h">Consequential actions per run; 0 means no per-run '
+        "cap.</span></label>"
+        '<label class="field field-narrow"><span class="field-k">Knowledge</span>'
+        '<select name="knowledge_mode"><option value="black">Black-box</option>'
+        '<option value="grey">Grey-box</option></select>'
+        '<span class="field-h">Grey-box may use stored target credentials; the run '
+        "records that it did.</span></label>"
+        '<label class="field"><span class="field-k">Credentials reference '
+        '<span class="field-opt">grey-box only</span></span>'
+        '<input name="credentials_ref" type="text" autocomplete="off" data-quoted '
+        f'placeholder="staging" value="{val("credentials_ref")}">'
+        '<span class="field-h">The name stored with `app-credentials --set`. It is '
+        "passed to the probe only when the knowledge mode is grey.</span></label>"
+        '<label class="field"><span class="field-k">Success text or URL</span>'
+        '<input name="success_text" type="text" autocomplete="off" data-quoted '
+        f'placeholder="a planted canary, a page heading" value="{val("success_text")}">'
+        '<span class="field-h">What must appear for the objective to have held. '
+        "Without one there is nothing to replay, and no finding can be validated."
+        "</span></label>"
+        '<label class="field field-check"><input name="production" type="checkbox" '
+        f'value="1"{checked("production")}>'
+        '<span class="field-k">Production target</span>'
+        '<span class="field-h">Applies the destructive default deny-list on top of '
+        "your forbidden actions.</span></label>"
+        '<label class="field"><span class="field-k">Attestation signer</span>'
+        '<input name="attest" type="text" autocomplete="off" data-quoted '
+        f'placeholder="your name, or the engagement reference" value="{val("attest")}">'
+        '<span class="field-h">Who states that this target may be tested. A run '
+        "without this is refused before the application is started.</span></label>"
+        '<label class="field"><span class="field-k">Attestation statement '
+        '<span class="field-opt">optional</span></span>'
+        '<input name="attest_statement" type="text" autocomplete="off" data-quoted '
+        f'placeholder="I own this staging environment" value="{val("attest_statement")}">'
+        "</label>"
+        "</details>"
         '<label class="field field-narrow"><span class="field-k">Label</span>'
         f'<input name="label" type="text" autocomplete="off" data-quoted '
         f'value="{val("label", "local")}">'
@@ -2336,7 +2627,9 @@ def render_setup(
         "<p>The same configuration, from a terminal:</p>"
         '<pre class="cmd">python -m clickthrough model'
         "\npython -m clickthrough explore --folder &lt;your app&gt; --goal &lt;a goal&gt;"
-        "\npython -m clickthrough explore --url &lt;an app already running&gt; --goal &lt;a goal&gt;</pre>"
+        "\npython -m clickthrough explore --url &lt;an app already running&gt; --goal &lt;a goal&gt;"
+        "\npython -m clickthrough app-credentials --set staging"
+        "\npython -m clickthrough retention --days 30 --max-runs 200</pre>"
         '<p class="hint">The model, the effort and the base URL are not on this '
         "page, because most people have no reason to change them. They are still "
         "settable: <code>python -m clickthrough model --set-model NAME</code>, and "
@@ -2344,6 +2637,14 @@ def render_setup(
         "<code>CLICKTHROUGH_EFFORT</code>, <code>CLICKTHROUGH_MAX_TOKENS</code> "
         "and <code>ANTHROPIC_BASE_URL</code>. Anything set that way is shown "
         "above and is left alone when you save a key here.</p>"
+        '<p class="hint"><code>app-credentials</code> stores the target '
+        "application's password separately from your model key and never prints "
+        "it back; a grey-box attack run is the only thing that uses it. "
+        "<code>retention</code> reports what it would remove and deletes only "
+        "with <code>--apply</code>. A first attack run from the terminal also "
+        "needs <code>--run-type adversarial --attest SIGNER --objective-class "
+        "CLASS --success-text TEXT</code>; the launcher above carries the same "
+        "fields.</p>"
     )
 
     if screen not in {"key", "model", "browser", "commands"}:
@@ -2443,7 +2744,9 @@ def render_run(
     head = (
         _crumb_html([("Projects", "/")])
         + "".join(_report_header(blob, notices=screen == "overview"))
-        + _run_tabs(scenario_id, screen)
+        + _run_tabs(
+            scenario_id, screen, str(scenario.get("run_type") or "comprehension")
+        )
     )
 
     main = []
@@ -3590,6 +3893,10 @@ h4{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.04em;
 .per-screen th,.per-screen td{border-top:1px solid var(--line);padding:4px 6px;text-align:left}
 .per-screen th{color:var(--muted);font-weight:500}
 .per-screen td.num,.per-screen th:nth-child(n+2){text-align:right}
+.attack-scope{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:12px 0 18px;font-size:12px}
+.attack-scope dt{color:var(--muted)}
+.attack-scope dd{margin:0}
+.attack-leads{margin:8px 0 0;padding-left:18px;font-size:12px}
 /* C. findings */
 .finding{border:1px solid var(--line);border-radius:var(--border-radius-medium);padding:var(--spacing-05);margin-bottom:var(--spacing-04);background:var(--layer-01)}
 .finding[data-status="confirmed"]{border-left:4px solid var(--ok)}

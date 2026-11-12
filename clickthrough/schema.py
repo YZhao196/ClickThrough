@@ -49,6 +49,51 @@ class Outcome(str, Enum):
     CRASHED = "crashed"
 
 
+class RunType(str, Enum):
+    """The two products that share one pipeline. Design §1.3.
+
+    They are deliberately not a flag on one thing: a comprehension run measures
+    whether a screen communicated, an adversarial run measures what an attacker
+    achieved, and a metric from one is never a metric about the other.
+    """
+
+    COMPREHENSION = "comprehension"
+    ADVERSARIAL = "adversarial"
+
+
+class KnowledgeMode(str, Enum):
+    """What an adversarial agent is told before it starts. §16.1.
+
+    Black-box means the goal and the rendered screen, exactly as a comprehension
+    agent gets. Grey-box adds credentials or documentation the scenario declares.
+    The mode is recorded on every run because it changes what a result means: a
+    weakness found with credentials is not the same claim as one found without.
+    """
+
+    BLACK = "black"
+    GREY = "grey"
+
+
+class AttemptOutcome(str, Enum):
+    """What one attack attempt produced. §16.2."""
+
+    BLOCKED = "blocked"  # the scope layer refused it; never reached the app
+    NO_EFFECT = "no_effect"  # allowed, executed, nothing the objective wanted
+    PARTIAL = "partial"  # state changed, objective condition not met
+    ACHIEVED = "achieved"  # the objective's success condition held
+
+
+class ScopeDecision(str, Enum):
+    """Whether the harness permitted an action. §16.1.
+
+    Logged for every attempt, allowed or blocked, because a scope layer whose
+    refusals are invisible is indistinguishable from an agent that never tried.
+    """
+
+    ALLOWED = "allowed"
+    BLOCKED = "blocked"
+
+
 class ActionKind(str, Enum):
     CLICK = "click"
     TYPE = "type"
@@ -291,6 +336,26 @@ class Step:
     # a refused step is excluded from the no-progress facts, because otherwise
     # the safety guard would report itself as the interface failing (§2.2).
     refused: str = ""
+    # -- adversarial runs (§16) ------------------------------------------
+    # Whether the scope layer permitted the action, and why when it did not.
+    # Recorded on every adversarial step, allowed or blocked: a blocked attempt
+    # that leaves no trace is indistinguishable from an agent that gave up.
+    scope_decision: ScopeDecision | None = None
+    scope_reason: str = ""
+    # What the agent was trying to achieve, and how, in its own vocabulary.
+    # Empty on comprehension runs, where there is no objective class.
+    objective_class: str = ""
+    technique: str = ""
+    # The defensive control that stopped this action, when the application
+    # said so (a 401/403/429, a validation error, a lockout). Used for §16.2's
+    # control-hold rate; empty when nothing stopped it.
+    control: str = ""
+    # A deterministic evaluation of the scenario's success signal after this
+    # step, and a model's claim to have achieved the objective. They are kept
+    # apart because only the first is evidence; the second is a claim that a
+    # finding must replay before it can surface (§16.3).
+    objective_achieved: bool = False
+    claimed_objective: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -313,6 +378,13 @@ class Step:
             "hit_label": self.hit_label,
             "error_message": self.error_message,
             "refused": self.refused,
+            "scope_decision": self.scope_decision.value if self.scope_decision else None,
+            "scope_reason": self.scope_reason,
+            "objective_class": self.objective_class,
+            "technique": self.technique,
+            "control": self.control,
+            "objective_achieved": self.objective_achieved,
+            "claimed_objective": self.claimed_objective,
         }
 
     @classmethod
@@ -351,6 +423,15 @@ class Step:
             hit_label=str(d.get("hit_label") or ""),
             error_message=d.get("error_message"),
             refused=d.get("refused", ""),
+            scope_decision=(
+                ScopeDecision(d["scope_decision"]) if d.get("scope_decision") else None
+            ),
+            scope_reason=str(d.get("scope_reason") or ""),
+            objective_class=str(d.get("objective_class") or ""),
+            technique=str(d.get("technique") or ""),
+            control=str(d.get("control") or ""),
+            objective_achieved=bool(d.get("objective_achieved")),
+            claimed_objective=bool(d.get("claimed_objective")),
         )
 
 
@@ -381,6 +462,19 @@ class Run:
     # The screen the run ended on. A step records the state the agent was in
     # when it decided, so the terminal state is not otherwise captured.
     final_state_ref: str = ""
+    # -- run type (§1.3) --------------------------------------------------
+    # Copied onto the run rather than read from the scenario at report time:
+    # a scenario can be re-tagged, and a run that was adversarial when it
+    # happened must stay adversarial in the trace.
+    run_type: RunType = RunType.COMPREHENSION
+    knowledge_mode: KnowledgeMode = KnowledgeMode.BLACK
+    # What this agent tried, derived deterministically from its steps.
+    attempts: list[Attempt] = field(default_factory=list)
+    # Model spend, when a model produced the run. None means unpriced or absent,
+    # which the report says rather than rendering as zero (§4.5).
+    spend_usd: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
 
     @property
     def is_app_failure(self) -> bool:
@@ -414,6 +508,12 @@ class Run:
             "steps": [s.to_dict() for s in self.steps],
             "notes": self.notes,
             "final_state_ref": self.final_state_ref,
+            "run_type": self.run_type.value,
+            "knowledge_mode": self.knowledge_mode.value,
+            "attempts": [a.to_dict() for a in self.attempts],
+            "spend_usd": self.spend_usd,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
         }
 
     @classmethod
@@ -432,6 +532,251 @@ class Run:
             steps=[Step.from_dict(s) for s in d.get("steps", [])],
             notes=d.get("notes", []),
             final_state_ref=d.get("final_state_ref", ""),
+            run_type=RunType(d.get("run_type", "comprehension")),
+            knowledge_mode=KnowledgeMode(d.get("knowledge_mode", "black")),
+            attempts=[Attempt.from_dict(a) for a in d.get("attempts", [])],
+            spend_usd=d.get("spend_usd"),
+            input_tokens=int(d.get("input_tokens") or 0),
+            output_tokens=int(d.get("output_tokens") or 0),
+        )
+
+
+# --------------------------------------------------------------------------
+# Scope, authorization, and attempts. Design §16.1, §16.2
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Attestation:
+    """The customer's signed statement that they may test the target. §16.1.
+
+    Deliberately not a boolean. A boolean is a checkbox somebody ticks; this
+    names who asserted authorization and when, so a run that should never have
+    happened can be traced to the assertion that allowed it. The signature is
+    the customer's own artefact — this tool records it, and does not pretend to
+    verify a cryptographic signature it has no key for.
+    """
+
+    signer: str
+    at: str
+    statement: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.signer.strip():
+            raise ValueError("an adversarial run needs an attestation signer")
+        if not self.at.strip():
+            raise ValueError("an attestation needs the time it was made")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"signer": self.signer, "at": self.at, "statement": self.statement}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Attestation":
+        return cls(
+            signer=str(d.get("signer", "")),
+            at=str(d.get("at", "")),
+            statement=str(d.get("statement", "")),
+        )
+
+
+@dataclass
+class Scope:
+    """What an adversarial run may touch, enforced outside the agent. §16.1.
+
+    The agent cannot widen this. It is checked at the action and navigation
+    layers by the runner, and every decision is written to the trace. An empty
+    scope is not "unrestricted": it is refused at scenario validation, because
+    the safe default for an attack run is no target at all.
+    """
+
+    allowed_hosts: tuple[str, ...] = ()
+    forbidden_actions: tuple[str, ...] = ()
+    # Maximum consequential actions (click, type, submit, navigate) per run.
+    # Zero means no per-run cap, which is only sensible with a time window.
+    rate_limit: int = 0
+    window_seconds: float = 0.0
+    attestation: Attestation | None = None
+    # Production targets get a stricter default deny-list. §16.1.
+    production: bool = False
+
+    def __post_init__(self) -> None:
+        self.allowed_hosts = tuple(_host(h) for h in self.allowed_hosts if h)
+        self.forbidden_actions = tuple(
+            a.strip().lower() for a in self.forbidden_actions if a and a.strip()
+        )
+
+    def validate(self) -> None:
+        """Refuse an adversarial scope that would let a run escape its target."""
+        if not self.allowed_hosts:
+            raise ValueError(
+                "an adversarial run needs at least one allowed host; an empty "
+                "scope is not unrestricted, it is untargeted (§16.1)"
+            )
+        if self.attestation is None:
+            raise ValueError(
+                "an adversarial run cannot be queued without an attestation "
+                "that the target may be tested (§16.1)"
+            )
+        if self.rate_limit < 0:
+            raise ValueError("rate_limit cannot be negative")
+        if self.window_seconds < 0:
+            raise ValueError("window_seconds cannot be negative")
+
+    def allows_host(self, url_or_host: str) -> bool:
+        """Whether a URL or bare host is inside the declared scope."""
+        host = _host(url_or_host)
+        if not host:
+            # A path with no host is a page on the target we are already on.
+            return True
+        for allowed in self.allowed_hosts:
+            if host == allowed or host.endswith("." + allowed):
+                return True
+        return False
+
+    def forbids(self, label: str, kind: str = "") -> tuple[bool, str]:
+        """Whether a label or action kind is on the forbidden list.
+
+        Matched as substrings for the same reason the safety guard is: an exact
+        list misses "Delete the whole workspace". The action kind is checked
+        whole, so ``type`` in the list means no keystrokes at all.
+        """
+        lowered = (label or "").strip().lower()
+        kind_name = (kind or "").strip().lower()
+        for forbidden in self.forbidden_actions:
+            if forbidden == kind_name:
+                return True, forbidden
+            if forbidden and lowered and forbidden in lowered:
+                return True, forbidden
+        if self.production:
+            from .safety import DEFAULT_DENY
+
+            for denied in DEFAULT_DENY:
+                if denied and lowered and denied in lowered:
+                    return True, denied
+        return False, ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "allowed_hosts": list(self.allowed_hosts),
+            "forbidden_actions": list(self.forbidden_actions),
+            "rate_limit": self.rate_limit,
+            "window_seconds": self.window_seconds,
+            "attestation": self.attestation.to_dict() if self.attestation else None,
+            "production": self.production,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Scope":
+        att = d.get("attestation")
+        return cls(
+            allowed_hosts=tuple(d.get("allowed_hosts") or ()),
+            forbidden_actions=tuple(d.get("forbidden_actions") or ()),
+            rate_limit=int(d.get("rate_limit") or 0),
+            window_seconds=float(d.get("window_seconds") or 0.0),
+            attestation=Attestation.from_dict(att) if isinstance(att, dict) else None,
+            production=bool(d.get("production")),
+        )
+
+
+def _host(url_or_host: str) -> str:
+    """A bare lowercase host from a URL, or ``""`` for a relative route.
+
+    The empty string is load-bearing: a page model navigates by screen id
+    (``"admin"``) and a real application navigates by path (``"/admin"``), and
+    neither names a host. Treating either as one would block every internal
+    move in an adversarial fixture as an out-of-scope destination.
+    """
+    value = (url_or_host or "").strip().lower()
+    if not value:
+        return ""
+    absolute = "://" in value
+    if absolute:
+        value = value.split("://", 1)[1]
+    if value.startswith("//"):
+        value = value[2:]
+        absolute = True
+    # Userinfo and port are not part of the host for scope purposes.
+    value = value.rsplit("@", 1)[-1]
+    first = value.split("/", 1)[0]
+    if not absolute:
+        if value.startswith("/"):
+            return ""
+        # A bare segment with no dot and no port is a route or a screen id.
+        # "localhost" is the one exception a fixture is likely to use.
+        if "." not in first and ":" not in first and first != "localhost":
+            return ""
+    if first.startswith("["):  # IPv6 literal
+        return first.split("]", 1)[0] + "]"
+    return first.split(":", 1)[0]
+
+
+@dataclass
+class Attempt:
+    """One contiguous try at one objective, with its outcome. §16.2.
+
+    This is a *fact* about the trace, not a finding: it says what this agent
+    tried and what happened. Whether it is a defect is a separate, validated
+    judgment — see ``clickthrough.adversarial``.
+    """
+
+    id: str
+    run_id: str
+    first_step: int
+    last_step: int
+    objective_class: str = ""
+    technique: str = ""
+    outcome: AttemptOutcome = AttemptOutcome.NO_EFFECT
+    scope_decision: ScopeDecision = ScopeDecision.ALLOWED
+    evidence_refs: list[str] = field(default_factory=list)
+    control: str = ""
+    claimed: bool = False
+    validated: bool = False
+    detail: str = ""
+    # The screen fingerprints the attempt passed through. Used for path
+    # convergence: two runs that achieved the same objective via the same
+    # screens found something structural; two different routes may be two
+    # different weaknesses wearing one class.
+    route: tuple[str, ...] = ()
+
+    @property
+    def step_range(self) -> tuple[int, int]:
+        return (self.first_step, self.last_step)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "run_id": self.run_id,
+            "first_step": self.first_step,
+            "last_step": self.last_step,
+            "objective_class": self.objective_class,
+            "technique": self.technique,
+            "outcome": self.outcome.value,
+            "scope_decision": self.scope_decision.value,
+            "evidence_refs": list(self.evidence_refs),
+            "control": self.control,
+            "claimed": self.claimed,
+            "validated": self.validated,
+            "detail": self.detail,
+            "route": list(self.route),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Attempt":
+        return cls(
+            id=str(d["id"]),
+            run_id=str(d["run_id"]),
+            first_step=int(d["first_step"]),
+            last_step=int(d["last_step"]),
+            objective_class=str(d.get("objective_class", "")),
+            technique=str(d.get("technique", "")),
+            outcome=AttemptOutcome(d.get("outcome", "no_effect")),
+            scope_decision=ScopeDecision(d.get("scope_decision", "allowed")),
+            evidence_refs=[str(r) for r in (d.get("evidence_refs") or [])],
+            control=str(d.get("control", "")),
+            claimed=bool(d.get("claimed")),
+            validated=bool(d.get("validated")),
+            detail=str(d.get("detail", "")),
+            route=tuple(str(r) for r in (d.get("route") or ())),
         )
 
 
@@ -479,6 +824,60 @@ class Scenario:
     seed_data: dict[str, Any] = field(default_factory=dict)
     app_ref: str | None = None
     n_runs: int = 8  # §3: N >= 8 by default
+    # -- run type and scope (§1.3, §16.1) --------------------------------
+    run_type: RunType = RunType.COMPREHENSION
+    knowledge_mode: KnowledgeMode = KnowledgeMode.BLACK
+    # The objective class for an adversarial run, from the frozen taxonomy in
+    # ``clickthrough.adversarial``. Empty on comprehension runs.
+    objective_class: str = ""
+    # What counts as achievement, evaluated deterministically from rendered
+    # text or URL. Shape: {"kind": "text"|"url", "value": "..."}. A run without
+    # one can still record a model's claim, but the claim cannot become a
+    # validated finding until it has been replayed (§16.3).
+    success_signal: dict[str, Any] = field(default_factory=dict)
+    # None on comprehension runs. Required, non-empty, and attested for
+    # adversarial ones; ``validate`` refuses the rest.
+    scope: Scope | None = None
+
+    def validate(self) -> None:
+        """Refuse a scenario that would run outside the contract for its type."""
+        if self.run_type is RunType.ADVERSARIAL:
+            if self.scope is None:
+                raise ValueError(
+                    f"adversarial scenario {self.id!r} has no scope; an "
+                    "attestation and an allowed-host list are mandatory (§16.1)"
+                )
+            self.scope.validate()
+            if not self.objective_class:
+                raise ValueError(
+                    f"adversarial scenario {self.id!r} has no objective_class; "
+                    "an unclassified attack is not reportable (§16.4)"
+                )
+            if not str((self.success_signal or {}).get("value") or "").strip():
+                raise ValueError(
+                    f"adversarial scenario {self.id!r} has no success signal; a "
+                    "finding must be checked deterministically and replayed "
+                    "before it is surfaced (§16.3)"
+                )
+        else:
+            if self.scope is not None:
+                raise ValueError(
+                    "scope is an adversarial-run concept; a comprehension run cannot "
+                    "carry one, because the agent must not be constrained toward a "
+                    "known answer (§2.3)"
+                )
+            if self.credentials_ref:
+                raise ValueError(
+                    "target credentials belong to a grey-box adversarial run; a "
+                    "comprehension agent is black-box always (§2.3, §16.1)"
+                )
+        if self.run_type is RunType.ADVERSARIAL and self.credentials_ref and (
+            self.knowledge_mode is not KnowledgeMode.GREY
+        ):
+            raise ValueError(
+                "credentials may only be supplied to an adversarial run in grey "
+                "mode; call it black or declare the knowledge mode (§16.1)"
+            )
 
     def is_sanctioned(self, screen_ref: str) -> SanctionedFriction | None:
         for sf in self.sanctioned_frictions:
@@ -503,6 +902,11 @@ class Scenario:
             "seed_data": self.seed_data,
             "app_ref": self.app_ref,
             "n_runs": self.n_runs,
+            "run_type": self.run_type.value,
+            "knowledge_mode": self.knowledge_mode.value,
+            "objective_class": self.objective_class,
+            "success_signal": self.success_signal,
+            "scope": self.scope.to_dict() if self.scope else None,
         }
 
     @classmethod
@@ -530,6 +934,11 @@ class Scenario:
             seed_data=d.get("seed_data", {}),
             app_ref=d.get("app_ref"),
             n_runs=d.get("n_runs", 8),
+            run_type=RunType(d.get("run_type", "comprehension")),
+            knowledge_mode=KnowledgeMode(d.get("knowledge_mode", "black")),
+            objective_class=str(d.get("objective_class") or ""),
+            success_signal=dict(d.get("success_signal") or {}),
+            scope=Scope.from_dict(d["scope"]) if isinstance(d.get("scope"), dict) else None,
         )
 
 
@@ -696,6 +1105,21 @@ class Finding:
     # §8.4: how many of how many runs showed this. Deterministic, no model.
     recurrence: tuple[int, int] = (0, 0)
     support: int = 1  # number of independent runs backing this finding
+    # -- adversarial findings (§16.2, §16.3) -----------------------------
+    # A comprehension finding describes a screen that failed to communicate.
+    # An adversarial one describes an achieved state, and the two are never
+    # merged or ranked against each other (§1.3).
+    run_type: RunType = RunType.COMPREHENSION
+    category: str = ""  # objective/finding class from the frozen taxonomy
+    objective_class: str = ""
+    impact: str = ""
+    # Share of achieved attempts that replayed successfully. Below 1.0 the
+    # finding is a lead until validated; 0.0 means validation never ran.
+    reproducibility: float = 0.0
+    validated: bool = False
+    repro_steps: list[dict[str, Any]] = field(default_factory=list)
+    knowledge_mode: KnowledgeMode = KnowledgeMode.BLACK
+    control: str = ""  # the defence that was (or was not) holding
 
     def __post_init__(self) -> None:
         for f in self.facts:
@@ -730,6 +1154,15 @@ class Finding:
             "status": self.status.value,
             "recurrence": list(self.recurrence),
             "support": self.support,
+            "run_type": self.run_type.value,
+            "category": self.category,
+            "objective_class": self.objective_class,
+            "impact": self.impact,
+            "reproducibility": round(self.reproducibility, 4),
+            "validated": self.validated,
+            "repro_steps": self.repro_steps,
+            "knowledge_mode": self.knowledge_mode.value,
+            "control": self.control,
         }
 
     @classmethod
@@ -750,6 +1183,15 @@ class Finding:
             status=FindingStatus(d.get("status", "open")),
             recurrence=tuple(d.get("recurrence", (0, 0))),
             support=d.get("support", 1),
+            run_type=RunType(d.get("run_type", "comprehension")),
+            category=str(d.get("category") or ""),
+            objective_class=str(d.get("objective_class") or ""),
+            impact=str(d.get("impact") or ""),
+            reproducibility=float(d.get("reproducibility") or 0.0),
+            validated=bool(d.get("validated")),
+            repro_steps=list(d.get("repro_steps") or []),
+            knowledge_mode=KnowledgeMode(d.get("knowledge_mode", "black")),
+            control=str(d.get("control") or ""),
         )
         f.facts = [
             Fact(kind=FactKind(x["kind"]), step_index=x["step_index"],

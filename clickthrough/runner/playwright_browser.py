@@ -455,6 +455,60 @@ class PlaywrightBrowser:
         """What the most recent coordinate click landed on, for the trace."""
         return self._last_hit
 
+    # -- scope hooks (§16.1) ---------------------------------------------
+
+    def last_scope(self) -> dict[str, str] | None:
+        return getattr(self, "_last_scope", None)
+
+    def set_last_scope(self, decision: str, reason: str) -> None:
+        self._last_scope = {"decision": decision, "reason": reason}
+
+    def last_control(self) -> str:
+        return str(getattr(self, "_last_control", "") or "")
+
+    def set_last_control(self, control: str) -> None:
+        self._last_control = control
+
+    def destination_of(self, node_ref: str) -> str:
+        """Where a control would navigate, before it is clicked.
+
+        Read from the live element rather than the page model: this adapter is
+        used against applications nobody has a model of, so an anchor's href is
+        the only destination there is. A control that is not an anchor and does
+        not contain one returns empty, which the scope layer treats as an
+        unknown destination — the post-click landing check is then the guard.
+        """
+        try:
+            locator = self._page.locator(f'[data-ref="{node_ref}"]')
+            return str(
+                locator.evaluate(
+                    "el => (el.closest('a') && el.closest('a').href) "
+                    "|| (el.getAttribute && el.getAttribute('href')) || ''"
+                )
+                or ""
+            )
+        except Exception:  # noqa: BLE001 — an unreadable destination is not a run fault
+            return ""
+
+    def label_of(self, node_ref: str) -> str:
+        try:
+            node = self._screen().node(node_ref)
+        except Exception:  # noqa: BLE001
+            return ""
+        return node.label if node is not None else ""
+
+    def label_at(self, x: int, y: int) -> str:
+        try:
+            return str(self._hit_test(x, y).get("text") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def destination_at(self, x: int, y: int) -> str:
+        try:
+            return str(self._hit_test(x, y).get("href") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _hit_test(self, x: int, y: int) -> dict[str, Any]:
         return self._evaluate(HIT_TEST_JS, {"x": x, "y": y})
 

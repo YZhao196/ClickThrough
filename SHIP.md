@@ -1,16 +1,31 @@
 # What stands between this and shipping
 
-Written 2026-09-29, after the folder-and-goal path was built. `CickThroughtodo.md`, one folder up, is
-the full account of what is done and what is open; this is only the part that
-blocks a release, in the order I would work through it.
+Written 2026-09-29, after the folder-and-goal path was built, and updated
+2026-11-12 when the adversarial run type, target credentials, retention, and the
+remaining analytics landed. This is only the part that blocks a release, in the
+order I would work through it; the modules' own docstrings are the full account
+of what each does and does not claim.
 
-The short version: **the machinery is finished, and the product has done the
-thing it exists to do — on two fixtures and on a live production site nobody
-here wrote.** Every path has been a clean one, and the site's owner knew the
-answer the model had to find, so nothing is known yet about a hard goal on an
-interface nobody involved has seen. Nothing below is a code defect; almost all
-of it is something that has to be done against a real application, and most of
-it is your call rather than mine.
+The short version: **the machinery is finished, including the adversarial run
+type, and the product has done the comprehension thing it exists to do on two
+fixtures and a live production site.** Every comprehension path has been a clean
+one, and the site's owner knew the answer the model had to find, so nothing is
+known yet about a hard goal on an interface nobody involved has seen. The attack
+run type is verified against a purpose-built vulnerable application and its
+hardened twin; it has not been run by a real model against a real application.
+Nothing below is a code defect; almost all of it is evidence that has to be
+gathered against a real application, and most of it is your call.
+
+| Designed | Code | Verified |
+|---|---|---|
+| Comprehension run type | yes | fixtures, one live production site (§1.1) |
+| Adversarial run type | yes | opposite twin fixtures only (§2.9) |
+| Scope + attestation enforcement | yes | fault-injected in the suite (§2.9) |
+| Target credentials (grey-box) | yes | storage tested; no live login tested (§2.5) |
+| Retention and media deletion | yes | unit-tested (§2.10) |
+| Controls-nobody-touched metric | yes | unit-tested (`ANALYTICS.md` §12) |
+| Container isolation | seam only | refuses rather than pretending (§2.3) |
+| Validation study | protocol + analysis | no participants (§2.8) |
 
 ---
 
@@ -154,11 +169,18 @@ people will never use.
 
 ### 2.3 Isolation
 
-Whether a run happens in a container or a light VM is a deployment question, but
-*whether to decide it* is now a ship question: the moment you point this at
-anything with real data behind it, "the browser ran on your machine with your
-network" stops being acceptable by default. Spec §2.3 chose containers over VMs;
-that is worth revisiting rather than inheriting.
+**Stated rather than assumed.** `isolation.py` detects a container runtime and
+describes the mode; `--require-isolation` refuses to run rather than proceed
+un-isolated, and says why this build cannot honour it. The desktop application
+runs the browser as a local process, which is the correct mode for a
+single-user tool on one person's computer and is not isolation.
+
+Whether a run happens in a container or a light VM remains a deployment
+decision, but *whether to decide it* is a ship question: the moment you point
+this at anything with real data behind it, "the browser ran on your machine with
+your network" stops being acceptable by default. Spec §2.3 chose containers over
+VMs; that is worth revisiting rather than inheriting. The seam exists so a
+deployment that requires isolation cannot silently proceed without it.
 
 ### 2.4 The app is single-user, by design — keep it that way
 
@@ -171,10 +193,22 @@ executes something on the strength of what a form said.
 
 ### 2.5 Reaching a signed-in state
 
-Most goals worth testing ("check out", "invite a teammate") require a session.
-There is no credential story: `Scenario.credentials_ref` exists and is unused.
-Either the application is seeded to be reachable logged-out, or you need to
-decide how credentials are supplied, stored and never shown to the probe.
+**Addressed for grey-box attack runs; still a comprehension question.** A
+comprehension run remains black-box always, because handing it credentials would
+change what it measures — the app must be seeded to be reachable logged-out, or
+the goal cannot be tested that way.
+
+For an adversarial run in grey mode, `--credentials-ref` names a stored target
+credential. `python -m clickthrough app-credentials --set staging` reads the
+password without echoing it, stores it under the same platform protection as the
+model key (separate file, separate keychain entries), and never renders it back.
+The policy receives it only when the run's knowledge mode is grey, and the run
+records that mode.
+
+**What is not tested:** there is no generic login automation. A model given a
+username and password still has to find the sign-in form on the screen, which is
+the intended behaviour — but no live application login has been exercised yet.
+The honest next step is one grey-box run against a seeded staging app.
 
 ---
 
@@ -271,6 +305,44 @@ participants with no familiarity with the application. That is recruiting and
 facilitation, not engineering, and it is the only thing that would let the
 product make a claim about people rather than about agents.
 
+### 2.9 The adversarial run type
+
+**Built, and verified in the narrow sense that matters first.** An attack run
+requires an attestation and a non-empty scope; the orchestrator refuses an
+unattested one before a browser starts. `scope.py` classifies every action
+against allowed hosts, forbidden labels, and a rate limit, and records the
+decision on the step. The Playwright substrate additionally has a request
+interceptor hook; the simulated substrate resolves destinations from the page
+model. `adversarial.py` groups steps into attempts, computes coverage and
+control-hold from the trace, and surfaces a finding only when its repro steps
+replay in a fresh substrate. `verify` asserts the pair on the page model and
+again through real Chromium: the vulnerable twin yields one validated
+access-control finding, the hardened twin yields none, an out-of-scope click is
+blocked, and an unattested scenario is refused.
+
+**What is not tested:** a real model attacking a real application. The scripted
+adversary follows labels; it proves the harness, not an attacker. The design's
+own limit applies: a clean run says only that these agents, in this scope and on
+this budget, found nothing. Every adversarial screen carries that caveat.
+
+**Still a decision, not code:** how an attestation is verified (domain proof,
+signed statement, staging-only enforcement), the frozen attack taxonomy's
+initial contents beyond the ten classes shipped, and whether adversarial
+severity adopts an existing scheme.
+
+### 2.10 Retention and privacy
+
+**Built.** `retention.py` states age, count, and media policy; `clickthrough
+retention` reports what would go and only deletes with `--apply`. It can remove
+screenshots and video from kept runs without deleting the trace, clearing the
+pointers so a report does not render a broken image. The index and history
+snapshots are pruned with the run.
+
+**Still a decision:** what the default policy should be for a real customer,
+whether trace text (DOM and AX snapshots) is also in scope, and whether the
+desktop app should apply a policy on startup rather than only when asked. The
+code makes the answer enforceable; it does not choose it.
+
 ---
 
 ## 3. Before a pilot, not before shipping
@@ -285,14 +357,16 @@ product make a claim about people rather than about agents.
   two lists drift — they were two lists that had to match and were never
   compared. Verified in a throwaway virtualenv with neither extra installed:
   `pip install --no-deps .` resolves as `clickthrough-0.1.0`, `clickthrough demo`
-  runs the whole deterministic suite (12/14 checks, 9/9 defects), and the two
-  absent extras are *skipped* by name rather than failed. That is the README's
-  "stdlib only" claim, tested rather than asserted.
+  runs the whole deterministic suite (`15/15` checks with `--fast`, `9/9`
+  comprehension defects, plus the adversarial pair), and the two absent extras
+  are *skipped* by name rather than failed. That is the README's "stdlib only"
+  claim, tested rather than asserted.
   **What is still declared rather than tested:** `requires-python = ">=3.11"` is
   what the code and its tests are written to, and only 3.14.6 has ever been run.
-- **The report's design system.** Being applied now.
-- **Retention and privacy.** The trace store keeps screenshots and video of
-  someone's application. Where do they live, for how long, and who can read them.
+- **The report's design system.** Applied: its tokens are vendored, both themes
+  work, IBM Plex is served, and the interaction and motion tokens are used.
+- **Retention and privacy.** Built (§2.10): age, count, and media policy, and a
+  command that applies it. The remaining decision is the default a customer gets.
 - **A second app.** Built: `fixtures/spa_app`, the opposite shape to
   `fixtures/demo_app` — one URL, every view rendered in the browser, so the
   served document is a shell with an empty container. It settled the thing the
@@ -318,5 +392,8 @@ product make a claim about people rather than about agents.
 - The contamination wall, and the test that the navigating agent is told nothing
   about the application (the product's defining property).
 - Infra-versus-app classification, drift detection, and severity configuration.
-- The regression harness: nine planted defects, found by two substrates.
-- `verify`: 15 checks, skipped rather than passed when an extra is absent.
+- The regression harness: eight comprehension defects plus the clean negative
+  control, found by two substrates; and the adversarial vulnerable/hardened
+  pair found and silent respectively.
+- `verify`: 16 checks with the browser extra, 15 with `--fast`; skipped rather
+  than passed when an extra is absent.

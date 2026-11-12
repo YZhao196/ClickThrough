@@ -72,6 +72,19 @@ def scenario_for(
     sanctioned: list[str] | None = None,
     url: str = "",
     start: str = "",
+    run_type: str = "comprehension",
+    objective_class: str = "",
+    knowledge_mode: str = "black",
+    allowed_hosts: list[str] | None = None,
+    forbidden_actions: list[str] | None = None,
+    rate_limit: int = 0,
+    attest: str = "",
+    attest_statement: str = "",
+    success_text: str = "",
+    success_url: str = "",
+    blast_radius: int = 0,
+    production: bool = False,
+    credentials_ref: str = "",
 ) -> Scenario:
     """The scenario a folder-and-goal run is recorded under. §2.1.
 
@@ -88,8 +101,28 @@ def scenario_for(
     nobody has. Recording the address as well is what lets a run be filed under
     what it was actually pointed at.
     """
+    from .schema import Attestation, KnowledgeMode, RunType, Scope, utc_now
+
     goal = goal.strip()
-    return Scenario(
+    kind = RunType(run_type)
+    scope = None
+    if kind is RunType.ADVERSARIAL:
+        scope = Scope(
+            allowed_hosts=tuple(allowed_hosts or ()),
+            forbidden_actions=tuple(forbidden_actions or ()),
+            rate_limit=max(0, int(rate_limit)),
+            attestation=Attestation(attest, utc_now(), attest_statement) if attest else None,
+            production=production,
+        )
+    signal: dict[str, Any] = {}
+    if success_text:
+        signal = {"kind": "text", "value": success_text}
+    elif success_url:
+        signal = {"kind": "url", "value": success_url}
+    if blast_radius:
+        signal["blast_radius"] = int(blast_radius)
+
+    scenario = Scenario(
         id=f"explore-{slug(goal)}",
         tenant_id=label or "local",
         goal_text=goal,
@@ -104,7 +137,22 @@ def scenario_for(
         # reader comes to dismiss the whole report.
         sanctioned_frictions=parse_sanctioned(sanctioned),
         app_ref=None,
+        run_type=kind,
+        knowledge_mode=KnowledgeMode(knowledge_mode),
+        objective_class=objective_class.strip(),
+        success_signal=signal,
+        scope=scope,
+        credentials_ref=credentials_ref.strip() or None,
     )
+    # The scope may still be missing its host when the target is a folder that
+    # has not been started yet; ``execute_explore`` adds the address it finds
+    # and validates there. Everything else is checked now, before a launch.
+    if kind is RunType.ADVERSARIAL and scenario.scope and (
+        scenario.scope.allowed_hosts
+        or (scenario.credentials_ref and knowledge_mode != "grey")
+    ):
+        scenario.validate()
+    return scenario
 
 
 @dataclass
@@ -242,8 +290,10 @@ def execute_explore(
     """
     from .model.client import ModelClient
     from .model.config import explain_unavailable
-    from .orchestrator import Orchestrator, RunPlan, worker_count
+    from .orchestrator import Orchestrator, RunPlan, scoped_factory, worker_count
+    from .pipeline import analyze_scenario
     from .safety import SafetyPolicy
+    from .schema import KnowledgeMode, RunType
     from .target import LaunchSpec, launch
     from .vlm.computer_use import ComputerUsePolicy
 
@@ -280,6 +330,30 @@ def execute_explore(
             "model --check` asks the same questions on its own."
         )
 
+    # Credentials are resolved before the application is started. A missing
+    # reference is a setup fault, and finding it after a launch would put the
+    # failure at the wrong end of the run.
+    target_credentials = None
+    if (
+        scenario.run_type is RunType.ADVERSARIAL
+        and scenario.knowledge_mode is KnowledgeMode.GREY
+        and scenario.credentials_ref
+    ):
+        from . import credentials as creds
+
+        target_credentials = creds.load_app_credentials(scenario.credentials_ref)
+        if target_credentials is None:
+            raise RunUnavailable(
+                f"credentials_ref {scenario.credentials_ref!r} is not stored; "
+                "add it with `python -m clickthrough app-credentials --set "
+                f"{scenario.credentials_ref}`. Nothing was started."
+            )
+    if scenario.run_type is RunType.ADVERSARIAL and scenario.scope is None:
+        raise RunUnavailable(
+            "an adversarial run needs a scope, an attestation, and at least one "
+            "allowed host (design §16.1); nothing was started"
+        )
+
     from .runner.playwright_browser import PlaywrightBrowser
 
     target = launch(
@@ -290,7 +364,31 @@ def execute_explore(
     if on_target is not None:
         on_target(target)
 
-    def factory(_app):
+    if scenario.run_type is RunType.ADVERSARIAL and scenario.scope is not None:
+        # The host a folder run answers on is only known now. A scope that
+        # named hosts keeps them; one that named none is the host the person
+        # pointed the run at, which is the narrowest honest default.
+        if not scenario.scope.allowed_hosts:
+            from urllib.parse import urlsplit
+
+            host = urlsplit(target.base_url).hostname or ""
+            if not host:
+                raise RunUnavailable(
+                    f"could not read a host from {target.base_url!r}; pass "
+                    "--allowed-host explicitly"
+                )
+            scenario.scope.allowed_hosts = (host,)
+        scenario.validate()
+
+    def policy_factory():
+        return ComputerUsePolicy(
+            client,
+            credentials=target_credentials,
+            objective_class=scenario.objective_class,
+            technique="model-directed",
+        )
+
+    def raw_factory(_app):
         return PlaywrightBrowser(
             None,
             target.base_url,
@@ -300,12 +398,17 @@ def execute_explore(
             safety=safety,
         )
 
+    # Scope wraps every substrate this path creates, including the replay
+    # validator's: a validation pass must not be able to leave the scope the
+    # original run was held to.
+    factory = scoped_factory(scenario, raw_factory)
+
     try:
         report = Orchestrator(store, factory).execute(
             RunPlan(
                 scenario=scenario,
                 app=None,
-                policy_factory=lambda: ComputerUsePolicy(client),
+                policy_factory=policy_factory,
                 n_runs=agents,
                 # A swarm runs several agents at once. One agent is one worker,
                 # so an ordinary run is unchanged.
@@ -313,6 +416,18 @@ def execute_explore(
                 start_url=target.base_url + "/",
             )
         )
+        if scenario.run_type is RunType.ADVERSARIAL:
+            # Validate every achieved or claimed attempt against a fresh
+            # substrate before anything is called a finding (§16.3). The
+            # verdict is persisted on the trace, so a later page reads the same
+            # answer without launching a browser to recompute it.
+            analyze_scenario(
+                store,
+                scenario,
+                None,
+                browser_factory=factory,
+                validate_adversarial=True,
+            )
         # Every agent's run is written up in Markdown beside its own trace, so
         # the analysis is a thing in the store rather than a page that needs a
         # server to be running. A failure to write it is not worth losing the
