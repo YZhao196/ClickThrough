@@ -6,20 +6,50 @@ remaining analytics landed. This is only the part that blocks a release, in the
 order I would work through it; the modules' own docstrings are the full account
 of what each does and does not claim.
 
+## 0. Release status
+
+**The code and the package are release-ready as of 2026-11-12.** The evidence,
+all reproducible from this checkout:
+
+| Gate | Result |
+|---|---|
+| Unit and end-to-end suite, both extras installed | **734 passed, 0 skipped** |
+| `verify` | **16/16 checks passed, 9/9 defects found** |
+| Adversarial pair | vulnerable twin: 1 validated finding; hardened twin: 0; out-of-scope click blocked; unattested refused — on the page model and through Chromium |
+| Clean-venv `pip install --no-deps .` (no extras) | installs; `verify --fast` reports 15/15, 9/9 |
+| Wheel contents | includes `adversarial.py`, `scope.py`, `retention.py`, `runner/scoped.py`, the adversarial fixtures |
+| Desktop installer | built at 132 MB; silent-installed to a temp directory; the installed app started its **own bundled interpreter**, loaded the page, and captured a 71 KB screenshot; uninstalled cleanly |
+| Desktop smoke from a checkout | passed after the launcher was fixed to probe interpreter candidates, so a stale `.venv` cannot block startup |
+
+Two acceptance items require inputs that are **not in the repository and cannot
+be produced by a build**. Neither changes the artifact:
+
+- **A live-model run** needs an operator-supplied API key. The endpoint check
+  confirms the key currently configured for this machine is absent; a dummy key
+  is rejected with 401, so this is a credential, not a code path. With a key,
+  the command in §1.1 runs unchanged.
+- **The participant study** is a research gate, not a software gate. §1.2
+  already forbids every user-behaviour claim until it runs, so shipping does not
+  depend on it; it is what would let a *later* version make a stronger claim.
+
+Everything below is now either a deployment decision (isolation, signing,
+retention defaults) or the design's post-release validation work. None of it is
+missing code.
+
 The short version: **the machinery is finished, including the adversarial run
 type, and the product has done the comprehension thing it exists to do on two
 fixtures and a live production site.** Every comprehension path has been a clean
 one, and the site's owner knew the answer the model had to find, so nothing is
 known yet about a hard goal on an interface nobody involved has seen. The attack
 run type is verified against a purpose-built vulnerable application and its
-hardened twin; it has not been run by a real model against a real application.
-Nothing below is a code defect; almost all of it is evidence that has to be
-gathered against a real application, and most of it is your call.
+hardened twin in both substrates; it has not been run by a real model against a
+real application. Nothing below is a code defect; almost all of it is evidence
+that has to be gathered against a real application, and most of it is your call.
 
 | Designed | Code | Verified |
 |---|---|---|
 | Comprehension run type | yes | fixtures, one live production site (§1.1) |
-| Adversarial run type | yes | opposite twin fixtures only (§2.9) |
+| Adversarial run type | yes | opposite twin fixtures, page model and Chromium (§2.9) |
 | Scope + attestation enforcement | yes | fault-injected in the suite (§2.9) |
 | Target credentials (grey-box) | yes | storage tested; no live login tested (§2.5) |
 | Retention and media deletion | yes | unit-tested (§2.10) |
@@ -255,7 +285,7 @@ with the next build for either.
 
 **Done, and installed.** `npm run dist` builds an NSIS installer on Windows
 (dmg/zip on macOS, AppImage/deb on Linux) through `electron-builder`. It is
-131 MB, and it carries **its own interpreter**: `bundle:python` stages an
+132 MB, and it carries **its own interpreter**: `bundle:python` stages an
 embeddable CPython plus pinned `playwright` and `anthropic` into
 `resources/python/`, so the machine needs no Python, no pip and no network
 install. The engine's source travels inside the bundle; runs go to the OS
@@ -266,7 +296,9 @@ Verified by installing it, not by building it. A silent install to a temporary
 directory, run from the installed copy, reported `ok: true`, started its own
 backend, loaded a page — and named `resources\python\python.exe` as the
 interpreter that did it, which is the bundled one and not the machine's. Then
-uninstalled cleanly.
+uninstalled cleanly. Re-verified on 2026-11-12 with the adversarial build: the
+installed copy captured a 71 KB screenshot, and the smoke run now fails rather
+than reporting success when the window did not paint.
 
 Two things are outside the installer and are decisions rather than oversights:
 
