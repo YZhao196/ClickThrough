@@ -1288,7 +1288,7 @@ def verify_model_seams_are_swappable() -> Check:
     from .judge.base import Judge
     from .judge.jev import JevJudge
     from .judge.jev_api import ClaudeJudge
-    from .model.config import available
+    from .model.config import sdk_available
     from .reviewer.base import Reviewer
     from .reviewer.deterministic import DeterministicReviewer
     from .reviewer.llm import ClaudeReviewer
@@ -1322,9 +1322,9 @@ def verify_model_seams_are_swappable() -> Check:
             "every seam accepts both a stand-in and a model-backed "
             "implementation: "
             + ", ".join(f"{k}={v}" for k, v in sorted(conforms.items()))
-            + f"; the model extra is {'installed here' if available() else 'absent here, and nothing above needed it'}"
+            + f"; the model extra is {'installed here' if sdk_available() else 'absent here, and nothing above needed it'}"
         ),
-        evidence={"conformance": conforms, "model_extra_available": available()},
+        evidence={"conformance": conforms, "model_extra_available": sdk_available()},
     )
 
 

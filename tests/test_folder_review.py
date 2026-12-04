@@ -25,7 +25,7 @@ import tempfile
 import unittest
 
 from clickthrough.model.client import ModelClient
-from clickthrough.model.config import available
+from clickthrough.model.config import sdk_available
 from clickthrough.reviewer.base import ReviewResult
 from clickthrough.reviewer.folder import FolderReviewer
 from clickthrough.schema import (
@@ -43,7 +43,7 @@ from clickthrough.store import TraceStore
 from tests.stub_model import StubModel, replies
 
 requires_sdk = unittest.skipUnless(
-    available(), "the optional anthropic extra is not installed"
+    sdk_available(), "the optional anthropic extra is not installed"
 )
 
 DEMO_APP = pathlib.Path(__file__).resolve().parent.parent / "fixtures" / "demo_app"

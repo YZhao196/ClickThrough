@@ -25,7 +25,7 @@ from clickthrough.judge.base import JudgeRequest, QuestionKind, QuestionSpec
 from clickthrough.judge.jev_api import ClaudeJudge
 from clickthrough.judge.taxonomy import ABSTAIN
 from clickthrough.model.client import ModelClient
-from clickthrough.model.config import ModelConfig, available
+from clickthrough.model.config import ModelConfig, sdk_available
 from clickthrough.orchestrator import run_scenario
 from clickthrough.pipeline import (
     analyze_scenario,
@@ -42,7 +42,7 @@ from clickthrough.vlm.scripted import PROFILES, ScriptedPolicy
 from tests.stub_model import Reply, StubModel, replies, scripted
 
 requires_sdk = unittest.skipUnless(
-    available(), "the optional anthropic extra is not installed"
+    sdk_available(), "the optional anthropic extra is not installed"
 )
 
 

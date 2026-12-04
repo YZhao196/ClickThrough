@@ -539,10 +539,10 @@ class TestTheKeyReachesTheWire(unittest.TestCase):
 
     def setUp(self) -> None:
         try:
-            from clickthrough.model.config import available
+            from clickthrough.model.config import sdk_available
         except ImportError:  # pragma: no cover
             raise unittest.SkipTest("the model extra is absent")
-        if not available():
+        if not sdk_available():
             raise unittest.SkipTest("the model extra is absent")
 
     def test_a_stored_key_is_sent(self) -> None:

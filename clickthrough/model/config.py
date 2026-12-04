@@ -152,6 +152,23 @@ class ModelConfig:
         return PRICES.get(self.model)
 
 
+def sdk_available() -> bool:
+    """Whether the Anthropic SDK is importable, whichever provider is configured.
+
+    ``available()`` answers a different question: whether the *configured*
+    protocol can run, which is true on the OpenAI-compatible path with no
+    package installed. Code that imports ``anthropic`` itself — the model-layer
+    tests, and anything speaking the Messages protocol directly — has to ask
+    this one, or a machine configured for Ollama reports the extra as present
+    and then fails on the import.
+    """
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def available(protocol: str | None = None) -> bool:
     """Whether the configured protocol can run here.
 
@@ -167,11 +184,7 @@ def available(protocol: str | None = None) -> bool:
             protocol = PROTOCOL_ANTHROPIC
     if protocol == PROTOCOL_OPENAI:
         return True
-    try:
-        import anthropic  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    return sdk_available()
 
 
 def explain_unavailable(protocol: str | None = None) -> str:
@@ -187,6 +200,7 @@ def explain_unavailable(protocol: str | None = None) -> str:
 __all__ = [
     "ModelConfig",
     "available",
+    "sdk_available",
     "explain_unavailable",
     "local_interpreter",
     "DEFAULT_MODEL",

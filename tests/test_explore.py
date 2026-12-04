@@ -22,7 +22,7 @@ import tempfile
 import unittest
 
 from clickthrough.model.client import ModelClient
-from clickthrough.model.config import available as model_available
+from clickthrough.model.config import sdk_available
 from clickthrough.orchestrator import Orchestrator, RunPlan
 from clickthrough.schema import ActionKind, FailureClass, Outcome, Scenario
 from clickthrough.store import TraceStore
@@ -40,7 +40,7 @@ DEMO_APP = pathlib.Path(__file__).resolve().parent.parent / "fixtures" / "demo_a
 GOAL = "Create a workspace"
 
 requires_both = unittest.skipUnless(
-    browser_available() and model_available(),
+    browser_available() and sdk_available(),
     "the browser and model extras are both required",
 )
 

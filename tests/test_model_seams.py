@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import unittest
 
-from clickthrough.model.config import ModelConfig, available
+from clickthrough.model.config import ModelConfig, sdk_available
 from clickthrough.model.client import (
     ModelClient,
     ModelRefused,
@@ -33,7 +33,7 @@ from clickthrough.vlm.base import Control, Observation, assert_observation_clean
 from tests.stub_model import Reply, StubModel, image_blocks, replies
 
 requires_sdk = unittest.skipUnless(
-    available(), "the optional anthropic extra is not installed"
+    sdk_available(), "the optional anthropic extra is not installed"
 )
 
 
