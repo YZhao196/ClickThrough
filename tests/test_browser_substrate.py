@@ -116,6 +116,35 @@ class TestHoverHiddenIsReallyHidden(BrowserCase):
         self.browser.click("l.card")
         self.assertIn("l.open", self.visible())
 
+    def test_hovering_the_card_paints_it(self) -> None:
+        self.browser.hover("l.card")
+        self.assertIn("l.open", self.visible())
+
+
+class TestPointerAndKeyActionsInARealBrowser(BrowserCase):
+    """The new actions through Chromium, not just through the page model."""
+
+    app_id = "hover_hidden"
+
+    def test_right_click_does_not_follow_the_control(self) -> None:
+        before = self.browser.current_url()
+        result = self.browser.click("l.card", button="right")
+        self.assertTrue(result.ok)
+        self.assertEqual(self.browser.current_url(), before)
+
+    def test_double_click_reaches_the_engine(self) -> None:
+        result = self.browser.click("l.card", clicks=2)
+        self.assertTrue(result.ok)
+
+    def test_a_drag_is_sent_as_press_move_release(self) -> None:
+        result = self.browser.drag_point(100, 120, 320, 180)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.hit_target_missed)
+
+    def test_a_key_chord_reaches_the_engine(self) -> None:
+        result = self.browser.press("Enter")
+        self.assertTrue(result.ok)
+
 
 class TestUnlabelledIconIsReallyNameless(BrowserCase):
     app_id = "unlabelled_icon"

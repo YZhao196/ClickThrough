@@ -102,6 +102,13 @@ class ActionKind(str, Enum):
     BACK = "back"
     SUBMIT = "submit"
     WAIT = "wait"
+    # Pointer actions beyond a plain click. A button press with no click, a
+    # press-drag-release, and a keyboard chord were the three things a
+    # computer-use probe could not do; each is its own kind because each
+    # produces a different fact and a different safety question.
+    HOVER = "hover"
+    DRAG = "drag"
+    PRESS = "press"
     ABANDON = "abandon"
     # The probe declares the goal accomplished. Distinct from ABANDON because
     # they are opposite outcomes, and a computer-use agent — which has no URL
@@ -273,10 +280,22 @@ class Action:
     # actually had — never a synthesised ref for a click that was made at an
     # address (§2.3).
     point: tuple[int, int] | None = None
+    # Where a drag ends. A drag is the only pointer action with two addresses,
+    # and keeping both means the trace can say what was dragged where.
+    end_point: tuple[int, int] | None = None
+    # A keyboard chord, e.g. "Enter" or "Control+z", for a press. Kept apart
+    # from `text` because typing a string and pressing a key are different
+    # actions with different consequences.
+    keys: str | None = None
+    # Which mouse button, and how many clicks. Right-click and double-click are
+    # clicks, not new kinds: they land on the same control and the same
+    # safeguards apply, so the trace carries the distinction as data.
+    button: str = "left"
+    clicks: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         d = {"kind": self.kind.value}
-        for k in ("target_node_ref", "text", "believed_label"):
+        for k in ("target_node_ref", "text", "believed_label", "keys"):
             v = getattr(self, k)
             if v is not None:
                 d[k] = v
@@ -284,6 +303,12 @@ class Action:
             d["scroll_delta"] = self.scroll_delta
         if self.point is not None:
             d["point"] = list(self.point)
+        if self.end_point is not None:
+            d["end_point"] = list(self.end_point)
+        if self.button != "left":
+            d["button"] = self.button
+        if self.clicks != 1:
+            d["clicks"] = self.clicks
         return d
 
 
@@ -400,6 +425,10 @@ class Step:
                 scroll_delta=a.get("scroll_delta", 0),
                 believed_label=a.get("believed_label"),
                 point=_point(a.get("point")),
+                end_point=_point(a.get("end_point")),
+                keys=a.get("keys"),
+                button=str(a.get("button") or "left"),
+                clicks=int(a.get("clicks") or 1),
             ),
             timestamp=d["timestamp"],
             dom_delta=DOMDelta(
@@ -591,8 +620,9 @@ class Scope:
 
     allowed_hosts: tuple[str, ...] = ()
     forbidden_actions: tuple[str, ...] = ()
-    # Maximum consequential actions (click, type, submit, navigate) per run.
-    # Zero means no per-run cap, which is only sensible with a time window.
+    # Maximum consequential actions (click, type, submit, navigate, press,
+    # drag) per run. Zero means no per-run cap, which is only sensible with a
+    # time window.
     rate_limit: int = 0
     window_seconds: float = 0.0
     attestation: Attestation | None = None

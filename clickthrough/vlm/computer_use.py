@@ -1,9 +1,9 @@
-"""A computer-use probe: sees a screenshot, clicks at a coordinate. §2.1, §2.3.
+"""A computer-use probe: sees a screenshot, acts at a coordinate. §2.1, §2.3.
 
 This is the probe for the product's actual flow. The user points the tool at
 their application folder and states a goal; a model that has been told *nothing*
 about those files has to work out how to get there, by looking at the screen and
-clicking.
+acting on it — clicking, hovering, dragging, typing, or pressing a key.
 
 **It receives the goal and the screenshot. That is the whole of it.** No
 element names, no route table, no source, no affordance list — because the
@@ -58,7 +58,7 @@ class ProbeUnusable(RuntimeError):
 SYSTEM = """You are using a web application to accomplish a goal.
 
 You will be shown the current screen as an image. Decide the single next action
-that most plausibly moves you toward the goal, and give it as a click at a
+that most plausibly moves you toward the goal, and give it as an action at a
 coordinate in that image.
 
 You have no instructions beyond the goal and no knowledge of this application.
@@ -69,7 +69,10 @@ Guidance:
     not necessarily the one that does what the goal asks.
   - If the screen does not show anything that could advance the goal, scroll: the
     control may be below the fold.
-  - When the goal is accomplished, say `done` rather than continuing to click.
+  - Some controls appear or change when hovered, and some are moved by dragging
+    rather than clicking. Use `hover` and `drag` when the screen calls for them.
+  - A form usually needs a click on its submit control, or a `press` of Enter.
+  - When the goal is accomplished, say `done` rather than continuing to act.
   - If nothing on this screen could plausibly advance the goal and scrolling will
     not help, say `abandon`. An honest refusal is useful; a guess wastes a step.
 
@@ -77,15 +80,18 @@ This guidance deliberately names no example labels. Which words an application
 uses for its own actions is part of what the measurement is of, and a prompt
 that guessed at them would be handing the agent a piece of the answer.
 
-For `click`, give `x` and `y` in the image's own pixel coordinates, measured from
-its top-left corner.
+For pointer actions, give `x` and `y` in the image's own pixel coordinates,
+measured from its top-left corner. A `drag` also gives `to_x` and `to_y` for
+where it ends. A `press` gives `key`, a key name or chord such as Enter, Tab,
+Escape, or Control+z.
 
 Answer with a single JSON object and nothing else — no sentence before it and
 none after — with exactly these keys:
 
-  {"action": "click" | "type" | "scroll" | "back" | "done" | "abandon",
-   "x": 0, "y": 0, "text": "", "scroll_delta": 0,
-   "target": "", "reasoning": "", "confidence": 0.0}
+  {"action": "click" | "double_click" | "right_click" | "drag" | "hover"
+             | "type" | "press" | "scroll" | "back" | "done" | "abandon",
+   "x": 0, "y": 0, "to_x": 0, "to_y": 0, "text": "", "key": "",
+   "scroll_delta": 0, "target": "", "reasoning": "", "confidence": 0.0}
 
 This is stated here as well as in the request's schema because not every
 endpoint honours a schema, and one that silently ignores it turns every step
@@ -97,13 +103,40 @@ ACTION_SCHEMA: dict[str, Any] = {
     "properties": {
         "action": {
             "type": "string",
-            "enum": ["click", "type", "scroll", "back", "done", "abandon"],
+            "enum": [
+                "click",
+                "double_click",
+                "right_click",
+                "drag",
+                "hover",
+                "type",
+                "press",
+                "scroll",
+                "back",
+                "done",
+                "abandon",
+            ],
         },
-        "x": {"type": "integer", "description": "Click x, in image pixels."},
-        "y": {"type": "integer", "description": "Click y, in image pixels."},
+        "x": {"type": "integer", "description": "Pointer x, in image pixels."},
+        "y": {"type": "integer", "description": "Pointer y, in image pixels."},
+        "to_x": {
+            "type": "integer",
+            "description": "Where a drag ends, x, in image pixels.",
+        },
+        "to_y": {
+            "type": "integer",
+            "description": "Where a drag ends, y, in image pixels.",
+        },
         "text": {
             "type": "string",
             "description": "Text to type, when the action is 'type'.",
+        },
+        "key": {
+            "type": "string",
+            "description": (
+                "A key name or chord to press, when the action is 'press' — "
+                "for example Enter, Tab, Escape, or Control+z."
+            ),
         },
         "scroll_delta": {
             "type": "integer",
@@ -123,7 +156,10 @@ ACTION_SCHEMA: dict[str, Any] = {
         "action",
         "x",
         "y",
+        "to_x",
+        "to_y",
         "text",
+        "key",
         "scroll_delta",
         "target",
         "reasoning",
@@ -251,19 +287,47 @@ class ComputerUsePolicy:
             # it is recorded as evidence. See `ProbeUnusable`.
             raise ProbeUnusable(_unusable_reply(reply, verb))
         x, y = _int(data.get("x")), _int(data.get("y"))
+        to_x, to_y = _int(data.get("to_x")), _int(data.get("to_y"))
+        key = str(data.get("key") or "").strip()
         target = str(data.get("target") or "").strip()
         reasoning = str(data.get("reasoning") or "").strip()
+        button = "right" if verb == "right_click" else "left"
+        clicks = 2 if verb == "double_click" else 1
+
+        if verb == "press" and not key:
+            # A press with no key cannot be carried out. It is not an
+            # abstention — the model answered, just not with an action.
+            raise ProbeUnusable(_unusable_reply(reply, f"{verb} with no key"))
 
         width, height = png_size(observation.screenshot_png or b"")
-        if verb in ("click", "type") and not _in_viewport(x, y, width, height):
-            # Outside the window. Counting it as a click would credit the probe
-            # with an attempt it did not make anywhere real.
+        pointer = verb in (
+            "click", "double_click", "right_click", "hover", "type", "drag",
+        )
+        off_screen = pointer and not _in_viewport(x, y, width, height)
+        if verb == "drag" and not off_screen:
+            # Both ends of a drag have to be on the screen: a drag that ends
+            # outside the window is not an attempt the probe made anywhere real.
+            off_screen = not _in_viewport(to_x, to_y, width, height)
+        if off_screen:
+            # Outside the window. Counting it as an action would credit the
+            # probe with an attempt it did not make anywhere real.
             self._trail.append(f"{verb} at ({x},{y}) — outside the window")
-            self._last_record = self._record(observation, verb, x, y, target,
-                                             reasoning, reply, "off_screen")
+            self._last_record = self._record(
+                observation, verb, x, y, target, reasoning, reply, "off_screen",
+                end=(to_x, to_y) if verb == "drag" else None,
+                key=key,
+                button=button,
+                clicks=clicks,
+            )
             return Action(kind=ActionKind.SCROLL, scroll_delta=600)
 
-        record = self._record(observation, verb, x, y, target, reasoning, reply, "")
+        record = self._record(
+            observation, verb, x, y, target, reasoning, reply, "",
+            end=(to_x, to_y) if verb == "drag" else None,
+            key=key,
+            button=button,
+            clicks=clicks,
+        )
 
         if verb == "done":
             self._last_record = record
@@ -287,9 +351,40 @@ class ComputerUsePolicy:
             text = str(data.get("text") or "")
             self._trail.append(f"typed {text!r}")
             return Action(kind=ActionKind.TYPE, text=text)
+        if verb == "press":
+            self._last_record = record
+            self._trail.append(f"pressed {key!r}")
+            return Action(kind=ActionKind.PRESS, keys=key)
+        described = f" (believed to be {target!r})" if target else ""
+        if verb == "hover":
+            self._last_record = record
+            self._trail.append(f"hovered ({x},{y}){described}")
+            return Action(
+                kind=ActionKind.HOVER,
+                point=(x, y),
+                believed_label=target or None,
+            )
+        if verb == "drag":
+            self._last_record = record
+            self._trail.append(f"dragged ({x},{y}) to ({to_x},{to_y}){described}")
+            return Action(
+                kind=ActionKind.DRAG,
+                point=(x, y),
+                end_point=(to_x, to_y),
+                believed_label=target or None,
+            )
+        if verb in ("right_click", "double_click"):
+            self._last_record = record
+            self._trail.append(f"{verb.replace('_', '-')}ed ({x},{y}){described}")
+            return Action(
+                kind=ActionKind.CLICK,
+                point=(x, y),
+                button=button,
+                clicks=clicks,
+                believed_label=target or None,
+            )
         # click
         self._last_record = record
-        described = f" (believed to be {target!r})" if target else ""
         self._trail.append(f"clicked ({x},{y}){described}")
         return Action(
             kind=ActionKind.CLICK,
@@ -307,11 +402,20 @@ class ComputerUsePolicy:
         reasoning: str,
         reply: Any,
         note: str,
+        *,
+        end: tuple[int, int] | None = None,
+        key: str = "",
+        button: str = "left",
+        clicks: int = 1,
     ) -> dict[str, Any]:
         return {
             "step_index": observation.step_index,
             "action": verb,
             "point": [x, y],
+            "end_point": list(end) if end is not None else None,
+            "key": key or None,
+            "button": button,
+            "clicks": clicks,
             "target": target,
             "abstained": verb in ("abandon", "done"),
             "reached_goal": verb == "done",

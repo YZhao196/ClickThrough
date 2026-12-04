@@ -308,7 +308,7 @@ python -m clickthrough retention --days 30 --drop-media --apply
 |---|---|---|
 | `schema.py` | §5, §10 | Domain types. **Enforces the determinism seam as a type system.** |
 | `target.py` | §2.1 | Starts your application from its folder, finds the URL it came up on, stops it after |
-| `vlm/computer_use.py` | §2.1, §2.3 | The product's probe: a screenshot and a goal, and a click at a coordinate |
+| `vlm/computer_use.py` | §2.1, §2.3 | The product's probe: a screenshot and a goal, and the next pointer or keyboard action |
 | `retrieval.py` | §4.2, §4.5 | The reviewer's first input: source for the traversed routes, from a scoped read-only checkout |
 | `reviewer/folder.py` | §2.7, §4.1 | The correctness key for an app nobody has a model of: reads your source and judges the recorded traversal |
 | `model/` | §2.7, §4.5 | The one place a request is made: configuration, cost accounting, refusal handling |
@@ -462,7 +462,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 745 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 768 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -480,12 +480,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 745 passed and nothing skipped**,
+**With both extras installed the suite reports 768 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 745 with 66 skipped, and reports SKIP rather
+without the extras sees the same 768 with the optional-extra tests skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -603,7 +603,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 745 unit and end-to-end tests (66 skipped without the extras)
+tests/                 768 unit and end-to-end tests (optional-extra tests skipped without them)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)

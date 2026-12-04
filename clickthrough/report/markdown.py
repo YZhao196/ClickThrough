@@ -29,6 +29,9 @@ SCREEN_EXCERPT = 700
 # here because a Markdown file has no CSS to read a label from.
 ACTION_WORDS = {
     "click": "Clicked",
+    "hover": "Hovered over",
+    "drag": "Dragged",
+    "press": "Pressed a key",
     "type": "Typed into",
     "scroll": "Scrolled the page",
     "back": "Went back",
@@ -49,7 +52,15 @@ def _target(scenario: dict[str, Any]) -> str:
 
 
 def _action_line(step: dict[str, Any]) -> str:
-    verb = ACTION_WORDS.get(str(step.get("action")), "Acted")
+    action = str(step.get("action"))
+    if action == "click" and step.get("clicks") == 2:
+        verb = "Double-clicked"
+    elif action == "click" and step.get("button") == "right":
+        verb = "Right-clicked"
+    elif action == "press" and step.get("keys"):
+        return f"Pressed {step['keys']!r}"
+    else:
+        verb = ACTION_WORDS.get(action, "Acted")
     label = str(step.get("believed_label") or "")
     if label:
         return f"{verb} “{label}”"

@@ -235,9 +235,34 @@ def replay_attempt(
         for step in steps:
             action = step.action
             if action.point is not None and action.kind.value in ("click", "navigate", "submit"):
-                result = browser.click_point(action.point[0], action.point[1])
+                result = browser.click_point(
+                    action.point[0],
+                    action.point[1],
+                    button=action.button,
+                    clicks=action.clicks,
+                )
             elif action.kind.value in ("click", "navigate", "submit"):
-                result = browser.click(action.target_node_ref or "")
+                result = browser.click(
+                    action.target_node_ref or "",
+                    button=action.button,
+                    clicks=action.clicks,
+                )
+            elif action.kind.value == "hover":
+                if action.point is not None:
+                    result = browser.hover_point(action.point[0], action.point[1])
+                else:
+                    result = browser.hover(action.target_node_ref or "")
+            elif action.kind.value == "drag":
+                if action.point is None or action.end_point is None:
+                    continue
+                result = browser.drag_point(
+                    action.point[0],
+                    action.point[1],
+                    action.end_point[0],
+                    action.end_point[1],
+                )
+            elif action.kind.value == "press":
+                result = browser.press(action.keys or "")
             elif action.kind.value == "type":
                 if action.target_node_ref:
                     result = browser.type_text(action.target_node_ref, action.text or "")

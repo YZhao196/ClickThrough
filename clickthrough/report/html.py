@@ -3489,6 +3489,9 @@ _OVERLAY_JS = """
   // should not have to be told that `click` means somebody clicked.
   var ACTION_WORDS = {
     click: "Clicked",
+    hover: "Hovered over",
+    drag: "Dragged",
+    press: "Pressed a key",
     type: "Typed into the field labelled",
     scroll: "Scrolled the page",
     back: "Went back",
@@ -3501,6 +3504,9 @@ _OVERLAY_JS = """
       return ACTION_WORDS[step.action];
     }
     var verb = ACTION_WORDS[step.action] || "Acted";
+    if (step.action === "click" && step.clicks === 2) { verb = "Double-clicked"; }
+    else if (step.action === "click" && step.button === "right") { verb = "Right-clicked"; }
+    if (step.action === "press" && step.keys) { return "Pressed “" + step.keys + "”"; }
     if (step.believed_label) { return verb + " “" + step.believed_label + "”"; }
     return verb + " at the recorded coordinates.";
   }

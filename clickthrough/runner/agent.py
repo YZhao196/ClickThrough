@@ -243,10 +243,16 @@ class AgentRunner:
                 ax_after_ref=f"{run_id}/steps/{index:04d}.ax.json",
                 dwell_seconds=cfg.think_seconds,
                 hit_target_missed=result.hit_target_missed,
-                # Only a click has something under it. The substrate read the
-                # control at those coordinates before clicking, and that read
-                # was used by the safety guard and then thrown away.
-                hit_label=self._hit_label(browser) if action.kind is ActionKind.CLICK else "",
+                # Only pointer actions have something under them. The
+                # substrate read the control at those coordinates before
+                # acting, and that read was used by the safety guard and then
+                # thrown away.
+                hit_label=(
+                    self._hit_label(browser)
+                    if action.kind
+                    in (ActionKind.CLICK, ActionKind.HOVER, ActionKind.DRAG)
+                    else ""
+                ),
                 # A refusal is its own field, never `error_message`: the
                 # analyzer counts errors as application trouble, and our own
                 # guard declining to act is not that (§2.2).
@@ -346,11 +352,13 @@ class AgentRunner:
         fact the analyzer exists to compute.
 
         The test is the action *kind* rather than ``step.refused``: a dry run
-        never takes a click or a keystroke, whichever substrate is underneath,
-        and the two substrates report a refusal differently — which is exactly
-        the kind of coupling that makes a behaviour work on one and not the
-        other. Scroll and back are allowed in a dry run and are left alone, so
-        a repeated scroll is not conclusive: it may simply be scrolling further.
+        never takes a click, a drag, or a keystroke, whichever substrate is
+        underneath, and the two substrates report a refusal differently — which
+        is exactly the kind of coupling that makes a behaviour work on one and
+        not the other. Scroll and back are allowed in a dry run and are left
+        alone, so a repeated scroll is not conclusive: it may simply be
+        scrolling further. Hover is allowed too — it presses nothing — but a
+        repeated identical hover cannot reveal anything new.
         """
         safety = getattr(browser, "safety", None)
         if not getattr(safety, "dry_run", False):
@@ -358,7 +366,13 @@ class AgentRunner:
         if len(run.steps) < 2:
             return False
         last, previous = run.steps[-1], run.steps[-2]
-        if last.action.kind not in (ActionKind.CLICK, ActionKind.TYPE):
+        if last.action.kind not in (
+            ActionKind.CLICK,
+            ActionKind.TYPE,
+            ActionKind.PRESS,
+            ActionKind.DRAG,
+            ActionKind.HOVER,
+        ):
             return False
         return last.action == previous.action
 
@@ -612,9 +626,35 @@ class AgentRunner:
             ActionKind.NAVIGATE,
             ActionKind.SUBMIT,
         ):
-            return browser.click_point(action.point[0], action.point[1])
+            return browser.click_point(
+                action.point[0],
+                action.point[1],
+                button=action.button,
+                clicks=action.clicks,
+            )
         if action.kind in (ActionKind.CLICK, ActionKind.NAVIGATE, ActionKind.SUBMIT):
-            return browser.click(action.target_node_ref or "")
+            return browser.click(
+                action.target_node_ref or "",
+                button=action.button,
+                clicks=action.clicks,
+            )
+        if action.kind is ActionKind.HOVER:
+            if action.point is not None:
+                return browser.hover_point(action.point[0], action.point[1])
+            return browser.hover(action.target_node_ref or "")
+        if action.kind is ActionKind.DRAG:
+            if action.point is None or action.end_point is None:
+                return ActionResult(
+                    ok=False, error="a drag needs a start and an end point"
+                )
+            return browser.drag_point(
+                action.point[0],
+                action.point[1],
+                action.end_point[0],
+                action.end_point[1],
+            )
+        if action.kind is ActionKind.PRESS:
+            return browser.press(action.keys or "")
         if action.kind is ActionKind.TYPE:
             if action.target_node_ref:
                 return browser.type_text(action.target_node_ref, action.text or "")

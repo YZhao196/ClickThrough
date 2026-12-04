@@ -53,23 +53,78 @@ class ScopedBrowser:
 
     # -- actions ----------------------------------------------------------
 
-    def click(self, node_ref: str) -> ActionResult:
+    def click(
+        self, node_ref: str, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         label = self._label_of(node_ref)
         destination = self._destination_of(node_ref)
         blocked = self._refuse("click", label=label, destination=destination)
         if blocked is not None:
             return blocked
-        result = self.inner.click(node_ref)
+        result = self.inner.click(node_ref, button=button, clicks=clicks)
         self._after(result)
         return result
 
-    def click_point(self, x: int, y: int) -> ActionResult:
+    def click_point(
+        self, x: int, y: int, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         label = self._label_at(x, y)
         destination = self._destination_at(x, y)
         blocked = self._refuse("click", label=label, destination=destination)
         if blocked is not None:
             return blocked
-        result = self.inner.click_point(x, y)
+        result = self.inner.click_point(x, y, button=button, clicks=clicks)
+        self._after(result)
+        return result
+
+    def hover(self, node_ref: str) -> ActionResult:
+        # Hovering consumes no rate budget: it changes nothing on the server,
+        # and charging a limiter for looking would let a page's length decide
+        # when an attack stopped.
+        blocked = self._refuse(
+            "hover", label=self._label_of(node_ref), count=False
+        )
+        if blocked is not None:
+            return blocked
+        result = self.inner.hover(node_ref)
+        self._after(result)
+        return result
+
+    def hover_point(self, x: int, y: int) -> ActionResult:
+        blocked = self._refuse("hover", label=self._label_at(x, y), count=False)
+        if blocked is not None:
+            return blocked
+        result = self.inner.hover_point(x, y)
+        self._after(result)
+        return result
+
+    def drag_point(
+        self, start_x: int, start_y: int, end_x: int, end_y: int
+    ) -> ActionResult:
+        # Both ends are judged: a drag can pick something up on a harmless
+        # control and drop it on a destructive one.
+        labels = " ".join(
+            part
+            for part in (
+                self._label_at(start_x, start_y),
+                self._label_at(end_x, end_y),
+            )
+            if part
+        )
+        blocked = self._refuse("drag", label=labels)
+        if blocked is not None:
+            return blocked
+        result = self.inner.drag_point(start_x, start_y, end_x, end_y)
+        self._after(result)
+        return result
+
+    def press(self, keys: str) -> ActionResult:
+        # A key chord can submit a form or confirm a dialog, so it is
+        # consequential and counted like a click.
+        blocked = self._refuse("press")
+        if blocked is not None:
+            return blocked
+        result = self.inner.press(keys)
         self._after(result)
         return result
 
@@ -143,12 +198,20 @@ class ScopedBrowser:
         control = getattr(self.inner, "last_control", lambda: "")()
         return control or ""
 
-    def _refuse(self, kind: str, *, label: str = "", destination: str = "") -> ActionResult | None:
+    def _refuse(
+        self,
+        kind: str,
+        *,
+        label: str = "",
+        destination: str = "",
+        count: bool = True,
+    ) -> ActionResult | None:
         decision, reason = self.guard.check(kind, label=label, destination=destination)
         if decision is ScopeDecision.BLOCKED:
             self._set_scope(decision, reason)
             return ActionResult(ok=False, refused=reason)
-        self.guard.record_allowed()
+        if count:
+            self.guard.record_allowed()
         self._set_scope(decision, "")
         return None
 

@@ -287,16 +287,25 @@ def _script(kind: str) -> str:
     return f"""
 (function(){{
   {boot}
+  function reveal(el) {{
+    var reveals = el.getAttribute('data-reveals');
+    if (!reveals) return;
+    reveals.split(',').forEach(function(ref){{
+      var t = document.querySelector('[data-ref="'+ref+'"]');
+      if (t) t.classList.add('revealed');
+    }});
+  }}
+  // Hovering is what the fixture models; it also happens to be how a real
+  // control with a reveal-on-hover menu behaves, and a probe that cannot hover
+  // has to say so rather than get the reveal for free.
+  document.addEventListener('mouseover', function(ev){{
+    var el = ev.target.closest('[data-ref]');
+    if (el) reveal(el);
+  }});
   document.addEventListener('click', function(ev){{
     var el = ev.target.closest('[data-ref]');
     if (!el) return;
-    var reveals = el.getAttribute('data-reveals');
-    if (reveals) {{
-      reveals.split(',').forEach(function(ref){{
-        var t = document.querySelector('[data-ref="'+ref+'"]');
-        if (t) t.classList.add('revealed');
-      }});
-    }}
+    reveal(el);
     var dismisses = el.getAttribute('data-dismisses');
     if (dismisses) {{
       var ov = document.getElementById('ct-overlay');

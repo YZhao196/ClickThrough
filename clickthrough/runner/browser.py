@@ -55,9 +55,13 @@ class BrowserSession(Protocol):
     def observe(self) -> RenderedScreen:
         """The current rendered screen, as the agent perceives it."""
 
-    def click(self, node_ref: str) -> ActionResult: ...
+    def click(
+        self, node_ref: str, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult: ...
 
-    def click_point(self, x: int, y: int) -> ActionResult:
+    def click_point(
+        self, x: int, y: int, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         """Click at a viewport coordinate. §2.3.
 
         The action a real computer-use probe produces, and the only one
@@ -67,7 +71,32 @@ class BrowserSession(Protocol):
         that can only click by ref should still answer this, resolving the
         point as best it can, rather than refuse — a probe that cannot act
         cannot be measured.
+
+        ``button`` and ``clicks`` carry right-click and double-click; both land
+        on the same control as a plain click and none of the safeguards change.
         """
+
+    def hover(self, node_ref: str) -> ActionResult: ...
+
+    def hover_point(self, x: int, y: int) -> ActionResult:
+        """Move the pointer over a coordinate without pressing a button.
+
+        Some controls are painted only while hovered; a probe that cannot hover
+        cannot discover them, and that failure is a fact about the interface.
+        """
+
+    def drag_point(
+        self, start_x: int, start_y: int, end_x: int, end_y: int
+    ) -> ActionResult:
+        """Press at one coordinate, move to another, and release.
+
+        Sliders, sortable lists, canvas tools, and map panning are reachable no
+        other way. The safety guard reads the control under both ends, because
+        a drag can drop something somewhere consequential.
+        """
+
+    def press(self, keys: str) -> ActionResult:
+        """Press a key or chord, such as Enter, Tab, Escape, or Control+z."""
 
     def type_text(self, node_ref: str, text: str) -> ActionResult: ...
 

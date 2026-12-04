@@ -333,7 +333,9 @@ class PlaywrightBrowser:
 
     # -- interaction ------------------------------------------------------
 
-    def click(self, node_ref: str) -> ActionResult:
+    def click(
+        self, node_ref: str, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         before = self._snapshot()
         node = self._screen().node(node_ref)
         locator = self._page.locator(f'[data-ref="{node_ref}"]')
@@ -361,7 +363,9 @@ class PlaywrightBrowser:
             # what "on screen" means, so it was already a hit-target miss.
             return self._result(before, changed=0)
 
-        locator.click(timeout=self.action_timeout_ms)
+        locator.click(
+            timeout=self.action_timeout_ms, button=button, click_count=clicks
+        )
         self._settle()
 
         node = self._screen().node(node_ref) or node
@@ -389,7 +393,9 @@ class PlaywrightBrowser:
         changed = 1 if node.role in ("checkbox",) else 0
         return self._result(before, changed=changed, changed_nodes=(node_ref,))
 
-    def click_point(self, x: int, y: int) -> ActionResult:
+    def click_point(
+        self, x: int, y: int, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         """Click at a viewport coordinate, as a computer-use probe does.
 
         The page is never modified to make this work: the click is a real mouse
@@ -426,7 +432,7 @@ class PlaywrightBrowser:
             with self._page.expect_navigation(
                 wait_until="commit", timeout=self.NAVIGATION_START_MS
             ):
-                self._page.mouse.click(x, y)
+                self._page.mouse.click(x, y, button=button, click_count=clicks)
         except Exception as exc:  # noqa: BLE001 — two different things land here
             if "Timeout" not in type(exc).__name__:
                 # The click itself was refused. A click that merely navigated
@@ -451,8 +457,118 @@ class PlaywrightBrowser:
             return result
         return result
 
+    def hover(self, node_ref: str) -> ActionResult:
+        before = self._snapshot()
+        node = self._screen().node(node_ref)
+        try:
+            row = self._row(node_ref)
+        except KeyError:
+            return ActionResult(ok=False, hit_target_missed=True)
+        if node is None or not row["on_screen"]:
+            return ActionResult(ok=False, hit_target_missed=True)
+        self._drain_events()
+        self._page.locator(f'[data-ref="{node_ref}"]').hover(
+            timeout=self.action_timeout_ms
+        )
+        self._settle()
+        return self._result(before, changed=0, changed_nodes=(node_ref,))
+
+    def hover_point(self, x: int, y: int) -> ActionResult:
+        """Move the pointer over a coordinate, pressing nothing.
+
+        Hovering empty space is a miss, not an action: the probe moved the mouse
+        somewhere no control is, and calling that a hover would credit it with
+        an attempt it did not make on anything.
+        """
+        before = self._snapshot()
+        intended = self._hit_test(x, y)
+        self._drain_events()
+        self._page.mouse.move(x, y)
+        self._settle()
+        hit = self._hit_test(x, y)
+        self._last_hit = hit
+        result = self._result(
+            before, changed=0, changed_nodes=(hit["ref"],) if hit["ref"] else ()
+        )
+        result.hit_target_missed = (
+            intended.get("nothing")
+            or not intended.get("in_viewport")
+            or hit.get("nothing")
+            or not hit.get("in_viewport")
+        )
+        return result
+
+    def drag_point(
+        self, start_x: int, start_y: int, end_x: int, end_y: int
+    ) -> ActionResult:
+        """Press at the start, move to the end, release.
+
+        Both ends are hit-tested before the button goes down: the guard has to
+        read the control at the start *and* what the drag would drop onto, and
+        neither can be read after the page has moved.
+        """
+        before = self._snapshot()
+        start = self._hit_test(start_x, start_y)
+        end = self._hit_test(end_x, end_y)
+        verdict = self.safety.verdict(
+            start.get("text"),
+            start.get("ref"),
+            start.get("href"),
+            end.get("text"),
+            end.get("ref"),
+            end.get("href"),
+        )
+        if verdict.refused:
+            self._last_hit = start
+            return ActionResult(ok=False, refused=verdict.reason)
+
+        self._drain_events()
+        try:
+            self._page.mouse.move(start_x, start_y)
+            self._page.mouse.down()
+            self._page.mouse.move(end_x, end_y, steps=10)
+            self._page.mouse.up()
+        except Exception as exc:  # noqa: BLE001
+            # A half-finished drag leaves the button down; release it before
+            # returning, or every later action in the run is a drag.
+            try:
+                self._page.mouse.up()
+            except Exception:  # noqa: BLE001
+                pass
+            return ActionResult(
+                ok=False,
+                hit_target_missed=True,
+                error=f"the engine refused the drag: {type(exc).__name__}",
+            )
+        self._settle()
+        self._last_hit = start
+        result = self._result(
+            before,
+            changed=0,
+            changed_nodes=(start["ref"],) if start.get("ref") else (),
+        )
+        result.hit_target_missed = bool(
+            start.get("nothing") or not start.get("in_viewport")
+        )
+        return result
+
+    def press(self, keys: str) -> ActionResult:
+        if self.safety.dry_run:
+            return ActionResult(ok=False, refused="dry run: nothing is sent")
+        before = self._snapshot()
+        self._drain_events()
+        try:
+            self._page.keyboard.press(keys)
+        except Exception as exc:  # noqa: BLE001 — an unsupported key is a probe fault
+            return ActionResult(
+                ok=False,
+                error=f"the engine refused the key {keys!r}: {type(exc).__name__}",
+            )
+        self._settle()
+        return self._result(before, changed=1)
+
     def last_hit(self) -> dict[str, Any] | None:
-        """What the most recent coordinate click landed on, for the trace."""
+        """What the most recent coordinate action landed on, for the trace."""
         return self._last_hit
 
     # -- scope hooks (§16.1) ---------------------------------------------
@@ -883,7 +999,19 @@ HIT_TEST_JS = """
                    text: '', href: null, role: null, dismisses: false};
   const closest = el.closest('[data-ref]');
   const anchor = el.closest('a');
-  const label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+  // The element's own words, not its subtree's. `textContent` on a page
+  // container carries every label on the page, and a guard reading that
+  // refused a drag because "delete" appeared somewhere else on the screen.
+  const aria = (el.getAttribute('aria-label') || '').trim();
+  const own = Array.from(el.childNodes)
+    .filter(function (n) { return n.nodeType === 3; })
+    .map(function (n) { return n.textContent; })
+    .join(' ')
+    .trim();
+  const interactive = el.matches(
+    'a,button,input,select,textarea,summary,label,option,[role]'
+  );
+  const label = aria || own || (interactive ? (el.textContent || '').trim() : '');
   return {
     nothing: el === document.documentElement || el === document.body,
     in_viewport: x >= 0 && y >= 0

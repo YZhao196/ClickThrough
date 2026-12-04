@@ -159,7 +159,33 @@ class SimulatedBrowser:
         node = self._screen().node(node_ref)
         return node, node_ref in self.observe().refs
 
-    def click(self, node_ref: str) -> ActionResult:
+    def _nearest_at(self, y: int) -> Node | None:
+        """The visible control whose painted band contains a page coordinate.
+
+        None when the point is empty space. The page model has no horizontal
+        geometry, so x is not used — the same weakness the coordinate path has
+        always had here, stated rather than hidden.
+        """
+        visible = self.observe().visible_nodes
+        if not visible:
+            return None
+        page_y = y + self.scroll_pos
+        nearest = min(visible, key=lambda n: abs(n.y - page_y))
+        if abs(nearest.y - page_y) > 24:
+            return None
+        return nearest
+
+    def _reveal(self, node: Node) -> bool:
+        """Apply what a control reveals when the pointer is on it."""
+        before = set(self.revealed)
+        if node.ref in self.revealed or node.reveals:
+            self.revealed.add(node.ref)
+            self.revealed.update(node.reveals)
+        return self.revealed != before
+
+    def click(
+        self, node_ref: str, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         node, visible = self._resolve(node_ref)
         before = self.observe()
         self._last_control = ""
@@ -178,6 +204,12 @@ class SimulatedBrowser:
             return ActionResult(ok=False, hit_target_missed=True)
 
         self.hovered = node_ref
+        if button == "right":
+            # The page model has no context menu, so a right-click opens
+            # nothing. It does put the pointer on the control, which is the
+            # part of the action this substrate can honestly reproduce.
+            self._reveal(node)
+            return self._delta(before, changed_nodes=(node_ref,))
 
         if node.dismisses_overlay:
             self.dismissed.add(node.dismisses_overlay)
@@ -186,9 +218,7 @@ class SimulatedBrowser:
         if node.role == "dialog":
             return self._delta(before, changed_nodes=(node_ref,))
 
-        if node.ref in self.revealed or node.reveals:
-            self.revealed.add(node_ref)
-            self.revealed.update(node.reveals)
+        self._reveal(node)
 
         if not node.enabled:
             # Clicking a disabled control produces no change and no error. The
@@ -262,7 +292,9 @@ class SimulatedBrowser:
             return None
         return ActionResult(ok=False, refused=verdict.reason)
 
-    def click_point(self, x: int, y: int) -> ActionResult:
+    def click_point(
+        self, x: int, y: int, *, button: str = "left", clicks: int = 1
+    ) -> ActionResult:
         """Click at a coordinate, resolved against the rendered page.
 
         The page model has no horizontal geometry — nodes carry a `y` and a
@@ -272,19 +304,90 @@ class SimulatedBrowser:
         pixels: a probe clicking coordinates here is testing the coordinate
         plumbing, not the app's hit targets.
         """
-        visible = self.observe().visible_nodes
-        if not visible:
-            return ActionResult(ok=False, hit_target_missed=True)
-        page_y = y + self.scroll_pos
-        nearest = min(visible, key=lambda n: abs(n.y - page_y))
-        # Outside the band of any control: the probe clicked empty space, which
-        # is a miss rather than a click on whatever happened to be closest.
-        if abs(nearest.y - page_y) > 24:
+        nearest = self._nearest_at(y)
+        if nearest is None:
             return ActionResult(ok=False, hit_target_missed=True)
         refusal = self._guarded(nearest.label, nearest.ref)
         if refusal is not None:
             return refusal
-        return self.click(nearest.ref)
+        return self.click(nearest.ref, button=button, clicks=clicks)
+
+    def hover(self, node_ref: str) -> ActionResult:
+        """Put the pointer on a control without pressing it."""
+        node, visible = self._resolve(node_ref)
+        before = self.observe()
+        if node is None or not visible:
+            return ActionResult(ok=False, hit_target_missed=True)
+        self.hovered = node_ref
+        changed = self._reveal(node)
+        return self._delta(
+            before,
+            changed=1 if changed else 0,
+            changed_nodes=(node_ref,),
+        )
+
+    def hover_point(self, x: int, y: int) -> ActionResult:
+        nearest = self._nearest_at(y)
+        if nearest is None:
+            return ActionResult(ok=False, hit_target_missed=True)
+        return self.hover(nearest.ref)
+
+    def drag_point(
+        self, start_x: int, start_y: int, end_x: int, end_y: int
+    ) -> ActionResult:
+        """Press at the start, move to the end, release.
+
+        The page model has no drag semantics of its own: no fixture here is a
+        slider or a sortable list, and inventing one would make the fast suite
+        assert behaviour no application has. What it can reproduce is the part
+        a drag shares with a hover — the pointer is on the start control and
+        whatever hovering reveals is revealed — and the guard reads both ends,
+        because dropping onto a consequential control is refused exactly as
+        clicking one is.
+        """
+        start = self._nearest_at(start_y)
+        if start is None:
+            return ActionResult(ok=False, hit_target_missed=True)
+        end = self._nearest_at(end_y)
+        refusal = self._guarded(
+            start.label,
+            start.ref,
+            end.label if end is not None else None,
+            end.ref if end is not None else None,
+        )
+        if refusal is not None:
+            return refusal
+        before = self.observe()
+        self.hovered = start.ref
+        changed = self._reveal(start)
+        return self._delta(
+            before,
+            changed=1 if changed else 0,
+            changed_nodes=(start.ref,),
+        )
+
+    def press(self, keys: str) -> ActionResult:
+        """Press a key, with the one chord this page model can honour.
+
+        Enter submits the form the focused field belongs to. The model has no
+        other keyboard semantics — no Tab focus ring, no shortcuts — so every
+        other chord is an honest no-op rather than an invented behaviour.
+        """
+        if self.safety.dry_run:
+            return ActionResult(ok=False, refused="dry run: nothing is sent")
+        before = self.observe()
+        if keys.strip().lower() not in ("enter", "return"):
+            return self._delta(before)
+        focused, _ = self._resolve(self.hovered or "")
+        if focused is None or not focused.accepts_text:
+            return self._delta(before)
+        submit = next(
+            (n for n in before.visible_nodes if n.submits_form and n.enabled),
+            None,
+        )
+        if submit is None:
+            return self._delta(before)
+        return self.click(submit.ref)
 
     def type_keys(self, text: str) -> ActionResult:
         """Type into the control the last click focused, if any.

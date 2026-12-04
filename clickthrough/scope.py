@@ -36,7 +36,9 @@ from .schema import Scope, ScopeDecision
 # The actions that consume the rate budget. Scroll and back do not change the
 # application's state and are not attempts; a cap that counted them would let a
 # page's length determine when an attack stopped.
-CONSEQUENTIAL = frozenset({"click", "type", "submit", "navigate"})
+CONSEQUENTIAL = frozenset(
+    {"click", "type", "submit", "navigate", "press", "drag"}
+)
 
 
 class ScopeViolation(RuntimeError):

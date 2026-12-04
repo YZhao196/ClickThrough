@@ -746,6 +746,13 @@ def _trace(run, analysis: ScenarioAnalysis, states: dict[str, Any]) -> list[dict
                 "target": step.action.target_node_ref,
                 "believed_label": step.action.believed_label,
                 "text": step.action.text,
+                "point": list(step.action.point) if step.action.point else None,
+                "end_point": (
+                    list(step.action.end_point) if step.action.end_point else None
+                ),
+                "keys": step.action.keys,
+                "button": step.action.button,
+                "clicks": step.action.clicks,
                 "timestamp": round(step.timestamp, 3),
                 "video_offset": step.video_offset,
                 "screen_ref": screen.get("screen_id", ""),
