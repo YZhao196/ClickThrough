@@ -7,7 +7,8 @@
 # drift.
 
 [build-system]
-requires = ["setuptools>=68"]
+# PEP 639: a licence expression and licence files, rather than the older table.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -15,16 +16,33 @@ name = "clickthrough"
 dynamic = ["version"]
 description = "Point an agent at an application folder and a goal. It navigates by clicking, and the trace says where the interface failed to communicate."
 readme = "README.md"
-# Declared rather than tested: only 3.14.6 has been run against this code, and
-# the floor is what the code and its tests are written to, not a verified
-# oldest-supported-version. 3.11 is the first release with `tomllib`, which the
-# packaging test uses.
+license = "PolyForm-Small-Business-1.0.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Y2 Studios" }]
+keywords = ["usability", "accessibility", "browser automation", "agents"]
+# The floor is what the code and its tests are written to: 3.11 is the first
+# release with `tomllib`, which the packaging test uses. It has been run on
+# 3.11.x, and the release evidence was gathered on 3.14.6.
 requires-python = ">=3.11"
 dependencies = []
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Quality Assurance",
   "Topic :: Software Development :: Testing",
 ]
+
+[project.urls]
+Homepage = "https://github.com/YZhao196/ClickThrough"
+Repository = "https://github.com/YZhao196/ClickThrough"
+Issues = "https://github.com/YZhao196/ClickThrough/issues"
 
 # Both extras are genuinely optional and the core resolves neither: every import
 # of `anthropic` and `playwright` in this package is inside a function, and the

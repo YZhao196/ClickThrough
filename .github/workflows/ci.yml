@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install the engine and both extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[browser,model]"
+
+      - name: Install Chromium (Linux)
+        if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+
+      - name: Install Chromium (macOS and Windows)
+        if: runner.os != 'Linux'
+        run: python -m playwright install chromium
+
+      - name: Unit and end-to-end suite
+        env:
+          # The suite's Messages-protocol tests need the SDK, not whichever
+          # provider a developer happens to have saved.
+          CLICKTHROUGH_PROVIDER: anthropic
+        run: python -m unittest discover -s tests -t .
+
+      - name: Verification checks
+        run: python -m clickthrough verify
+
+  wheel:
+    name: Wheel smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel
+
+      - name: Install with no extras and run the fast checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .smoke
+          .smoke/bin/python -m pip install --no-deps dist/*.whl
+          .smoke/bin/python -m clickthrough verify --fast
+
+      - name: The wheel carries its licence and its description
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -l dist/*.whl | grep -q 'clickthrough-.*/LICENSE'
+          .smoke/bin/python - <<'PY'
+          from importlib.metadata import metadata
+
+          meta = metadata("clickthrough")
+          assert meta["Name"] == "clickthrough", meta["Name"]
+          expression = meta.get("License-Expression") or meta.get("License") or ""
+          assert expression == "PolyForm-Small-Business-1.0.0", expression
+          assert meta.get_all("License-File"), "no License-File in the wheel metadata"
+          body = meta.get_payload() or ""
+          assert "ClickThrough" in body, "the wheel has no README description body"
+          PY

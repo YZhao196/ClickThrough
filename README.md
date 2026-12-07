@@ -56,6 +56,17 @@ attestation, an objective class, and a success condition the harness can check
 deterministically. Every action is classified against the scope, allowed or
 blocked, and logged; the agent cannot widen it.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/projects.png" width="49%" alt="Projects, every application run against">
+  <img src="docs/screenshots/live-run.png" width="49%" alt="A live run, showing the newest screen the model was given">
+</p>
+<p align="center">
+  <img src="docs/screenshots/run-findings.png" width="49%" alt="Ranked findings with the severity breakdown">
+  <img src="docs/screenshots/run-attacks.png" width="49%" alt="An attack report with scope, coverage, and replay">
+</p>
+
 **It is a desktop application.** `desktop/` is an Electron shell that starts the
 Python backend and puts the window on it — see `desktop/README.md` for why the
 split is where it is. Node is therefore part of running the app, though not of
