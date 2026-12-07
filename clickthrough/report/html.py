@@ -841,6 +841,26 @@ def _report_header(blob: dict[str, Any], *, notices: bool = True) -> list[str]:
     ]
 
 
+def _replay_actions(scenario_id: str, blob: dict[str, Any]) -> str:
+    """Take the run away: a portable zip, and a GIF when there is a recording.
+
+    The zip is offered for every run — a simulated one still has a slideshow of
+    its rendered screens. The GIF is offered only when a browser recorded
+    pixels, because that is the only thing there is to convert.
+    """
+    runs = blob.get("runs") or []
+    has_video = any(run.get("video_ref") for run in runs)
+    quoted = quote(scenario_id, safe="")
+    links = [
+        f'<a class="btn" href="/run/{quoted}/replay.zip" download>Download replay</a>'
+    ]
+    if has_video:
+        links.append(
+            f'<a class="btn" href="/run/{quoted}/replay.gif" download>Download GIF</a>'
+        )
+    return '<div class="run-actions">' + "".join(links) + "</div>"
+
+
 def _analytics_html(analytics: dict[str, Any], screen_titles: dict[str, Any]) -> str:
     """Where to look first. §8.1's statistics, read one screen at a time.
 
@@ -2790,6 +2810,7 @@ def render_run(
     head = (
         _crumb_html([("Projects", "/")])
         + "".join(_report_header(blob, notices=screen == "overview"))
+        + _replay_actions(scenario_id, blob)
         + _run_tabs(
             scenario_id, screen, str(scenario.get("run_type") or "comprehension")
         )
@@ -4111,6 +4132,8 @@ video.player{width:100%;max-height:420px;background:#000;border-radius:6px;displ
 .step-act{white-space:nowrap}
 @media(max-width:700px){.step{grid-template-columns:1fr}}
 .welcome-form{margin:0}
+.run-actions{max-width:var(--page-width);margin:4px auto 0;padding:0 24px;
+  display:flex;flex-wrap:wrap;gap:8px}
 .run-tabs{
   max-width:var(--page-width);margin:0 auto;padding:0 24px 12px;display:flex;flex-wrap:wrap;
   gap:var(--spacing-03);border-bottom:1px solid var(--line);

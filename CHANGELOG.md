@@ -6,6 +6,12 @@ All notable changes to ClickThrough are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A **Download replay** action on every run: a zip with a self-contained
+  slideshow, the serialised trace, and the browser recording. Where a recording
+  exists, **Download GIF** converts it with `ffmpeg`.
+
 ## 0.2.0 - 2026-12-07
 
 ### Added

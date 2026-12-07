@@ -10,6 +10,8 @@ written, and the configuration a run depends on.
     /new                    start one (POST-only — see :meth:`_Handler._create_run`)
     /run/<id>               a run's overview, and its live state
     /run/<id>/<screen>      that run's findings, playback, swimlane or routes
+    /run/<id>/replay.zip    a portable replay: slideshow, trace, recording
+    /run/<id>/replay.gif    that recording as an animated GIF, where possible
     /project/<id>           one application, and every run pointed at it
     /bundle/<id>            a named set of runs somebody chose
     /watch                  runs being written now
@@ -48,7 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .. import onboarding
+from .. import __version__, onboarding
 from ..runapp import RunJobs, clear_model_settings, model_configured, save_model_settings
 from ..schema import Label, utc_now
 from ..store import TraceStore
@@ -130,7 +132,7 @@ class _ReviewServer(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "AgenticUXTester/0.1"
+    server_version = f"AgenticUXTester/{__version__}"
     protocol_version = "HTTP/1.1"
 
     # -- verbs ------------------------------------------------------------
@@ -192,6 +194,9 @@ class _Handler(BaseHTTPRequestHandler):
             parts = path[len("/run/") :].split("/")
             target = urllib.parse.unquote(parts[0])
             screen = urllib.parse.unquote(parts[1]) if len(parts) > 1 and parts[1] else "overview"
+            if screen in ("replay.zip", "replay.gif"):
+                self._replay(target, screen)
+                return
             if screen not in SCREEN_SECTIONS:
                 self._error_page(
                     HTTPStatus.NOT_FOUND,
@@ -502,6 +507,29 @@ class _Handler(BaseHTTPRequestHandler):
         self._html(
             HTTPStatus.OK, render_setup(setup_info(), notice=notice, screen=screen)
         )
+
+    def _replay(self, run_id: str, what: str) -> None:
+        """A replay of one run, as a portable zip or an animated GIF."""
+        from ..replay import ReplayUnavailable, build_gif, build_zip
+
+        try:
+            scenario_id = resolve_scenario_id(self.server.store, run_id, self.server.jobs)
+        except RunNotFound:
+            self._error_page(
+                HTTPStatus.NOT_FOUND,
+                "No such run",
+                f"{run_id!r} is not a run in the store.",
+            )
+            return
+        try:
+            if what == "replay.zip":
+                data, name = build_zip(self.server.store, scenario_id)
+                self._download(data, name, "application/zip")
+            else:
+                data, name = build_gif(self.server.store, scenario_id)
+                self._download(data, name, "image/gif")
+        except ReplayUnavailable as exc:
+            self._error_page(HTTPStatus.CONFLICT, "No replay", str(exc))
 
     def _run(self, run_id: str, screen: str = "overview") -> None:
         """One screen of one run batch, and its state right now."""
@@ -1059,6 +1087,19 @@ class _Handler(BaseHTTPRequestHandler):
         return target
 
     # -- responses --------------------------------------------------------
+
+    def _download(self, data: bytes, name: str, content_type: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header(
+            "Content-Disposition",
+            'attachment; filename="' + name.replace('"', "") + '"',
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def _html(self, status: HTTPStatus, document: str) -> None:
         body = document.encode("utf-8")

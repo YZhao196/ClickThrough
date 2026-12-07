@@ -23,6 +23,12 @@ run is headless. Either way every step's screenshot and video land in the trace
 store as they are taken, so `serve` shows a run in progress — `/watch` — for
 anyone who would rather follow it from a browser tab.
 
+Every run page has a **Download replay** button: a zip containing a
+self-contained slideshow of the run, its serialised trace, and the browser
+recording. When a recording exists, **Download GIF** converts it with `ffmpeg`
+— a system tool, not a Python dependency — and the replay stays available
+without it.
+
 Your folder is used to **start** the application and, later and strictly
 downstream, to say what was *necessary* (§4.1). It is never shown to the agent
 doing the navigating (§2.3). That gap is the measurement:
@@ -65,6 +71,10 @@ blocked, and logged; the agent cannot widen it.
 <p align="center">
   <img src="docs/screenshots/run-findings.png" width="49%" alt="Ranked findings with the severity breakdown">
   <img src="docs/screenshots/run-attacks.png" width="49%" alt="An attack report with scope, coverage, and replay">
+</p>
+<p align="center">
+  <img src="docs/screenshots/replay.png" width="49%" alt="A downloaded replay: step screenshots, the action taken, and the recording">
+  <img src="docs/screenshots/replay.gif" width="49%" alt="The same run as an animated GIF, downloaded from the run page">
 </p>
 
 **It is a desktop application.** `desktop/` is an Electron shell that starts the
@@ -473,7 +483,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 768 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 778 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -491,12 +501,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 768 passed and nothing skipped**,
+**With both extras installed the suite reports 778 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 768 with the optional-extra tests skipped, and reports SKIP rather
+without the extras sees the same 778 with the optional-extra tests skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -614,7 +624,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 768 unit and end-to-end tests (optional-extra tests skipped without them)
+tests/                 778 unit and end-to-end tests (optional-extra tests skipped without them)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)
