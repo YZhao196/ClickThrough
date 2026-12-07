@@ -2152,14 +2152,15 @@ def render_new(*, values=None, error: str = "", notice: str = "", extras=None) -
         '<label class="field field-narrow"><span class="field-k">Knowledge</span>'
         '<select name="knowledge_mode"><option value="black">Black-box</option>'
         '<option value="grey">Grey-box</option></select>'
-        '<span class="field-h">Grey-box may use stored target credentials; the run '
-        "records that it did.</span></label>"
+        '<span class="field-h">Grey-box may use stored target credentials. The '
+        "model sees placeholders, not the values.</span></label>"
         '<label class="field"><span class="field-k">Credentials reference '
         '<span class="field-opt">grey-box only</span></span>'
         '<input name="credentials_ref" type="text" autocomplete="off" data-quoted '
         f'placeholder="staging" value="{val("credentials_ref")}">'
-        '<span class="field-h">The name stored with `app-credentials --set`. It is '
-        "passed to the probe only when the knowledge mode is grey.</span></label>"
+        '<span class="field-h">The name stored with `app-credentials --set`. '
+        "Values are substituted only at the keyboard; they never reach the "
+        "model or the trace.</span></label>"
         '<label class="field"><span class="field-k">Success text or URL</span>'
         '<input name="success_text" type="text" autocomplete="off" data-quoted '
         f'placeholder="a planted canary, a page heading" value="{val("success_text")}">'

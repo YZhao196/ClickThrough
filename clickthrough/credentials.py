@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -707,6 +708,47 @@ def load_app_credentials(ref: str) -> AppCredential | None:
         password=password,
         extra={str(k): str(v) for k, v in extra.items()} if isinstance(extra, dict) else {},
     )
+
+
+def credential_placeholders(cred: AppCredential | None) -> dict[str, str]:
+    """The names a prompt may use in place of the values.
+
+    The model is given the names, never the secrets. The runner substitutes a
+    value only at the keyboard, so the provider and the trace see the name.
+    """
+    if cred is None:
+        return {}
+    out: dict[str, str] = {}
+    if cred.username:
+        out["username"] = cred.username
+    if cred.password:
+        out["password"] = cred.password
+    for key, value in (cred.extra or {}).items():
+        if not value:
+            continue
+        name = re.sub(r"[^A-Za-z0-9_]+", "_", str(key)).strip("_") or "value"
+        out[name] = str(value)
+    return out
+
+
+def reveal_credentials(text: str, cred: AppCredential | None) -> str:
+    """Replace ``{{name}}`` placeholders with the real values for typing."""
+    for name, value in credential_placeholders(cred).items():
+        text = text.replace("{{" + name + "}}", value)
+    return text
+
+
+def redact_credentials(text: str, cred: AppCredential | None) -> str:
+    """Replace known secret values with their placeholders before persistence.
+
+    Values shorter than three characters are left alone: replacing a two-letter
+    username everywhere would turn a trace into noise without meaningfully
+    hiding the secret. Passwords are normally longer than the floor.
+    """
+    for name, value in credential_placeholders(cred).items():
+        if len(value) >= 3:
+            text = text.replace(value, "{{" + name + "}}")
+    return text
 
 
 def list_app_credentials() -> list[dict[str, object]]:

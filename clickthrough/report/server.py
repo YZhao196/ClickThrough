@@ -32,16 +32,20 @@ when the run finishes.
 **Security note.** This is a local tool. It has no authentication, no accounts,
 and no authorisation: any client that can reach the port can read every trace in
 the store and write labels. It is therefore bound to ``127.0.0.1`` only and must
-not be bound to a public interface. Two guards matter because one route starts a
-process: ``/new`` runs a shell command, so it is POST-only and never reads that
-command from a query string, and ``/artifact`` refuses path traversal because
-store-relative refs are served straight from disk.
+not be bound to a public interface. Three guards matter because one route starts
+a process: ``/new`` runs a shell command, so it is POST-only and never reads that
+command from a query string; ``/artifact`` refuses path traversal because
+store-relative refs are served straight from disk; and every request must carry
+this server's own ``Host``, with state-changing requests same-origin, so a page
+on another site cannot use the browser as a confused deputy or rebind a name to
+the loopback address.
 """
 
 from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import urllib.parse
 import webbrowser
@@ -95,6 +99,22 @@ ALLOWED_VERDICTS = ("confirmed", "dismissed")
 # folder, one goal and a command, and an unbounded read is the only way a
 # request body could exhaust memory here.
 MAX_FORM_BYTES = 64 * 1024
+
+# Inline style and script are allowed because the legacy pages use both; the
+# origins are not, which is what stops a trace from loading an attacker's asset.
+# frame-ancestors is the CSP half of X-Frame-Options.
+SECURITY_CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "media-src 'self'; "
+    "font-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'"
+)
 # High enough for a swarm. Each agent is an independent attempt at one goal and
 # costs one browser's worth of memory while it runs, so the ceiling here is a
 # sanity bound rather than a recommendation.
@@ -114,9 +134,13 @@ class _ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, handler, store: TraceStore, default_scenario):
+    def __init__(self, address, handler, store: TraceStore, default_scenario, frontend: str = "v1"):
         self.store = store
         self.default_scenario = default_scenario
+        # ``v1`` is the server-rendered interface the tests exercise. The CLI and
+        # the desktop shell ask for ``v1.2``, the Programs · Desktop interface in
+        # ``Frontend v1.2``; the legacy implementation stays in ``Frontend v1``.
+        self.frontend = frontend
         # Runs started from the form take minutes, so they run on background
         # threads behind this registry and never inside a request. It lives on
         # the server because it is per-process state, and it is the only way the
@@ -135,12 +159,71 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = f"AgenticUXTester/{__version__}"
     protocol_version = "HTTP/1.1"
 
+    # -- request guards ---------------------------------------------------
+
+    def _request_allowed(self) -> bool:
+        """Refuse a request that did not come from this server's own origin.
+
+        Bound to loopback is not enough. A page on any site can POST a form to
+        127.0.0.1, and a hostile name can be rebound to 127.0.0.1 after the
+        browser resolves it. The Host header defeats the second; the Origin
+        (or, when a browser omits it, Referer) header defeats the first. A
+        command-line client sends neither, which is why their absence is
+        allowed — CSRF is a browser behaviour.
+        """
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in hosts:
+            self.close_connection = True
+            self._json(
+                HTTPStatus.MISDIRECTED_REQUEST,
+                {"error": "unexpected Host header"},
+            )
+            return False
+        if self.command not in ("POST", "PUT", "PATCH", "DELETE"):
+            return True
+        allowed = {f"http://{name}" for name in hosts}
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin.rstrip("/").lower() not in allowed:
+                self.close_connection = True
+                self._json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "cross-origin request refused"},
+                )
+                return False
+            return True
+        referer = (self.headers.get("Referer") or "").strip()
+        if referer:
+            parts = urllib.parse.urlsplit(referer)
+            if f"{parts.scheme}://{parts.netloc}".lower() not in allowed:
+                self.close_connection = True
+                self._json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "cross-origin request refused"},
+                )
+                return False
+        return True
+
+    def end_headers(self) -> None:  # noqa: N802 (http.server API)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", SECURITY_CSP)
+        super().end_headers()
+
     # -- verbs ------------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 (http.server API)
+        if not self._request_allowed():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         path = parsed.path.rstrip("/") or "/"
+
+        if self.server.frontend == "v1.2" and self._v12(path, query):
+            return
 
         if path == "/":
             # ``serve --scenario X`` is a convenience for opening one report;
@@ -235,6 +318,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._error_page(HTTPStatus.NOT_FOUND, "No such route", f"Nothing is served at {path!r}.")
 
     def do_POST(self) -> None:  # noqa: N802 (http.server API)
+        if not self._request_allowed():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
         if path == "/label":
@@ -272,9 +357,9 @@ class _Handler(BaseHTTPRequestHandler):
         to be pasted into a coding session — and fetching it is how the copy
         button on a page gets hold of the text.
 
-        ``agent`` chooses the framing, Claude or Codex, and changes nothing
-        underneath it. ``run`` picks one agent of a batch; without it the first
-        is described, which is what a single-agent run has anyway.
+        ``run`` picks one agent of a batch; without it the first is described,
+        which is what a single-agent run has anyway. The body is the same
+        whichever tool reads it.
         """
         from .markdown import prompt as render_prompt
 
@@ -299,11 +384,9 @@ class _Handler(BaseHTTPRequestHandler):
         chosen = next(
             (r for r in blob.get("runs") or [] if r.get("id") == wanted), None
         )
-        agent = (query.get("agent") or ["claude"])[0]
         text = render_prompt(
             blob,
             chosen,
-            agent=agent,
             screens=lambda ref: self.server.store.read_artifact(ref, ""),
         )
         self._markdown(HTTPStatus.OK, text)
@@ -393,6 +476,10 @@ class _Handler(BaseHTTPRequestHandler):
         for the same fact to be written.
         """
         length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_FORM_BYTES:
+            self.close_connection = True
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
+            return
         raw = self.rfile.read(length) if length else b""
         form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
         if (form.get("action") or [""])[0] == "reset":
@@ -435,6 +522,10 @@ class _Handler(BaseHTTPRequestHandler):
         put an image on a page.
         """
         length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_FORM_BYTES:
+            self.close_connection = True
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
+            return
         raw = self.rfile.read(length) if length else b""
         # Read from the body, never the query string: this writes to the store,
         # and a GET that does that can be fired by an image tag on any page.
@@ -507,6 +598,98 @@ class _Handler(BaseHTTPRequestHandler):
         self._html(
             HTTPStatus.OK, render_setup(setup_info(), notice=notice, screen=screen)
         )
+
+    # -- v1.2 desktop interface -------------------------------------------
+
+    def _v12(self, path: str, query: dict[str, list[str]]) -> bool:
+        """Serve the Programs · Desktop interface, or hand back to the old routes."""
+        if path in ("/", "/index.html"):
+            self._static("index.html")
+            return True
+        if path in ("/run.html", "/settings.html", "/license.html"):
+            self._static(path.lstrip("/"))
+            return True
+        if path == "/license":
+            self._redirect("/license.html")
+            return True
+        if path == "/js/data.js":
+            from .frontend_v12 import data_js
+
+            try:
+                body = data_js(self.server.store, self.server.jobs).encode("utf-8")
+            except Exception as exc:  # noqa: BLE001 — an empty workspace beats a dead app
+                print(f"v1.2 data failed: {type(exc).__name__}: {exc}")
+                body = b"window.CT_DATA = {projects: [], scenarios: {}};\n"
+            self._bytes(body, "application/javascript; charset=utf-8")
+            return True
+        if path == "/js/app.js" or path.startswith("/assets/"):
+            self._static(path.lstrip("/"))
+            return True
+        if path in ("/settings", "/setup"):
+            self._redirect("/settings.html")
+            return True
+        if path == "/runs":
+            self._redirect("/index.html#runs")
+            return True
+        if path.endswith("/replay.zip") or path.endswith("/replay.gif"):
+            # The replay bundle belongs to the old /run handler; do not treat it
+            # as a run page and redirect it away.
+            return False
+        if path == "/run" or path.startswith("/run/"):
+            parts = path[len("/run/") :].split("/") if path.startswith("/run/") else []
+            target = urllib.parse.unquote(parts[0]) if parts else ""
+            if not target:
+                self._redirect("/index.html")
+                return True
+            try:
+                scenario_id = resolve_scenario_id(
+                    self.server.store, target, self.server.jobs
+                )
+            except RunNotFound:
+                self._error_page(
+                    HTTPStatus.NOT_FOUND,
+                    "No such run",
+                    f"{target!r} is not a run in the store.",
+                )
+                return True
+            screen = urllib.parse.unquote(parts[1]) if len(parts) > 1 and parts[1] else ""
+            suffix = "#" + screen if screen in ("overview", "findings", "playback", "attacks") else ""
+            self._redirect(
+                "/run.html?scenario=" + urllib.parse.quote(scenario_id, safe="") + suffix
+            )
+            return True
+        if path.startswith("/project/") or path in ("/new", "/welcome", "/watch", "/calibration") or path.startswith("/bundle/"):
+            self._redirect("/index.html")
+            return True
+        return False
+
+    def _static(self, relative: str) -> None:
+        root = frontend_dir().resolve()
+        normalised = relative.replace("\\", "/")
+        if normalised.startswith("/") or ".." in normalised.split("/"):
+            self._error_page(HTTPStatus.BAD_REQUEST, "Refused", "The path escapes the front end.")
+            return
+        try:
+            target = (root / normalised).resolve()
+        except OSError:
+            self._error_page(HTTPStatus.NOT_FOUND, "Not found", relative)
+            return
+        if (target != root and root not in target.parents) or not target.is_file():
+            self._error_page(HTTPStatus.NOT_FOUND, "Not found", relative)
+            return
+        content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type in ("application/javascript", "application/json"):
+            content_type += "; charset=utf-8"
+        self._bytes(target.read_bytes(), content_type)
+
+    def _bytes(self, body: bytes, content_type: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _replay(self, run_id: str, what: str) -> None:
         """A replay of one run, as a portable zip or an animated GIF."""
@@ -626,6 +809,7 @@ class _Handler(BaseHTTPRequestHandler):
         """
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_FORM_BYTES:
+            self.close_connection = True
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
             return
         raw = self.rfile.read(length) if length else b""
@@ -679,6 +863,7 @@ class _Handler(BaseHTTPRequestHandler):
         """
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_FORM_BYTES:
+            self.close_connection = True
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "form too large"})
             return
         raw = self.rfile.read(length) if length else b""
@@ -928,6 +1113,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _label(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_FORM_BYTES:
+            self.close_connection = True
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return
         raw = self.rfile.read(length) if length else b""
         try:
             payload = json.loads(raw.decode("utf-8") or "{}")
@@ -1153,11 +1342,22 @@ class _Handler(BaseHTTPRequestHandler):
         print(f"{self.address_string()} - {fmt % args}")
 
 
+def frontend_dir() -> Path:
+    """Where the v1.2 static interface lives."""
+    override = os.environ.get("CLICKTHROUGH_FRONTEND_DIR")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[2] / "Frontend v1.2"
+
+
 def make_server(
-    store: TraceStore, scenario_id: str | None = None, port: int = 8765
+    store: TraceStore,
+    scenario_id: str | None = None,
+    port: int = 8765,
+    frontend: str = "v1",
 ) -> _ReviewServer:
     """Build the server without starting it. ``port=0`` picks a free port."""
-    return _ReviewServer(("127.0.0.1", port), _Handler, store, scenario_id)
+    return _ReviewServer(("127.0.0.1", port), _Handler, store, scenario_id, frontend)
 
 
 def serve(
@@ -1165,6 +1365,7 @@ def serve(
     scenario_id: str | None = None,
     port: int = 8765,
     open_browser: bool = False,
+    frontend: str = "v1.2",
 ) -> None:
     """Serve the review UI in the foreground until interrupted.
 
@@ -1177,15 +1378,21 @@ def serve(
     that rather than on picking a port itself and hoping it is still free: a race
     there produces a window that never loads and says nothing about why.
     """
-    httpd = make_server(store, scenario_id, port)
+    if frontend == "v1.2" and not frontend_dir().is_dir():
+        print(f"Frontend v1.2 not found at {frontend_dir()}; serving the v1 interface.")
+        frontend = "v1"
+    httpd = make_server(store, scenario_id, port, frontend=frontend)
     host, bound_port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{bound_port}/"
     print(f"ClickThrough workspace: {url}")
     print("Local tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
-    print(
-        "Routes: / projects · /new start one · /run/<id>[/screen] one run · "
-        "/watch live · /settings config · /calibration labels"
-    )
+    if frontend == "v1.2":
+        print("Interface: v1.2 (Frontend v1.2) · /run/<id> opens the new run page")
+    else:
+        print(
+            "Routes: / projects · /new start one · /run/<id>[/screen] one run · "
+            "/watch live · /settings config · /calibration labels"
+        )
     # Machine-readable, and last of the banner so a launcher can stop reading
     # once it sees it. Flushed because a piped stdout buffers by default, and a
     # launcher waiting on a line that is sitting in a buffer waits forever.

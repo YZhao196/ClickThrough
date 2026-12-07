@@ -1,10 +1,11 @@
 {
   "name": "clickthrough",
   "productName": "ClickThrough",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Point it at your program folder with a goal, and a model that knows nothing about those files tries to get there.",
-  "author": "ClickThrough",
+  "author": "Y2 Studios",
+  "license": "PolyForm-Small-Business-1.0.0",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -15,64 +16,10 @@
     "postinstall": "node -e \"console.log('Run `npm start` to launch. `npm run smoke` starts the app, captures the window and exits. `npm run dist` builds an installer.')\""
   },
   "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^26.17.0"
+    "electron": "^45.6.1",
+    "electron-builder": "27.0.0-alpha.17"
   },
-  "build": {
-    "appId": "com.clickthrough.desktop",
-    "productName": "ClickThrough",
-    "files": [
-      "main.js",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "../clickthrough",
-        "to": "clickthrough",
-        "filter": [
-          "**/*",
-          "!**/__pycache__/**",
-          "!**/*.pyc",
-          "!**/*.pyo"
-        ]
-      },
-      {
-        "from": "../fixtures",
-        "to": "fixtures",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "win": {
-      "target": [
-        "nsis"
-      ],
-      "extraResources": [
-        {
-          "from": "python-dist",
-          "to": "python"
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "mac": {
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "category": "public.app-category.developer-tools"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "category": "Development"
-    }
+  "overrides": {
+    "tar": "^8.1.4"
   }
 }

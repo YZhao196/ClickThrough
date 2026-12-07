@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from .apps.base import App
 from .pipeline import analyze_scenario, save_snapshot
@@ -77,6 +77,9 @@ class RunPlan:
     config: RunConfig = field(default_factory=RunConfig)
     # Where a run starts. Ignored for a modelled app, whose start screen says so.
     start_url: str = ""
+    # The target's credentials for a grey-box run. The model sees placeholders;
+    # the runner substitutes values only at the keyboard and redacts evidence.
+    credentials: Any = None
     # Injected faults, one entry per run index. Test-only.
     faults: dict[int, str] = field(default_factory=dict)
     max_retries: int = 1
@@ -177,6 +180,7 @@ class Orchestrator:
             runner = AgentRunner(
                 self.store, plan.scenario, plan.app, policy, config,
                 start_url=plan.start_url,
+                credentials=plan.credentials,
             )
             browser = self._browser_for(plan)
             # The substrate is part of the run's identity, so a real Chromium

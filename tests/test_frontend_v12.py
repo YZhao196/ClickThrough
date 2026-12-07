@@ -1,0 +1,111 @@
+"""The v1.2 interface served by the engine, and the legacy surface beside it."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from clickthrough.report.server import make_server
+
+from tests.test_replay import make_store
+
+
+class TheAppServesTheNewInterface(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.store = make_store(Path(cls.temporary.name))
+        cls.server = make_server(cls.store, None, port=0, frontend="v1.2")
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(2)
+        cls.temporary.cleanup()
+
+    def get(self, path: str) -> tuple[int, str, bytes]:
+        with urllib.request.urlopen(self.base + path) as response:
+            return response.status, response.headers.get_content_type(), response.read()
+
+    def test_the_root_is_the_v12_document(self) -> None:
+        status, content_type, body = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "text/html")
+        document = body.decode("utf-8")
+        self.assertIn("ClickThrough", document)
+        self.assertIn("assets/css/ui.css", document)
+        self.assertNotIn("Every application you have run against", document)
+
+    def test_the_data_script_is_built_from_the_store(self) -> None:
+        _, content_type, body = self.get("/js/data.js")
+        self.assertEqual(content_type, "application/javascript")
+        text = body.decode("utf-8")
+        self.assertTrue(text.startswith("window.CT_DATA = "))
+        payload = json.loads(text.split("=", 1)[1].rsplit(";", 1)[0])
+        self.assertIn("demo", payload["scenarios"])
+        step = payload["scenarios"]["demo"]["steps"][0]
+        self.assertEqual(step["point"], [10, 20])
+        self.assertTrue(step["shot"].startswith("/artifact?ref="))
+
+    def test_a_run_url_redirects_to_the_new_run_page(self) -> None:
+        with urllib.request.urlopen(self.base + "/run/demo") as response:
+            self.assertTrue(response.geturl().endswith("/run.html?scenario=demo"))
+            self.assertIn("ClickThrough", response.read().decode("utf-8"))
+
+    def test_settings_redirects_to_the_new_page(self) -> None:
+        with urllib.request.urlopen(self.base + "/settings") as response:
+            self.assertTrue(response.geturl().endswith("/settings.html"))
+
+    def test_static_assets_are_served(self) -> None:
+        status, content_type, _ = self.get("/assets/css/ui.css")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "text/css")
+        status, content_type, _ = self.get("/js/app.js")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "application/javascript")
+
+    def test_the_replay_route_is_not_redirected_as_a_run_page(self) -> None:
+        # The zip is available without a recording; the GIF is not. Both must
+        # reach the replay handler rather than be swallowed by the run route.
+        with urllib.request.urlopen(self.base + "/run/demo/replay.zip") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get_content_type(), "application/zip")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(self.base + "/run/demo/replay.gif")
+        self.assertEqual(caught.exception.code, 409)
+
+    def test_a_path_that_escapes_the_front_end_is_refused(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(self.base + "/assets/%2e%2e/README.md")
+        self.assertEqual(caught.exception.code, 404)
+
+
+class TheLegacyInterfaceStillExists(unittest.TestCase):
+    def test_the_default_server_still_renders_v1(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = make_store(Path(temporary))
+            server = make_server(store, None, port=0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{server.server_address[1]}"
+                with urllib.request.urlopen(base + "/") as response:
+                    document = response.read().decode("utf-8")
+                self.assertIn("Every application you have run against", document)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(2)
+
+
+if __name__ == "__main__":
+    unittest.main()

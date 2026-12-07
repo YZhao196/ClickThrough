@@ -1,0 +1,24 @@
+/* Carbon mini-unit spacing (8px base) + Primer corner radii */
+:root {
+  --spacing-01: 2px; /* Gap between an icon and a tight label; hairline offsets. */
+  --spacing-02: 4px; /* Inline gaps inside small controls; tag padding. */
+  --spacing-03: 8px; /* Gap between label and field; small component padding. */
+  --spacing-04: 12px; /* Gap between related controls; compact button padding. */
+  --spacing-05: 16px; /* Default component padding (tiles, buttons, fields). */
+  --spacing-06: 24px; /* Gap between groups of controls. */
+  --spacing-07: 32px; /* Space between form sections and cards. */
+  --spacing-08: 40px; /* Space between content blocks. */
+  --spacing-09: 48px; /* Page section padding on small screens. */
+  --spacing-10: 64px; /* Space between page sections. */
+  --spacing-11: 80px; /* Large section spacing. */
+  --spacing-12: 96px; /* Hero and marketing section spacing. */
+  --spacing-13: 160px; /* Largest layout spacing (hero top/bottom). */
+  --border-radius-small: 3px; /* Small elements: counters, keyboard hints, checkboxes, small labels. */
+  --border-radius-medium: 6px; /* Default for buttons, inputs, selects, menus items, flashes and cards. */
+  --border-radius-large: 12px; /* Dialogs, popovers, overlays and menus. */
+  --border-radius-full: 9999px; /* Pills and circles: labels, tokens, toggle tracks, avatars. */
+  /* Primer control heights, as rendered by the BuildNexus component bundle */
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 40px;
+}

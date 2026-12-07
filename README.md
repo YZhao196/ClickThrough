@@ -65,22 +65,31 @@ blocked, and logged; the agent cannot widen it.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/projects.png" width="49%" alt="Projects, every application run against">
-  <img src="docs/screenshots/live-run.png" width="49%" alt="A live run, showing the newest screen the model was given">
+  <img src="docs/screenshots/v12-projects.png" width="49%" alt="Projects, with each application's runs and findings">
+  <img src="docs/screenshots/v12-overview.png" width="49%" alt="A run overview: metrics, screens, necessary route, and episodes">
 </p>
 <p align="center">
-  <img src="docs/screenshots/run-findings.png" width="49%" alt="Ranked findings with the severity breakdown">
-  <img src="docs/screenshots/run-attacks.png" width="49%" alt="An attack report with scope, coverage, and replay">
+  <img src="docs/screenshots/v12-findings.png" width="49%" alt="Ranked findings in the desktop table and inspector">
+  <img src="docs/screenshots/v12-attacks.png" width="49%" alt="An attack run's scope and attempts">
 </p>
 <p align="center">
-  <img src="docs/screenshots/replay.png" width="49%" alt="A downloaded replay: step screenshots, the action taken, and the recording">
-  <img src="docs/screenshots/replay.gif" width="49%" alt="The same run as an animated GIF, downloaded from the run page">
+  <img src="docs/screenshots/v12-playback.png" width="49%" alt="Video replay with the agent's pointer, action timeline, and screenshot gallery">
+  <img src="docs/screenshots/v12-settings.png" width="49%" alt="Settings: model, browser, replay, and appearance">
+</p>
+<p align="center">
+  <img src="docs/screenshots/replay.gif" width="49%" alt="A run recording as an animated GIF, downloaded from the run page">
 </p>
 
 **It is a desktop application.** `desktop/` is an Electron shell that starts the
 Python backend and puts the window on it — see `desktop/README.md` for why the
 split is where it is. Node is therefore part of running the app, though not of
 the engine: the Python package below is what does the work.
+
+**The app serves `Frontend v1.2` by default**, the Programs · Desktop interface
+in `Frontend v1.2/`: projects, runs, findings, the video replay with the agent's
+pointer, and settings, all fed live from the trace store. The previous
+server-rendered interface is preserved verbatim in `Frontend v1/` and remains
+available with `--frontend v1`; `python -m clickthrough serve` opens v1.2.
 
 **The Python package is stdlib only** — no dependencies, no network, no build
 step, and the whole deterministic spine is verifiable from a clean checkout. Two
@@ -483,7 +492,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 778 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 800 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -501,12 +510,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 778 passed and nothing skipped**,
+**With both extras installed the suite reports 800 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 778 with the optional-extra tests skipped, and reports SKIP rather
+without the extras sees the same 800 with the optional-extra tests skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -548,6 +557,19 @@ it may touch, the actions it may not take, and a rate limit; the runner refuses
 outside that scope before the action is sent, records every decision, and cannot
 widen it from inside the agent. It is still not a proof — a control labelled
 "Continue" can delete an account — and the report says so on every screen.
+
+**What leaves your machine.** ClickThrough runs locally, but a run is not
+offline. Unless you configure a local provider such as Ollama, the goal, the
+screenshots, the page text shown to the model, and the prompts built from them
+go to the model provider you configure — Anthropic, an OpenAI-compatible
+endpoint, or a local server. Screenshots can contain whatever is on the screen
+of the application under test, so point it only at an application you are
+allowed to capture. Traces, screenshots, recordings, labels, and reports stay in
+the store on this machine. Your model key is kept by the operating system's
+credential store (DPAPI, Keychain, or libsecret) and is never written to a
+trace. Target credentials for a grey-box run are stored separately; the model
+sees placeholder names rather than the values, and the runner substitutes them
+only at the keyboard and redacts them from the evidence.
 
 ---
 
@@ -624,8 +646,27 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 778 unit and end-to-end tests (optional-extra tests skipped without them)
+tests/                 800 unit and end-to-end tests (optional-extra tests skipped without them)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)
 ```
+
+---
+
+## Licence
+
+ClickThrough is licensed under the [PolyForm Small Business License
+1.0.0](https://polyformproject.org/licenses/small-business/1.0.0). It is free
+for individuals and for companies with fewer than 100 people working as
+employees and independent contractors, and less than USD 1,000,000 (2019) in
+total revenue in the prior tax year, adjusted for inflation using the US
+consumer price index. Use beyond those limits needs a commercial licence from
+Y2 Studios.
+
+Required Notice: Copyright 2026 Y2 Studios, owned by Yong Zhao (https://github.com/YZhao196/ClickThrough)
+
+The full terms are in [LICENSE](LICENSE) and ship with the desktop application
+as `resources/LICENSE.txt`; the About screen in the application carries the
+notice and the third-party licences. The bundled Inter font is under the SIL
+Open Font License 1.1, shipped as `assets/fonts/OFL.txt`.

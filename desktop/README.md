@@ -71,18 +71,74 @@ bundled `resources/python/`, then a checkout's `.venv`, then PATH — so from a
 checkout nothing changed, and the extras, which install per interpreter, land on
 the one it actually ran.
 
+`electron-builder` is pinned at **27.0.0-alpha.17**, the line whose dependency
+tree clears every npm advisory (26.18.1 still pulls vulnerable `tar`, `glob`,
+and `minimatch`). An `overrides` entry pins `tar` to 8.1.4 for node-gyp.
+`npm audit` reports zero vulnerabilities. The pin is exact because 27 is still an
+alpha; the signed build, installer, install, and uninstall are verified on it,
+and it should move to 27 stable when that ships.
+
 Two things are deliberately outside the installer:
 
 - **Chromium**, which Playwright keeps in a per-user directory
   (`%LOCALAPPDATA%/ms-playwright`) so a reinstall does not repeat the ~150 MB.
   When it is absent the app says so in a window, with the one command that
   fetches it using its own bundled interpreter.
-- **Code-signing, auto-update and an application icon.** Signing is the
-  certificate only: set `CSC_LINK` (a `.pfx`, or a base64 of one) and
-  `CSC_KEY_PASSWORD` before `npm run dist` and the build signs itself, bundled
-  Python included. Verified with a throwaway self-signed certificate — worth
-  doing once, because "it is only a certificate" is the kind of claim that
-  turns out to need code when you test it.
+- **Auto-update and an application icon** are not configured.
+
+### Signing the installer
+
+Since June 2023 a public code-signing certificate's private key must live in
+hardware, so new certificates are not `.pfx` files. The CA's token or
+cloud-signing client (Certum SimplySign Desktop, SSL.com eSigner CKA, or a USB
+token) installs the certificate into the Windows certificate store, and
+electron-builder selects it from there:
+
+```powershell
+$env:CSC_SUBJECT_NAME = "Y2 Studios"   # issued-to; or $env:CSC_SHA1 = "<thumbprint>"
+npm run dist
+```
+
+With either variable set, every executable is signed — the bundled `python.exe`
+included — and the NSIS installer is signed last. Unset, the build is unsigned
+as before. `CSC_TIMESTAMP_SERVER` overrides the RFC 3161 timestamp server, and
+`CSC_PUBLISHER_NAME` overrides the publisher name written for updates — in v27
+it must be a full distinguished name (`CN=…, O=…, C=…`). Signing waits for the
+token PIN or the cloud client's one-time code, so it needs a person at the
+machine; it is not a headless build.
+
+Routes that sell to an individual in Australia: **Certum Standard Code Signing
+in the Cloud** (SimplySign, about €139–209/year depending on format) and
+**SSL.com IV/OV** ($129/year, plus eSigner cloud signing at about $180/year).
+Microsoft's **Azure Artifact Signing** (~$120/year) is cheaper, but individual
+accounts are limited to the US and Canada, and organisations need three years
+of verifiable tax history. SignPath's free signing and Certum's €49 Open Source
+tier are for open-source projects, which this project is not. None removes the
+SmartScreen warning on day one: a signature names the publisher, and reputation
+builds over the first weeks of clean installs.
+
+To exercise the signing path without buying a certificate, create a self-signed
+development certificate in your own store:
+
+```powershell
+$cert = New-SelfSignedCertificate -Type CodeSigningCert `
+  -Subject "CN=Y2 Studios Development" `
+  -CertStoreLocation Cert:\CurrentUser\My `
+  -NotAfter (Get-Date).AddYears(1)
+$env:CSC_SHA1 = $cert.Thumbprint
+npm run dist
+```
+
+The exe and installer are signed and timestamped, but `Get-AuthenticodeSignature`
+reports `UnknownError`: the chain ends in a root no other machine trusts, so
+SmartScreen still warns. Remove it with
+`Remove-Item Cert:\CurrentUser\My\<thumbprint>`.
+
+```powershell
+Get-AuthenticodeSignature "dist\ClickThrough Setup 0.3.0.exe" | Format-List Status, SignerCertificate
+```
+
+`Status` should be `Valid`, and the subject should name the publisher.
 
 Runs go to the OS user-data directory — `%APPDATA%/ClickThrough/runs` on
 Windows — and never into the install directory, so upgrading cannot wipe
@@ -93,7 +149,8 @@ temporary directory, from the installed copy, reported `ok: true` and named
 `resources\python\python.exe` as the interpreter — the bundled one, not the
 machine's — then uninstalled cleanly.
 
-> Windows 11 24H2 and later needs `electron-builder` 26.x. Version 25.1.8 ships
+> Windows 11 24H2 and later needs `electron-builder` 26.17 or newer; this build
+> pins 27.0.0-alpha.17. Version 25.1.8 ships
 > an NSIS template whose per-user install path reads a `SHGetKnownFolderPath`
 > result with a fixed-size buffer, and the overread crashes the installer with
 > `0xc0000005` in `System.dll` before it extracts anything — as an assisted,

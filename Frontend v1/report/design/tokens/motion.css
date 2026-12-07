@@ -1,0 +1,16 @@
+/* Carbon motion values, exposed by BuildNexus as --motion-* */
+:root {
+  --motion-duration-fast-01: 70ms; /* @kind other */
+  --motion-duration-fast-02: 110ms; /* @kind other */
+  --motion-duration-moderate-01: 150ms; /* @kind other */
+  --motion-duration-moderate-02: 240ms; /* @kind other */
+  --motion-duration-slow-01: 400ms; /* @kind other */
+  --motion-duration-slow-02: 700ms; /* @kind other */
+  --motion-easing-productive-standard: cubic-bezier(0.2, 0, 0.38, 0.9); /* @kind other */
+  --motion-easing-productive-entrance: cubic-bezier(0, 0, 0.38, 0.9); /* @kind other */
+  --motion-easing-productive-exit: cubic-bezier(0.2, 0, 1, 0.9); /* @kind other */
+  --motion-easing-expressive-standard: cubic-bezier(0.4, 0.14, 0.3, 1); /* @kind other */
+  --motion-easing-expressive-entrance: cubic-bezier(0, 0, 0.3, 1); /* @kind other */
+  --motion-easing-expressive-exit: cubic-bezier(0.4, 0.14, 1, 1); /* @kind other */
+}
+@media (prefers-reduced-motion: reduce) { :root { --motion-duration-fast-01: 0ms; /* @kind other */ --motion-duration-fast-02: 0ms; /* @kind other */ --motion-duration-moderate-01: 0ms; /* @kind other */ --motion-duration-moderate-02: 0ms; /* @kind other */ --motion-duration-slow-01: 0ms; /* @kind other */ --motion-duration-slow-02: 0ms; /* @kind other */ } }

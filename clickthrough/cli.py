@@ -661,7 +661,13 @@ def cmd_serve(args) -> int:
     except ImportError as exc:
         raise SystemExit(f"the review server is unavailable: {exc}")
     store = _store(args)
-    serve(store, scenario_id=args.scenario, port=args.port, open_browser=args.open)
+    serve(
+        store,
+        scenario_id=args.scenario,
+        port=args.port,
+        open_browser=args.open,
+        frontend=args.frontend,
+    )
     return 0
 
 
@@ -1517,6 +1523,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--runs", dest="runs", default="runs")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--open", action="store_true", help="open a browser window")
+    p.add_argument(
+        "--frontend",
+        choices=("v1.2", "v1"),
+        default="v1.2",
+        help="the interface to serve; v1 is the legacy server-rendered UI",
+    )
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser(

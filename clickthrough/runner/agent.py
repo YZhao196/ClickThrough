@@ -17,6 +17,7 @@ from typing import Any
 
 from ..adversarial import matches_success_signal
 from ..apps.base import App
+from ..credentials import redact_credentials, reveal_credentials
 from ..schema import (
     Action,
     ActionKind,
@@ -77,9 +78,13 @@ class AgentRunner:
         policy: VisionPolicy,
         config: RunConfig | None = None,
         start_url: str = "",
+        credentials: Any = None,
     ) -> None:
         self.store = store
         self.scenario = scenario
+        # A grey-box run's target credentials. The model and the trace see
+        # placeholders; only the keyboard sees the values.
+        self.credentials = credentials
         # None when the run is against an application nobody has a model of —
         # the folder-and-goal path (§2.1). Everything the app supplies to a
         # fixture run (the start route, the goal screen, screen titles) has to
@@ -114,6 +119,12 @@ class AgentRunner:
             run_type=self.scenario.run_type,
             knowledge_mode=self.scenario.knowledge_mode,
         )
+        if self.credentials is not None:
+            run.notes.append(
+                "Grey-box credentials were supplied to this run; the model and "
+                "the trace use placeholders, and values are substituted only at "
+                "the keyboard."
+            )
 
         if cfg.infra_failure:
             # Injected fault. The run is recorded and flagged, and the analyzer
@@ -656,11 +667,12 @@ class AgentRunner:
         if action.kind is ActionKind.PRESS:
             return browser.press(action.keys or "")
         if action.kind is ActionKind.TYPE:
+            text = reveal_credentials(action.text or "", self.credentials)
             if action.target_node_ref:
-                return browser.type_text(action.target_node_ref, action.text or "")
+                return browser.type_text(action.target_node_ref, text)
             # No element named, so it types where the focus already is — which
             # is what follows a coordinate click onto a field.
-            return browser.type_keys(action.text or "")
+            return browser.type_keys(text)
         if action.kind is ActionKind.SCROLL:
             return browser.scroll(action.scroll_delta or 500)
         if action.kind is ActionKind.BACK:
@@ -691,9 +703,19 @@ class AgentRunner:
             }
 
     def _save_evidence(self, run_id: str, index: int, rendered: Any) -> None:
-        self.store.save_step_artifact(run_id, index, "screen.txt", rendered.text)
         self.store.save_step_artifact(
-            run_id, index, "ax.json", json.dumps(rendered.ax, indent=2)
+            run_id,
+            index,
+            "screen.txt",
+            redact_credentials(rendered.text, self.credentials),
+        )
+        self.store.save_step_artifact(
+            run_id,
+            index,
+            "ax.json",
+            redact_credentials(
+                json.dumps(rendered.ax, indent=2), self.credentials
+            ),
         )
         evidence = {
             "screen_id": rendered.screen_id,

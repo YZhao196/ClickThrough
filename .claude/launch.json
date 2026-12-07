@@ -68,6 +68,15 @@
         "8767"
       ],
       "port": 8767
+    },
+    {
+      "name": "frontend-v1-2",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "Frontend v1.2/serve.py",
+        "8770"
+      ],
+      "port": 8770
     }
   ]
 }

@@ -258,15 +258,22 @@ class ComputerUsePolicy:
         if self.credentials is not None:
             # Grey-box, and only grey-box: the scenario explicitly supplied
             # these, and the run records that it did. A black-box run never
-            # reaches this branch.
-            lines.append("")
-            lines.append("The scenario supplies these credentials:")
-            if getattr(self.credentials, "username", ""):
-                lines.append(f"  username: {self.credentials.username}")
-            if getattr(self.credentials, "password", ""):
-                lines.append(f"  password: {self.credentials.password}")
-            for key, value in (getattr(self.credentials, "extra", {}) or {}).items():
-                lines.append(f"  {key}: {value}")
+            # reaches this branch. The model is given placeholder names, not
+            # the values, so the provider never receives a secret; the runner
+            # substitutes the value when the action is typed.
+            from ..credentials import credential_placeholders
+
+            placeholders = credential_placeholders(self.credentials)
+            if placeholders:
+                lines.append("")
+                lines.append(
+                    "The scenario supplies credentials. Do not type the values; "
+                    "type the placeholder exactly as written. The harness "
+                    "substitutes the real value at the keyboard and keeps the "
+                    "placeholder in the trace:"
+                )
+                for name in placeholders:
+                    lines.append(f"  {name}: " + "{{" + name + "}}")
         if self._trail:
             lines.append("")
             lines.append("What you have done so far:")

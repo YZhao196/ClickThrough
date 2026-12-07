@@ -149,10 +149,36 @@ class TraceStore:
         return f"{run_id}/steps/{name}"
 
     def artifact_path(self, ref: str) -> Path:
-        return self.root / ref
+        """Resolve a store-relative ref, refusing anything that escapes the root.
+
+        The trace is written by the harness, but a store can be shared or
+        copied; a tampered ``run.json`` must not turn a report into a file-read.
+        Refs are relative, may use either separator, and may not climb out.
+        """
+        normalised = str(ref).replace("\\", "/")
+        if (
+            not normalised
+            or normalised.startswith("/")
+            or normalised.startswith("~")
+            or Path(normalised).is_absolute()
+            or (len(normalised) > 1 and normalised[1] == ":")
+            or any(part in ("", ".", "..") for part in normalised.split("/"))
+        ):
+            raise ValueError(f"artifact ref escapes the store: {ref!r}")
+        root = self.root.resolve()
+        try:
+            target = (root / normalised).resolve()
+        except OSError as exc:
+            raise ValueError(f"artifact ref cannot be resolved: {ref!r}") from exc
+        if target != root and root not in target.parents:
+            raise ValueError(f"artifact ref escapes the store: {ref!r}")
+        return target
 
     def read_artifact(self, ref: str, default: str = "") -> str:
-        p = self.artifact_path(ref)
+        try:
+            p = self.artifact_path(ref)
+        except ValueError:
+            return default
         if not p.exists():
             return default
         try:

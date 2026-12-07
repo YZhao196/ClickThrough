@@ -188,9 +188,17 @@ function startBackend() {
   // first launch) is not a reason to fail; create it.
   fs.mkdirSync(backendCwd(), { recursive: true });
   const args = ['-m', 'clickthrough', 'serve', '--port', '0', '--runs', runsRoot()];
+  const frontend = app.isPackaged
+    ? path.join(process.resourcesPath, 'frontend-v1.2')
+    : path.join(root, 'Frontend v1.2');
   const child = spawn(pythonExecutable(), args, {
     cwd: backendCwd(),
-    env: { ...process.env, PYTHONPATH: root, PYTHONUNBUFFERED: '1' },
+    env: {
+      ...process.env,
+      PYTHONPATH: root,
+      PYTHONUNBUFFERED: '1',
+      CLICKTHROUGH_FRONTEND_DIR: frontend,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -335,6 +343,33 @@ function navigate(route) {
   if (window && readyUrl) window.loadURL(readyUrl.replace(/\/$/, '') + route);
 }
 
+function loopbackOrigin(url) {
+  try {
+    const parsed = new URL(url);
+    const loopback =
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]';
+    if (!loopback) return null;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function openExternal(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      shell.openExternal(url);
+    }
+  } catch {
+    // A malformed URL is not something to hand to the operating system.
+  }
+}
+
 function createWindow() {
   window = new BrowserWindow({
     width: 1280,
@@ -356,10 +391,21 @@ function createWindow() {
     },
   });
 
+  const appOrigin = loopbackOrigin(readyUrl);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\/(127\.0\.0\.1|localhost)\b/.test(url)) return { action: 'allow' };
-    shell.openExternal(url);
+    if (loopbackOrigin(url) === appOrigin) return { action: 'allow' };
+    openExternal(url);
     return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    if (loopbackOrigin(url) === appOrigin) return;
+    event.preventDefault();
+    openExternal(url);
+  });
+  window.webContents.on('will-redirect', (event, url) => {
+    if (loopbackOrigin(url) === appOrigin) return;
+    event.preventDefault();
+    openExternal(url);
   });
 
   window.on('closed', () => {
@@ -396,15 +442,37 @@ async function smoke(win) {
   // would pass while the screenshot it promises was zero bytes — which is what
   // the packaged build did. Show the window off-screen for the capture, retry
   // once, and fail rather than report success with no pixels.
-  let image = await win.webContents.capturePage();
-  if (image.isEmpty()) {
-    win.showInactive();
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    image = await win.webContents.capturePage();
+  let image = null;
+  for (let attempt = 0; attempt < 3 && image === null; attempt += 1) {
+    try {
+      const shot = await win.webContents.capturePage();
+      if (!shot.isEmpty()) image = shot;
+    } catch {
+      // Electron 45 raises "Current display surface not available for
+      // capture" for a window that has not painted yet. Show it and retry;
+      // if every attempt fails, report failure rather than a blank success.
+    }
+    if (image === null) {
+      win.showInactive();
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+  }
+  if (image === null) {
+    report({
+      ok: false,
+      stage: 'capture',
+      message: 'the window did not paint, so the smoke screenshot is empty',
+      python: pythonExecutable(),
+      url: readyUrl,
+      screenshot: SMOKE_OUT,
+      screenshotBytes: 0,
+    });
+    app.exit(1);
+    return;
   }
   fs.mkdirSync(path.dirname(SMOKE_OUT), { recursive: true });
   fs.writeFileSync(SMOKE_OUT, image.toPNG());
-  if (image.isEmpty() || fs.statSync(SMOKE_OUT).size === 0) {
+  if (fs.statSync(SMOKE_OUT).size === 0) {
     report({
       ok: false,
       stage: 'capture',

@@ -452,6 +452,7 @@ def execute_explore(
                 # so an ordinary run is unchanged.
                 workers=worker_count(agents),
                 start_url=target.base_url + "/",
+                credentials=target_credentials,
             )
         )
         if scenario.run_type is RunType.ADVERSARIAL:

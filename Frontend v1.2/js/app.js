@@ -1,0 +1,942 @@
+/* ClickThrough — Frontend v1.2
+   A desktop program interface built on the YZ Programs · Desktop system.
+   Data comes from the exported snapshot in data.js; no build step. */
+
+(function () {
+  "use strict";
+
+  var DATA = window.CT_DATA || { projects: [], scenarios: {} };
+
+  function $(selector, root) {
+    return (root || document).querySelector(selector);
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function append(parent) {
+    for (var i = 1; i < arguments.length; i++) {
+      if (arguments[i]) parent.appendChild(arguments[i]);
+    }
+    return parent;
+  }
+
+  function num(value) {
+    var n = Number(value);
+    return isFinite(n) ? n.toLocaleString("en-AU") : "—";
+  }
+
+  function pct(value) {
+    var n = Number(value);
+    return isFinite(n) ? Math.round(n * 100) + "%" : "—";
+  }
+
+  function severity(value) {
+    var n = Number(value);
+    return isFinite(n) ? n.toFixed(3) : "—";
+  }
+
+  function statusFor(outcome) {
+    if (outcome === "goal_reached" || outcome === "achieved") {
+      return ["st-done", "reached"];
+    }
+    if (outcome === "abandoned") return ["st-block", "gave up"];
+    if (outcome === "timeout") return ["st-plan", "timeout"];
+    return ["st-dim", String(outcome || "recorded").replace(/_/g, " ")];
+  }
+
+  function statusNode(outcome) {
+    var pair = statusFor(outcome);
+    var node = el("span", "status " + pair[0]);
+    node.appendChild(el("i"));
+    node.appendChild(document.createTextNode(pair[1]));
+    return node;
+  }
+
+  // -- shell -------------------------------------------------------------
+
+  function setupTheme() {
+    var saved = null;
+    try {
+      saved = localStorage.getItem("ct-theme");
+    } catch (error) {
+      saved = null;
+    }
+    if (saved === "light" || saved === "dark") {
+      document.documentElement.dataset.theme = saved;
+    }
+    var button = $("#theme-toggle");
+    if (!button) return;
+    function paint() {
+      button.textContent =
+        document.documentElement.dataset.theme === "light" ? "Dark" : "Light";
+    }
+    button.addEventListener("click", function () {
+      var light = document.documentElement.dataset.theme !== "light";
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+      try {
+        localStorage.setItem("ct-theme", light ? "light" : "dark");
+      } catch (error) {
+        /* private browsing is still browsing */
+      }
+      paint();
+    });
+    paint();
+  }
+
+  function setupShell() {
+    var win = $("#win");
+    var toggle = $("#rail-toggle");
+    if (win && toggle) {
+      toggle.addEventListener("click", function () {
+        var collapsed = win.classList.toggle("is-collapsed");
+        toggle.setAttribute("aria-pressed", collapsed ? "true" : "false");
+      });
+    }
+    var close = $("#insp-close");
+    if (close) close.addEventListener("click", closeInspector);
+  }
+
+  function openInspector() {
+    var win = $("#win");
+    var inspector = $("#inspector");
+    if (win && inspector) {
+      win.classList.add("with-inspector");
+      inspector.hidden = false;
+    }
+  }
+
+  function closeInspector() {
+    var win = $("#win");
+    var inspector = $("#inspector");
+    if (win) win.classList.remove("with-inspector");
+    if (inspector) inspector.hidden = true;
+  }
+
+  function setInspector(title, media, pairs, note, facts, noteLabel) {
+    openInspector();
+    $("#insp-title").textContent = title || "Selection";
+    var mediaNode = $("#insp-media");
+    mediaNode.innerHTML = "";
+    mediaNode.className = "insp-media";
+    if (media) {
+      var image = el("img");
+      image.src = media;
+      image.alt = "";
+      mediaNode.appendChild(image);
+    } else {
+      mediaNode.classList.add("empty");
+      mediaNode.textContent = "No screenshot";
+    }
+    var kv = $("#insp-kv");
+    kv.innerHTML = "";
+    (pairs || []).forEach(function (pair) {
+      if (pair[1] === null || pair[1] === undefined || pair[1] === "") return;
+      append(kv, el("dt", null, pair[0]), el("dd", null, pair[1]));
+    });
+    $("#insp-note-label").textContent = noteLabel || "Notes";
+    $("#insp-note").textContent = note || "";
+    var list = $("#insp-facts");
+    list.innerHTML = "";
+    (facts || []).forEach(function (fact) {
+      list.appendChild(el("li", null, String(fact).replace(/_/g, " ")));
+    });
+  }
+
+  function selectRow(row) {
+    var table = row.parentNode;
+    var rows = table.querySelectorAll("tr");
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].removeAttribute("aria-selected");
+    }
+    row.setAttribute("aria-selected", "true");
+  }
+
+  // -- projects index ----------------------------------------------------
+
+  function renderIndex() {
+    var projects = DATA.projects || [];
+    var scenarios = Object.keys(DATA.scenarios || {}).map(function (key) {
+      return DATA.scenarios[key];
+    });
+    var findings = scenarios.reduce(function (sum, scenario) {
+      return sum + (scenario.findings || []).length;
+    }, 0);
+    var runs = scenarios.reduce(function (sum, scenario) {
+      return sum + (scenario.runs || []).length;
+    }, 0);
+
+    $("#rail-projects").textContent = projects.length;
+    $("#rail-runs").textContent = runs;
+    $("#view-lede").textContent =
+      projects.length +
+      " applications · " +
+      runs +
+      " runs · " +
+      findings +
+      " findings. The figures describe agents, never people.";
+
+    var reached = scenarios.filter(function (scenario) {
+      var run = (scenario.runs || [])[0];
+      return run && (run.outcome === "goal_reached" || run.outcome === "achieved");
+    }).length;
+    $("#count-reached").textContent = reached + " reached";
+    $("#count-open").textContent = scenarios.length - reached + " unresolved";
+
+    var body = $("#project-rows");
+    var rows = [];
+    projects.forEach(function (project, index) {
+      var scenario = DATA.scenarios[project.scenario] || {};
+      var run = (scenario.runs || [])[0] || {};
+      var row = el("tr");
+      row.setAttribute("data-kind", project.kind || "comprehension");
+      row.setAttribute("data-open", "true");
+
+      var projectCell = el("td");
+      append(
+        projectCell,
+        el("span", "cell-title", project.name),
+        el("span", "cell-sub", project.folder || "no target")
+      );
+      var kind = el("td");
+      kind.appendChild(el("span", "tag", project.kind === "adversarial" ? "Attack" : "Comprehension"));
+      var runsCell = el("td", "cell-num", num(project.runs));
+      var findingsCell = el("td", "cell-num");
+      findingsCell.appendChild(el("b", null, num(project.findings)));
+      var outcome = el("td");
+      outcome.appendChild(statusNode(run.outcome));
+      var action = el("td", "num");
+      var open = el("a", "btn ghost sm", "Open");
+      open.href = "run.html?scenario=" + encodeURIComponent(project.scenario);
+      action.appendChild(open);
+
+      append(row, projectCell, kind, runsCell, findingsCell, outcome, action);
+      row.addEventListener("click", function (event) {
+        if (event.target.closest("a")) return;
+        selectRow(row);
+        showProjectInspector(project, scenario);
+      });
+      row.addEventListener("dblclick", function () {
+        window.location.href = open.href;
+      });
+      body.appendChild(row);
+      rows.push(row);
+      if (index === 0) showProjectInspector(project, scenario);
+    });
+    selectRow(rows[0]);
+
+    var filter = $("#project-filter");
+    if (filter) {
+      filter.addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-filter]");
+        if (!button) return;
+        var buttons = filter.querySelectorAll("button");
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].setAttribute("aria-pressed", buttons[i] === button ? "true" : "false");
+        }
+        var wanted = button.getAttribute("data-filter");
+        rows.forEach(function (row) {
+          row.hidden = wanted !== "all" && row.getAttribute("data-kind") !== wanted;
+        });
+      });
+    }
+
+    var runBody = $("#run-rows");
+    scenarios.forEach(function (scenario) {
+      var run = (scenario.runs || [])[0] || {};
+      var row = el("tr");
+      row.setAttribute("data-open", "true");
+      var goal = el("td");
+      append(goal, el("span", "cell-title", scenario.goal || scenario.id));
+      var app = el("td", null, scenario.title || scenario.app);
+      var steps = el("td", "cell-num", num((scenario.steps || []).length));
+      var findingsCell = el("td", "cell-num");
+      findingsCell.appendChild(el("b", null, num((scenario.findings || []).length)));
+      var outcome = el("td");
+      outcome.appendChild(statusNode(run.outcome));
+      append(row, goal, app, steps, findingsCell, outcome);
+      row.addEventListener("click", function () {
+        window.location.href = "run.html?scenario=" + encodeURIComponent(scenario.id);
+      });
+      runBody.appendChild(row);
+    });
+  }
+
+  function showProjectInspector(project, scenario) {
+    var run = (scenario.runs || [])[0] || {};
+    var preview = project.preview || null;
+    var pairs = [
+      ["kind", project.kind === "adversarial" ? "adversarial" : "comprehension"],
+      ["runs", project.runs],
+      ["findings", project.findings],
+      ["outcome", statusFor(run.outcome)[1]],
+      ["cohort", [scenario.agent, scenario.agent_version].filter(Boolean).join(" · ")],
+      ["substrate", scenario.substrate],
+    ];
+    var runUrl = "run.html?scenario=" + encodeURIComponent(project.scenario);
+    $("#insp-open").href = runUrl;
+    var findLink = $("#insp-findings-link");
+    if (findLink) findLink.href = runUrl + "#findings";
+
+    var findings = [];
+    (project.run_list || [{ scenario: project.scenario }]).forEach(function (entry) {
+      var runScenario = DATA.scenarios[entry.scenario] || {};
+      (runScenario.findings || []).forEach(function (finding) {
+        findings.push(finding);
+      });
+    });
+    findings.sort(function (a, b) {
+      return (Number(b.severity) || 0) - (Number(a.severity) || 0);
+    });
+
+    var list = $("#insp-findings-list");
+    list.innerHTML = "";
+    if (!findings.length) {
+      list.appendChild(el("p", "insp-copy", "No findings above the floor."));
+    } else {
+      findings.slice(0, 5).forEach(function (finding) {
+        var row = el("div", "insp-finding");
+        append(
+          row,
+          el("b", null, severity(finding.severity)),
+          el(
+            "span",
+            null,
+            (finding.kind_label || "finding") +
+              (finding.screen_title ? " · " + finding.screen_title : "")
+          )
+        );
+        list.appendChild(row);
+      });
+    }
+
+    var runsList = $("#insp-runs-list");
+    runsList.innerHTML = "";
+    var runs = project.run_list || [
+      {
+        scenario: project.scenario,
+        goal: scenario.goal,
+        outcome: statusFor(run.outcome)[1],
+        findings: project.findings,
+      },
+    ];
+    runs.forEach(function (entry) {
+      var link = el("a", "insp-run");
+      link.href = "run.html?scenario=" + encodeURIComponent(entry.scenario);
+      append(
+        link,
+        el("b", null, entry.outcome || "recorded"),
+        el("span", null, entry.goal || entry.scenario),
+        el(
+          "em",
+          null,
+          (entry.findings || 0) + " finding" + ((entry.findings || 0) === 1 ? "" : "s") +
+            (entry.steps ? " · " + entry.steps + " steps" : "")
+        )
+      );
+      runsList.appendChild(link);
+    });
+
+    setInspector(
+      project.name,
+      preview,
+      pairs,
+      scenario.goal || "No goal recorded for this application.",
+      [],
+      "Goal"
+    );
+  }
+
+  // -- run page ----------------------------------------------------------
+
+  function currentScenario() {
+    var key = new URLSearchParams(window.location.search).get("scenario");
+    return (key && DATA.scenarios[key]) || DATA.scenarios.invite_and_upgrade || Object.values(DATA.scenarios)[0];
+  }
+
+  function renderRun() {
+    var scenario = currentScenario();
+    if (!scenario) return;
+    var primary = (scenario.runs || [])[0] || {};
+    document.title = (scenario.title || scenario.app) + " — ClickThrough";
+
+    $("#run-crumbs").innerHTML = "";
+    var crumbHome = el("a", null, "Projects");
+    crumbHome.href = "index.html";
+    append(
+      $("#run-crumbs"),
+      crumbHome,
+      el("i", null, "/"),
+      el("b", null, scenario.title || scenario.app)
+    );
+    $("#run-kicker").textContent =
+      "Run / " + (scenario.run_type || "comprehension");
+    $("#run-title").textContent = scenario.title || scenario.app;
+    $("#run-goal").textContent = scenario.goal;
+    $("#run-findings-count").textContent =
+      (scenario.findings || []).length +
+      " finding" +
+      ((scenario.findings || []).length === 1 ? "" : "s");
+    var outcomeStatus = statusFor(primary.outcome);
+    var outcomeChip = $("#run-outcome");
+    outcomeChip.textContent = outcomeStatus[1];
+    outcomeChip.parentNode.className = "status " + outcomeStatus[0];
+
+    var replay = $("#run-replay");
+    if (replay) {
+      if (DATA.live) {
+        replay.href =
+          "/run/" + encodeURIComponent(scenario.id) + "/replay.zip";
+      } else {
+        replay.hidden = true;
+      }
+    }
+    var gif = $("#run-gif");
+    if (gif) {
+      if (DATA.live && scenario.video) {
+        gif.hidden = false;
+        gif.href = "/run/" + encodeURIComponent(scenario.id) + "/replay.gif";
+      } else {
+        gif.hidden = true;
+      }
+    }
+
+    var top = (scenario.findings || []).reduce(function (max, finding) {
+      return Math.max(max, Number(finding.severity) || 0);
+    }, 0);
+    var metrics = $("#run-metrics");
+    [
+      ["runs", (scenario.runs || []).length, "in this batch"],
+      ["steps", (scenario.steps || []).length, "on the primary run"],
+      ["findings", (scenario.findings || []).length, "above the floor"],
+      ["top severity", severity(top), top ? "ranked" : "none"],
+      ["outcome", statusFor(primary.outcome)[1], scenario.substrate || ""],
+    ].forEach(function (pair) {
+      var cell = el("div", "metric");
+      append(cell, el("b", null, pair[1]), el("span", null, pair[0]), el("em", null, pair[2]));
+      metrics.appendChild(cell);
+    });
+
+    renderScreens(scenario);
+    renderRoute(scenario);
+    renderEpisodes(scenario);
+    renderFindings(scenario);
+    renderPlayback(scenario);
+    renderAttacks(scenario);
+    showRunInspector(scenario);
+    wireTabs(scenario);
+    selectTab(location.hash.replace("#", "") || "overview");
+  }
+
+  function renderScreens(scenario) {
+    var body = $("#screen-rows");
+    var screens = (scenario.analytics && scenario.analytics.screens) || [];
+    if (!screens.length) {
+      var row = el("tr");
+      var cell = el("td", null, "No screen statistics for this batch.");
+      cell.colSpan = 6;
+      row.appendChild(cell);
+      body.appendChild(row);
+      return;
+    }
+    screens.forEach(function (screen) {
+      var row = el("tr");
+      append(
+        row,
+        el("td", "cell-strong", screen.title || screen.screen),
+        el("td", "cell-num", num(screen.reached_by)),
+        el("td", "cell-num", num(screen.steps)),
+        el("td", "cell-num", num(screen.no_progress)),
+        el("td", "cell-num", num(screen.reversals)),
+        el("td", "cell-num", pct(screen.failure_rate))
+      );
+      body.appendChild(row);
+    });
+  }
+
+  function renderRoute(scenario) {
+    var route = (scenario.routes && scenario.routes.necessary_screens) || [];
+    var row = $("#route-row");
+    if (!route.length) {
+      row.appendChild(el("span", "insp-copy", "No source model for this batch."));
+      return;
+    }
+    route.forEach(function (screen, index) {
+      if (index) row.appendChild(el("span", "route-arrow", "→"));
+      row.appendChild(el("span", "tag", screen.title || screen.screen));
+    });
+  }
+
+  function renderEpisodes(scenario) {
+    var body = $("#episode-rows");
+    var episodes = scenario.episodes || [];
+    if (!episodes.length) {
+      var row = el("tr");
+      var cell = el("td", "insp-copy", "Nothing repeated or reversed on this run.");
+      cell.colSpan = 3;
+      row.appendChild(cell);
+      body.appendChild(row);
+      return;
+    }
+    episodes.forEach(function (episode) {
+      var row = el("tr");
+      append(
+        row,
+        el("td", "cell-strong", episode.id ? episode.id.slice(0, 8) : "episode"),
+        el("td", "cell-num", episode.first + "–" + episode.last),
+        el("td", "insp-copy", episode.summary || "")
+      );
+      body.appendChild(row);
+    });
+  }
+
+  function renderFindings(scenario) {
+    var body = $("#finding-rows");
+    var empty = $("#findings-empty");
+    var findings = (scenario.findings || []).slice().sort(function (a, b) {
+      return (Number(b.severity) || 0) - (Number(a.severity) || 0);
+    });
+    empty.hidden = findings.length > 0;
+    findings.forEach(function (finding) {
+      var row = el("tr");
+      row.setAttribute("data-open", "true");
+      var severityCell = el("td", "cell-num");
+      severityCell.appendChild(el("b", null, severity(finding.severity)));
+      var findingCell = el("td");
+      append(
+        findingCell,
+        el("span", "cell-title", finding.kind_label || "Finding"),
+        el("span", "cell-summary", finding.summary || "")
+      );
+      var recurrence = finding.recurrence
+        ? finding.recurrence.observed + " of " + finding.recurrence.of
+        : "—";
+      append(
+        row,
+        severityCell,
+        findingCell,
+        el("td", null, finding.screen_title || "—"),
+        el("td", "cell-num", recurrence),
+        el("td", null, finding.attributability || "unknown")
+      );
+      row.addEventListener("click", function () {
+        selectRow(row);
+        showFindingInspector(scenario, finding);
+      });
+      body.appendChild(row);
+    });
+    window.__findings = { rows: body.querySelectorAll("tr"), findings: findings };
+  }
+
+  function actionKind(action) {
+    var first = String(action || "").trim().split(" ")[0];
+    if (["click", "type", "scroll", "back", "press", "drag"].indexOf(first) >= 0) {
+      return first;
+    }
+    if (first === "double-click" || first === "right-click") return "click";
+    return "click";
+  }
+
+  function renderPlayback(scenario) {
+    var stage = $("#player-stage");
+    var timeline = $("#timeline");
+    var gallery = $("#gallery");
+    var steps = scenario.steps || [];
+    if (!steps.length) {
+      stage.appendChild(el("pre", null, "This run recorded no steps."));
+      return;
+    }
+
+    var hasVideo = Boolean(scenario.video);
+    var video = null;
+    var image = null;
+    var text = null;
+    var frame = el("div", "player-frame");
+    frame.id = "player-frame";
+    if (hasVideo) {
+      video = el("video");
+      video.id = "player-video";
+      video.controls = true;
+      video.preload = "metadata";
+      video.src = scenario.video;
+      frame.appendChild(video);
+    } else {
+      image = el("img");
+      image.id = "player-image";
+      image.alt = "";
+      text = el("pre");
+      text.hidden = true;
+      append(frame, image, text);
+    }
+    var cursor = el("div", "cursor");
+    cursor.id = "player-cursor";
+    cursor.hidden = true;
+    cursor.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l14 8-6 1.5L9 18z"/></svg>' +
+      '<span class="cursor-ring"></span>';
+    var dragLine = el("div", "drag-line");
+    dragLine.id = "drag-line";
+    dragLine.hidden = true;
+    append(frame, cursor, dragLine);
+    stage.appendChild(frame);
+
+    function sizeFrame() {
+      var ratio = hasVideo && video.videoWidth ? video.videoWidth / video.videoHeight : 1000 / 800;
+      var maxHeight = Math.max(240, window.innerHeight * 0.54);
+      var width = Math.min(stage.clientWidth || frame.clientWidth, maxHeight * ratio);
+      frame.style.width = Math.round(width) + "px";
+      frame.style.height = Math.round(width / ratio) + "px";
+    }
+    if (hasVideo) video.addEventListener("loadedmetadata", sizeFrame);
+    sizeFrame();
+
+    function moveCursor(step) {
+      dragLine.hidden = true;
+      if (!hasVideo || !step.point) {
+        cursor.hidden = true;
+        return;
+      }
+      var vw = video.videoWidth || 1000;
+      var vh = video.videoHeight || 800;
+      var x = Number(step.point[0]);
+      var y = Number(step.point[1]);
+      cursor.hidden = false;
+      cursor.style.left = (x / vw) * 100 + "%";
+      cursor.style.top = (y / vh) * 100 + "%";
+      if (actionKind(step.action) === "click") {
+        cursor.classList.remove("is-click");
+        void cursor.offsetWidth;
+        cursor.classList.add("is-click");
+      }
+      if (step.end_point) {
+        var w = frame.clientWidth;
+        var h = frame.clientHeight;
+        var x1 = (x / vw) * w;
+        var y1 = (y / vh) * h;
+        var x2 = (Number(step.end_point[0]) / vw) * w;
+        var y2 = (Number(step.end_point[1]) / vh) * h;
+        dragLine.style.left = x1 + "px";
+        dragLine.style.top = y1 + "px";
+        dragLine.style.width = Math.hypot(x2 - x1, y2 - y1) + "px";
+        dragLine.style.transform = "rotate(" + Math.atan2(y2 - y1, x2 - x1) + "rad)";
+        dragLine.hidden = false;
+      }
+    }
+
+    var maxOffset = steps.reduce(function (max, step) {
+      return Math.max(max, Number(step.video_offset) || 0);
+    }, 0);
+    var markers = [];
+    var items = [];
+
+    steps.forEach(function (step, index) {
+      var fraction = hasVideo && maxOffset
+        ? (Number(step.video_offset) || 0) / maxOffset
+        : steps.length > 1 ? index / (steps.length - 1) : 0;
+      var marker = el("button", "marker");
+      marker.type = "button";
+      marker.style.left = (2 + fraction * 96) + "%";
+      marker.setAttribute("data-action", actionKind(step.action));
+      marker.setAttribute("aria-label", "Step " + (step.index + 1) + ": " + step.action);
+      marker.title = "Step " + (step.index + 1) + " · " + step.action;
+      marker.appendChild(el("i"));
+      marker.addEventListener("click", function () {
+        highlight(index, true);
+      });
+      timeline.appendChild(marker);
+      markers.push(marker);
+
+      var item = el("button", "gallery-item");
+      item.type = "button";
+      if (step.shot) {
+        var thumb = el("img");
+        thumb.src = step.shot;
+        thumb.alt = "";
+        thumb.loading = "lazy";
+        item.appendChild(thumb);
+      }
+      var caption = el("span", "gallery-caption");
+      append(
+        caption,
+        el("b", null, "Step " + (step.index + 1)),
+        el("span", null, step.action)
+      );
+      item.appendChild(caption);
+      item.addEventListener("click", function () {
+        highlight(index, true);
+      });
+      gallery.appendChild(item);
+      items.push(item);
+    });
+
+    var current = 0;
+    var timer = null;
+    var toggle = $("#player-toggle");
+
+    function paint(index) {
+      var step = steps[index];
+      $("#player-step").textContent = "Step " + (step.index + 1) + " of " + steps.length;
+      $("#player-action").textContent = step.action;
+      $("#player-screen").textContent =
+        (step.screen ? "· " + step.screen : "") +
+        (hasVideo && !step.point ? " · no pointer recorded" : "");
+      markers.forEach(function (marker, i) {
+        marker.setAttribute("aria-current", i === index ? "true" : "false");
+      });
+      items.forEach(function (item, i) {
+        item.setAttribute("aria-current", i === index ? "true" : "false");
+      });
+      if (items[index]) {
+        items[index].scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+      }
+      if (!hasVideo) {
+        if (step.shot) {
+          image.src = step.shot;
+          image.hidden = false;
+          text.hidden = true;
+        } else {
+          image.hidden = true;
+          text.hidden = false;
+          text.textContent = step.text || "(no screenshot for this step)";
+        }
+      }
+      moveCursor(step);
+    }
+
+    function highlight(index, seek) {
+      current = Math.max(0, Math.min(steps.length - 1, index));
+      paint(current);
+      if (hasVideo && seek) {
+        try {
+          video.currentTime = Number(steps[current].video_offset) || 0;
+        } catch (error) {
+          /* metadata may not be ready yet */
+        }
+      }
+    }
+
+    if (hasVideo) {
+      video.addEventListener("timeupdate", function () {
+        if (video.seeking) return;
+        var at = video.currentTime;
+        var index = 0;
+        steps.forEach(function (step, i) {
+          if ((Number(step.video_offset) || 0) <= at + 0.02) index = i;
+        });
+        if (index !== current) {
+          current = index;
+          paint(current);
+        }
+      });
+      video.addEventListener("play", function () {
+        toggle.textContent = "Pause";
+      });
+      video.addEventListener("pause", function () {
+        toggle.textContent = "Play";
+      });
+    }
+
+    toggle.addEventListener("click", function () {
+      if (hasVideo) {
+        if (video.paused) video.play();
+        else video.pause();
+        return;
+      }
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+        toggle.textContent = "Play";
+        return;
+      }
+      toggle.textContent = "Pause";
+      timer = setInterval(function () {
+        if (current >= steps.length - 1) {
+          clearInterval(timer);
+          timer = null;
+          toggle.textContent = "Play";
+          return;
+        }
+        highlight(current + 1, false);
+      }, 1400);
+    });
+
+    $("#player-prev").addEventListener("click", function () {
+      highlight(current - 1, true);
+    });
+    $("#player-next").addEventListener("click", function () {
+      highlight(current + 1, true);
+    });
+
+    highlight(0, false);
+    window.__playerResize = function () {
+      sizeFrame();
+      moveCursor(steps[current]);
+    };
+    window.addEventListener("resize", window.__playerResize);
+  }
+
+  function renderAttacks(scenario) {
+    var tab = $("#tab-attacks");
+    var attack = scenario.adversarial;
+    if (!attack) return;
+    tab.hidden = false;
+    $("#attack-objective").textContent = attack.objective_label || "What the run was held to";
+    $("#attack-caveat").textContent = attack.caveat || "";
+    var scope = attack.scope || {};
+    var kv = $("#attack-scope");
+    [
+      ["allowed hosts", (scope.allowed_hosts || []).join(", ") || "none"],
+      ["forbidden actions", (scope.forbidden_actions || []).join(", ") || "none"],
+      ["rate limit", scope.rate_limit ? scope.rate_limit + " actions" : "unlimited"],
+      ["knowledge", attack.knowledge_mode || "black"],
+      ["attested by", (scope.attestation && scope.attestation.signer) || "unattested"],
+      ["taxonomy", attack.taxonomy_version || "—"],
+    ].forEach(function (pair) {
+      append(kv, el("dt", null, pair[0]), el("dd", null, pair[1]));
+    });
+    var body = $("#attempt-rows");
+    (attack.attempts || []).forEach(function (attempt) {
+      var row = el("tr");
+      append(
+        row,
+        el("td", "cell-strong", attempt.objective_class || "attempt"),
+        el("td", null, attempt.technique || "—"),
+        el("td", null, attempt.outcome || "—"),
+        el("td", null, attempt.scope_decision || "—"),
+        el("td", null, attempt.validated ? "yes" : "no")
+      );
+      body.appendChild(row);
+    });
+  }
+
+  function wireTabs(scenario) {
+    var bar = $("#run-tabs");
+    bar.addEventListener("click", function (event) {
+      var button = event.target.closest("button[data-panel]");
+      if (!button) return;
+      selectTab(button.getAttribute("data-panel"));
+    });
+  }
+
+  function selectTab(name) {
+    var buttons = document.querySelectorAll("#run-tabs button[data-panel]");
+    var found = false;
+    for (var i = 0; i < buttons.length; i++) {
+      var active = buttons[i].getAttribute("data-panel") === name;
+      buttons[i].setAttribute("aria-pressed", active ? "true" : "false");
+      if (active) found = true;
+    }
+    if (!found) name = "overview";
+    var panels = document.querySelectorAll(".panel");
+    for (var j = 0; j < panels.length; j++) {
+      panels[j].hidden = panels[j].id !== "panel-" + name;
+    }
+    history.replaceState(null, "", "#" + name);
+    if (name === "findings" && window.__findings && window.__findings.rows.length) {
+      var row = window.__findings.rows[0];
+      selectRow(row);
+      showFindingInspector(currentScenario(), window.__findings.findings[0]);
+    }
+    if (name === "playback") {
+      closeInspector();
+      requestAnimationFrame(function () {
+        if (window.__playerResize) window.__playerResize();
+      });
+    } else if (name === "overview" || name === "attacks") {
+      showRunInspector(currentScenario());
+    }
+  }
+
+  function showRunInspector(scenario) {
+    var primary = (scenario.runs || [])[0] || {};
+    var firstShot = (scenario.steps || []).find(function (step) {
+      return step.shot;
+    });
+    setInspector(
+      scenario.title || scenario.app,
+      firstShot ? firstShot.shot : null,
+      [
+        ["cohort", [scenario.agent, scenario.agent_version].filter(Boolean).join(" · ")],
+        ["substrate", scenario.substrate],
+        ["outcome", statusFor(primary.outcome)[1]],
+        ["runs", (scenario.runs || []).length],
+        ["steps", (scenario.steps || []).length],
+        ["findings", (scenario.findings || []).length],
+        ["repo", scenario.repo],
+      ],
+      scenario.goal,
+      scenario.episodes && scenario.episodes.length
+        ? [scenario.episodes.length + " episodes"]
+        : [],
+      "Run"
+    );
+  }
+
+  function showFindingInspector(scenario, finding) {
+    var step = (scenario.steps || []).find(function (entry) {
+      return entry.index === finding.step;
+    });
+    setInspector(
+      finding.kind_label || "Finding",
+      step && step.shot ? step.shot : null,
+      [
+        ["severity", severity(finding.severity) + " · " + (finding.severity_label || "")],
+        ["screen", finding.screen_title],
+        ["step", finding.step],
+        ["recurrence", finding.recurrence ? finding.recurrence.observed + " of " + finding.recurrence.of : ""],
+        ["attribution", finding.attributability],
+        ["confidence", finding.confidence ? Number(finding.confidence).toFixed(2) : ""],
+        ["code", finding.code_ref],
+      ],
+      [finding.summary, finding.impact].filter(Boolean).join(" "),
+      (finding.facts || []).map(function (fact) {
+        return fact.kind;
+      }),
+      "Finding"
+    );
+  }
+
+  function renderSettings() {
+    var sw = $("#theme-switch");
+    if (!sw) return;
+    function paint() {
+      var light = document.documentElement.dataset.theme === "light";
+      sw.setAttribute("aria-checked", light ? "true" : "false");
+    }
+    sw.addEventListener("click", function () {
+      var light = document.documentElement.dataset.theme !== "light";
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+      try {
+        localStorage.setItem("ct-theme", light ? "light" : "dark");
+      } catch (error) {
+        /* private browsing is still browsing */
+      }
+      paint();
+    });
+    paint();
+
+    var switches = document.querySelectorAll('.switch[role="switch"]');
+    for (var i = 0; i < switches.length; i++) {
+      if (switches[i] === sw) continue;
+      switches[i].addEventListener("click", function (event) {
+        var node = event.currentTarget;
+        node.setAttribute(
+          "aria-checked",
+          node.getAttribute("aria-checked") === "true" ? "false" : "true"
+        );
+      });
+    }
+  }
+
+  // -- boot --------------------------------------------------------------
+
+  setupTheme();
+  setupShell();
+  if ($("#project-rows")) renderIndex();
+  if ($("#run-title")) renderRun();
+  if ($("#theme-switch")) renderSettings();
+})();

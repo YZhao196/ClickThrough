@@ -5,4 +5,4 @@ deterministic spine (runner, trace store, analyzer, episode segmentation,
 recurrence) is verifiable end to end with no model in the loop.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

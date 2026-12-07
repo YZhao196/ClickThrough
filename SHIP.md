@@ -323,17 +323,15 @@ Two things are outside the installer and are decisions rather than oversights:
   reinstalls, so carrying it would add ~150 MB to every install to save one
   download. When it is missing the app says so in a window, with the single
   command that fetches it through its own bundled interpreter.
-- **Nothing is code-signed**, so Windows and macOS will warn on install. That is
-  a certificate and an identity, not code — and that claim has now been
-  *checked* rather than asserted. Building with a throwaway self-signed
-  certificate in `CSC_LINK` made `signtool.exe` sign the whole bundle, the
-  bundled `python.exe` included, and `Get-AuthenticodeSignature` reported a
-  signature from that certificate on both the app and the installer. The
-  `UnknownError` status it reports is only "self-signed, not a trusted root";
-  a real certificate is what turns that into `Valid`. So the machinery is wired
-  and the build signs automatically the moment `CSC_LINK` and
-  `CSC_KEY_PASSWORD` are set — no code to write, which is what makes this a
-  purchase rather than a task.
+- **The installer is signed with a self-signed development certificate, not a
+  trusted one**, so Windows and macOS will still warn on install. The signing
+  path is wired: a certificate in the Windows certificate store — a USB token,
+  or Certum SimplySign / SSL.com eSigner cloud signing — is selected by
+  `CSC_SUBJECT_NAME` or `CSC_SHA1`, and `npm run dist` signs every executable
+  (the bundled `python.exe` included) and the installer. The development
+  certificate signs and timestamps the whole bundle; a publicly trusted
+  certificate is the remaining purchase, not code. Provider options and prices
+  are in `desktop/README.md`. macOS additionally needs an Apple Developer ID.
 
 **One packaging fault was found and fixed, and it is worth knowing about.**
 `electron-builder` 25.1.8 ships an NSIS template whose per-user install path

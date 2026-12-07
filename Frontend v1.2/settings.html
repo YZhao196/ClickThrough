@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings — ClickThrough</title>
+  <meta name="description" content="Model, browser, replay, and appearance settings.">
+  <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/ui.css">
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <a class="skip-link sr-only" href="#main">Skip to content</a>
+
+  <div class="win" id="win">
+    <aside class="rail" aria-label="Primary">
+      <div class="rail-head">
+        <span class="brand-mark">CT</span>
+        <span class="brand-name">ClickThrough <i>/ local</i></span>
+        <button class="icon-btn" id="rail-toggle" type="button" aria-label="Collapse navigation" aria-pressed="false">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
+        </button>
+      </div>
+      <div class="rail-label">Workspace</div>
+      <div class="rail-nav">
+        <a class="rail-item" href="index.html">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
+          <span>Projects</span>
+        </a>
+        <a class="rail-item" href="index.html#runs">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>Runs</span>
+        </a>
+      </div>
+      <div class="rail-foot">
+        <a class="rail-item" href="license.html">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>About</span>
+        </a>
+        <a class="rail-item" href="settings.html" aria-current="page">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-1.9 1.9-.06-.06A1.7 1.7 0 0 0 16 18.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V20h-2.7v-.09a1.7 1.7 0 0 0-1.1-1.51 1.7 1.7 0 0 0-1.87.34l-.06.06-1.9-1.9.06-.06A1.7 1.7 0 0 0 7.4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H5.6v-2.7h.09A1.7 1.7 0 0 0 7.2 9.8a1.7 1.7 0 0 0-.34-1.87l-.06-.06 1.9-1.9.06.06A1.7 1.7 0 0 0 10.6 6h.1a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V4h2.7v.09a1.7 1.7 0 0 0 1.1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06 1.9 1.9-.06.06A1.7 1.7 0 0 0 19.4 9c.1.4.32.75.63 1.02.3.27.68.4 1.07.38H22v2.7h-.09a1.7 1.7 0 0 0-1.51 1.1z"/></svg>
+          <span>Settings</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main">
+      <div class="topbar">
+        <div class="crumbs"><span>System</span><i>/</i><b>Settings</b></div>
+        <div class="topbar-spacer"></div>
+        <button class="icon-btn" type="button" aria-label="Account"><span class="avatar">YZ</span></button>
+      </div>
+
+      <div class="view" id="main">
+        <div class="view-head">
+          <div class="view-head-text">
+            <span class="view-kicker">System / Local</span>
+            <h1 class="view-title">Settings</h1>
+            <p class="view-lede">Model, browser, replay, and appearance settings.</p>
+          </div>
+          <div class="view-actions">
+            <a class="btn ghost sm" href="index.html">Back to projects</a>
+          </div>
+        </div>
+
+        <div class="section-label"><h3>Model</h3><span>Provider and key</span></div>
+        <div class="settings-group">
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">Provider</span>
+              <span class="setting-sub">The protocol used for model requests.</span>
+            </div>
+            <div class="setting-end">
+              <select class="select" aria-label="Provider">
+                <option>Anthropic · Messages</option>
+                <option>OpenAI · chat completions</option>
+                <option>Ollama · local</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">Model</span>
+              <span class="setting-sub">The model name sent to the provider. It must accept images.</span>
+            </div>
+            <div class="setting-end">
+              <input class="input" style="width:220px" value="claude-opus-5" aria-label="Model">
+            </div>
+          </div>
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">API key</span>
+              <span class="setting-sub">Stored by the v1 application; not displayed.</span>
+            </div>
+            <div class="setting-end">
+              <input class="input" style="width:220px" type="password" value="sk-ant-········" aria-label="API key" disabled>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label"><h3>Browser</h3><span>Chromium for the run</span></div>
+        <div class="settings-group">
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">Playwright Chromium</span>
+              <span class="setting-sub">Browser used to run the application.</span>
+            </div>
+            <div class="setting-end"><span class="status st-done"><i></i>installed</span></div>
+          </div>
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">Video recording</span>
+              <span class="setting-sub">Records each run to WebM for replay.</span>
+            </div>
+            <div class="setting-end"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="Video recording"></button></div>
+          </div>
+        </div>
+
+        <div class="section-label"><h3>Replay</h3><span>Replay downloads</span></div>
+        <div class="settings-group">
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">GIF conversion</span>
+              <span class="setting-sub">Converts the recording with system ffmpeg.</span>
+            </div>
+            <div class="setting-end"><span class="status st-done"><i></i>available</span></div>
+          </div>
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">GIF limit</span>
+              <span class="setting-sub">First 30 seconds, 6 fps, 800 px wide.</span>
+            </div>
+            <div class="setting-end"><span class="muted">30 s</span></div>
+          </div>
+        </div>
+
+        <div class="section-label"><h3>Appearance</h3><span>One palette, read from both ends</span></div>
+        <div class="settings-group">
+          <div class="setting">
+            <div class="setting-main">
+              <span class="setting-title">Light theme</span>
+              <span class="setting-sub">Switches the interface to the light palette.</span>
+            </div>
+            <div class="setting-end"><button class="switch" id="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Light theme"></button></div>
+          </div>
+        </div>
+
+        <div class="notice" id="settings-note">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>This screen is static. Model and key changes are not applied to runs until Frontend v1.2 is wired into the application.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -4,13 +4,44 @@ All notable changes to ClickThrough are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 0.3.0 - 2026-12-07
 
 ### Added
 
 - A **Download replay** action on every run: a zip with a self-contained
   slideshow, the serialised trace, and the browser recording. Where a recording
   exists, **Download GIF** converts it with `ffmpeg`.
+- **Frontend v1.2**, the Programs · Desktop interface, served by the app by
+  default with live trace data: projects with their runs and findings, a video
+  replay with the agent's pointer, and a settings screen. The previous
+  server-rendered interface is preserved in `Frontend v1` and served with
+  `--frontend v1`.
+- Windows builds can be signed from a certificate in the Windows certificate
+  store, selected with `CSC_SUBJECT_NAME` or `CSC_SHA1`; the app executable,
+  bundled Python tree, uninstaller, and installer are all signed and
+  timestamped.
+- The installer ships `LICENSE.txt`, the About screen opens a licence and
+  notices page, and the bundled Inter font ships with its OFL text. The README
+  gains licence and data-flow sections, and the package metadata names Y2
+  Studios and the PolyForm licence.
+
+### Security
+
+- The review server checks its own `Host` header on every request and requires
+  same-origin `Origin`/`Referer` for state-changing requests, closing CSRF and
+  DNS-rebinding paths to `/settings` and `/new`. Artifact refs are contained to
+  the store, POST bodies are capped, and responses carry a CSP and frame
+  protections.
+- Grey-box target credentials no longer reach model prompts or traces: the
+  model types placeholders, and the runner substitutes the values only at the
+  keyboard and redacts them from evidence.
+- The report no longer recommends pasting untrusted screen text into a coding
+  agent as `CLAUDE.md`; it labels the excerpts as data.
+- Electron opens external links only for http/https and blocks navigation
+  outside the local interface.
+- Electron is 45.6.1 and electron-builder is pinned at 27.0.0-alpha.17, whose
+  dependency tree clears every npm advisory; `tar` is pinned to 8.1.4 for
+  node-gyp. `npm audit` reports zero vulnerabilities.
 
 ## 0.2.0 - 2026-12-07
 
@@ -22,7 +53,8 @@ All notable changes to ClickThrough are recorded here. The format follows
 - GitHub Actions CI running the suite on Linux and Windows with Python 3.11 and
   3.13, plus a wheel smoke test that checks the licence and description.
 - The package is licensed under PolyForm Small Business 1.0.0, free for
-  individuals and companies under 100 people and $1M revenue.
+  individuals and companies with fewer than 100 people and less than USD
+  1,000,000 (2019) revenue in the prior tax year, CPI-adjusted.
 - Package metadata now carries the licence expression, authors, project URLs,
   keywords, and fuller classifiers; the README gained product screenshots.
 
