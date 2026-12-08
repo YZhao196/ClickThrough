@@ -170,15 +170,31 @@
       return sum + (scenario.runs || []).length;
     }, 0);
 
+    var hasProjects = projects.length > 0;
+    var hasRuns = scenarios.length > 0;
+    var win = $("#win");
+    var inspector = $("#inspector");
+    if (win) win.classList.toggle("with-inspector", hasProjects);
+    if (inspector) inspector.hidden = !hasProjects;
+    var projectsTable = $("#projects-table");
+    var projectsEmpty = $("#projects-empty");
+    var runsTable = $("#runs-table");
+    var runsEmpty = $("#runs-empty");
+    if (projectsTable) projectsTable.hidden = !hasProjects;
+    if (projectsEmpty) projectsEmpty.hidden = hasProjects;
+    if (runsTable) runsTable.hidden = !hasRuns;
+    if (runsEmpty) runsEmpty.hidden = hasRuns;
+
     $("#rail-projects").textContent = projects.length;
     $("#rail-runs").textContent = runs;
-    $("#view-lede").textContent =
-      projects.length +
-      " applications · " +
-      runs +
-      " runs · " +
-      findings +
-      " findings. The figures describe agents, never people.";
+    $("#view-lede").textContent = hasProjects
+      ? projects.length +
+        " applications · " +
+        runs +
+        " runs · " +
+        findings +
+        " findings. The figures describe agents, never people."
+      : "No projects yet. Start a run against a folder, and it becomes the first project.";
 
     var reached = scenarios.filter(function (scenario) {
       var run = (scenario.runs || [])[0];
@@ -227,7 +243,7 @@
       rows.push(row);
       if (index === 0) showProjectInspector(project, scenario);
     });
-    selectRow(rows[0]);
+    if (rows.length) selectRow(rows[0]);
 
     var filter = $("#project-filter");
     if (filter) {
@@ -353,14 +369,98 @@
 
   // -- run page ----------------------------------------------------------
 
+  function requestedScenario() {
+    return new URLSearchParams(window.location.search).get("scenario") || "";
+  }
+
   function currentScenario() {
-    var key = new URLSearchParams(window.location.search).get("scenario");
-    return (key && DATA.scenarios[key]) || DATA.scenarios.invite_and_upgrade || Object.values(DATA.scenarios)[0];
+    var key = requestedScenario();
+    return (key && (DATA.scenarios || {})[key]) || null;
+  }
+
+  function showRunEmpty() {
+    var key = requestedScenario();
+    var empty = $("#run-empty");
+    var toolbar = $("#run-toolbar");
+    var inspector = $("#inspector");
+    var win = $("#win");
+    if (toolbar) toolbar.hidden = true;
+    var panels = document.querySelectorAll(".panel");
+    for (var i = 0; i < panels.length; i += 1) panels[i].hidden = true;
+    if (inspector) inspector.hidden = true;
+    if (win) win.classList.remove("with-inspector");
+    var replay = $("#run-replay");
+    var gif = $("#run-gif");
+    if (replay) replay.hidden = true;
+    if (gif) gif.hidden = true;
+    if (!empty) return;
+    empty.hidden = false;
+    var title = $("#run-empty-title");
+    var copy = $("#run-empty-copy");
+    var heading = $("#run-title");
+    var kicker = $("#run-kicker");
+    var goal = $("#run-goal");
+    if (!key) {
+      document.title = "No run — ClickThrough";
+      if (title) title.textContent = "No run selected";
+      if (heading) heading.textContent = "No run selected";
+      if (kicker) kicker.textContent = "Run / Empty";
+      if (goal) goal.textContent = "";
+      if (copy) {
+        copy.textContent =
+          "Choose a run from Projects, or start a new one. A project appears when its first run is recorded.";
+      }
+      return;
+    }
+    document.title = "Waiting for run — ClickThrough";
+    if (title) title.textContent = "Waiting for this run";
+    if (heading) heading.textContent = "Waiting for this run";
+    if (kicker) kicker.textContent = "Run / Starting";
+    if (goal) goal.textContent = "";
+    if (copy) {
+      copy.textContent =
+        "If you just started it, this page refreshes when the first step is recorded. If the run does not exist, go back to Projects.";
+    }
+    var attempts = 0;
+    var timer = setInterval(function () {
+      attempts += 1;
+      var script = document.createElement("script");
+      script.src = "js/data.js?t=" + Date.now();
+      script.onload = function () {
+        script.remove();
+        if (
+          window.CT_DATA &&
+          window.CT_DATA.scenarios &&
+          window.CT_DATA.scenarios[key]
+        ) {
+          clearInterval(timer);
+          window.location.reload();
+        }
+      };
+      script.onerror = function () {
+        script.remove();
+      };
+      document.head.appendChild(script);
+      if (attempts >= 30) {
+        clearInterval(timer);
+        document.title = "Run not found — ClickThrough";
+        if (title) title.textContent = "Run not found";
+        if (heading) heading.textContent = "Run not found";
+        if (kicker) kicker.textContent = "Run / Missing";
+        if (copy) {
+          copy.textContent =
+            "No run with this id is in the store. Go back to Projects, or start a new run.";
+        }
+      }
+    }, 2000);
   }
 
   function renderRun() {
     var scenario = currentScenario();
-    if (!scenario) return;
+    if (!scenario) {
+      showRunEmpty();
+      return;
+    }
     var primary = (scenario.runs || [])[0] || {};
     document.title = (scenario.title || scenario.app) + " — ClickThrough";
 
@@ -900,6 +1000,33 @@
     );
   }
 
+  function renderNew() {
+    var form = $("#new-run-form");
+    if (!form) return;
+    var ready = DATA.ready || null;
+    var notice = $("#new-ready");
+    if (ready && (!ready.model || !ready.browser) && notice) {
+      var missing = [];
+      if (!ready.model) missing.push("a model key");
+      if (!ready.browser) missing.push("Playwright Chromium");
+      notice.hidden = false;
+      var text = notice.querySelector("span");
+      if (text) {
+        text.textContent =
+          "A run cannot start yet: this machine is missing " +
+          missing.join(" and ") +
+          ". Add a model key with `python -m clickthrough model --set-key`, and install the browser with `python -m playwright install chromium`.";
+      }
+    }
+    form.addEventListener("submit", function () {
+      var button = form.querySelector('button[type="submit"]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = "Starting…";
+      }
+    });
+  }
+
   function renderSettings() {
     var sw = $("#theme-switch");
     if (!sw) return;
@@ -938,5 +1065,6 @@
   setupShell();
   if ($("#project-rows")) renderIndex();
   if ($("#run-title")) renderRun();
+  if ($("#new-run-form")) renderNew();
   if ($("#theme-switch")) renderSettings();
 })();

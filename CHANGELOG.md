@@ -4,6 +4,14 @@ All notable changes to ClickThrough are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.1 - 2026-12-08
+
+### Added
+
+- Frontend v1.2 can start a run from a native launcher (`new.html`), which posts
+  to the engine's `/new` endpoint. An empty workspace and a run page with no
+  scenario show explicit empty or waiting states instead of the first demo run.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added

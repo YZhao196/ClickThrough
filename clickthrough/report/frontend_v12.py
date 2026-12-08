@@ -69,9 +69,18 @@ def snapshot(store: TraceStore, jobs: Any = None) -> dict[str, Any]:
             continue
         out_projects.append(_project(project, entries, scenarios))
 
+    from ..runapp import browser_available, model_configured
+
     payload = {
         "generated": time.strftime("%Y-%m-%d"),
         "live": True,
+        # What the launcher needs to say before somebody fills in a form: a
+        # run cannot start without a model and a browser, and finding that out
+        # after the form is submitted is the wrong end of the run.
+        "ready": {
+            "model": model_configured(),
+            "browser": browser_available(),
+        },
         "projects": out_projects,
         "scenarios": scenarios,
     }

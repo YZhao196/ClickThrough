@@ -61,12 +61,13 @@
           </div>
           <div class="view-actions">
             <a class="btn ghost sm" href="index.html">Back to projects</a>
+            <a class="btn ghost sm" href="new.html">New run</a>
             <a class="btn solid" id="run-replay" href="#">Download replay</a>
             <a class="btn ghost sm" id="run-gif" href="#" hidden>GIF</a>
           </div>
         </div>
 
-        <div class="toolbar">
+        <div class="toolbar" id="run-toolbar">
           <div class="seg" id="run-tabs" aria-label="Screens of this run" data-seg>
             <button type="button" aria-pressed="true" data-panel="overview">Overview</button>
             <button type="button" aria-pressed="false" data-panel="findings">Findings</button>
@@ -76,6 +77,15 @@
           <span class="grow"></span>
           <span class="status st-run"><i></i><span id="run-findings-count">0 findings</span></span>
           <span class="status st-done"><i></i><span id="run-outcome">recorded</span></span>
+        </div>
+
+        <div class="empty" id="run-empty" hidden>
+          <div class="empty-title" id="run-empty-title">No run selected</div>
+          <p id="run-empty-copy">Choose a run from Projects, or start a new one.</p>
+          <div class="empty-actions">
+            <a class="btn ghost" href="index.html">Back to projects</a>
+            <a class="btn solid" href="new.html">New run</a>
+          </div>
         </div>
 
         <section class="panel" id="panel-overview">

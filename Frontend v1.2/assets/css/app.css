@@ -286,6 +286,14 @@ button { font: inherit; color: inherit; }
 .gallery-caption b { display: block; color: var(--fg); font-size: var(--fs-micro); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
 .gallery-caption span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-micro); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* --- launcher ---------------------------------------------------------- */
+.run-input { width: 340px; max-width: 46vw; }
+.run-agents { width: 84px; }
+.check { width: 16px; height: 16px; accent-color: var(--fg); }
+.run-hint { margin-top: 4px; }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.empty-actions { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+
 /* --- window states ---------------------------------------------------- */
 @media (max-width: 1120px) {
   .win.with-inspector { grid-template-columns: var(--w-rail) minmax(0, 1fr); }

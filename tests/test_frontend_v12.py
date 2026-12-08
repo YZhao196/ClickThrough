@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from clickthrough.report.server import make_server
+from clickthrough.store import TraceStore
 
 from tests.test_replay import make_store
 
@@ -83,10 +84,59 @@ class TheAppServesTheNewInterface(unittest.TestCase):
             urllib.request.urlopen(self.base + "/run/demo/replay.gif")
         self.assertEqual(caught.exception.code, 409)
 
+    def test_the_new_run_page_is_served(self) -> None:
+        status, content_type, body = self.get("/new.html")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "text/html")
+        text = body.decode("utf-8")
+        self.assertIn('action="/new"', text)
+        self.assertIn('name="folder"', text)
+        self.assertIn('name="goal"', text)
+
+    def test_the_new_run_address_redirects_to_the_page(self) -> None:
+        with urllib.request.urlopen(self.base + "/new") as response:
+            self.assertTrue(response.geturl().endswith("/new.html"))
+            self.assertIn('name="goal"', response.read().decode("utf-8"))
+
+    def test_the_projects_page_offers_a_new_run_and_an_empty_state(self) -> None:
+        _, _, body = self.get("/")
+        text = body.decode("utf-8")
+        self.assertIn('href="new.html"', text)
+        self.assertIn('id="projects-empty"', text)
+        self.assertNotIn("run.html?scenario=invite_and_upgrade", text)
+
     def test_a_path_that_escapes_the_front_end_is_refused(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + "/assets/%2e%2e/README.md")
         self.assertEqual(caught.exception.code, 404)
+
+
+class AnEmptyWorkspaceStillExplainsItself(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.store = TraceStore(Path(cls.temporary.name))
+        cls.server = make_server(cls.store, None, port=0, frontend="v1.2")
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(2)
+        cls.temporary.cleanup()
+
+    def test_the_data_script_is_empty_and_says_what_a_run_needs(self) -> None:
+        with urllib.request.urlopen(self.base + "/js/data.js") as response:
+            text = response.read().decode("utf-8")
+        payload = json.loads(text.split("=", 1)[1].rsplit(";", 1)[0])
+        self.assertEqual(payload["projects"], [])
+        self.assertEqual(payload["scenarios"], {})
+        self.assertIn("ready", payload)
+        self.assertIn("model", payload["ready"])
+        self.assertIn("browser", payload["ready"])
 
 
 class TheLegacyInterfaceStillExists(unittest.TestCase):

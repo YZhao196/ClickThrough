@@ -66,9 +66,9 @@
           </div>
           <div class="view-actions">
             <a class="btn ghost sm" href="#runs">Recent runs</a>
-            <a class="btn solid" href="run.html?scenario=invite_and_upgrade#findings">
+            <a class="btn solid" href="new.html">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              Open a run
+              New run
             </a>
           </div>
         </div>
@@ -84,7 +84,7 @@
           <span class="status st-run"><i></i><span id="count-open">1 unresolved</span></span>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap" id="projects-table">
           <table class="table">
             <thead>
               <tr>
@@ -100,12 +100,18 @@
           </table>
         </div>
 
+        <div class="empty" id="projects-empty" hidden>
+          <div class="empty-title">No projects yet</div>
+          <p>A project appears when you start a run against a folder. The folder becomes the project, and every run against it is collected there.</p>
+          <a class="btn solid" href="new.html">Start the first run</a>
+        </div>
+
         <div class="section-label" id="runs">
           <h3>Recent runs</h3>
           <span>Every run, newest first</span>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap" id="runs-table">
           <table class="table">
             <thead>
               <tr>
@@ -118,6 +124,11 @@
             </thead>
             <tbody id="run-rows"></tbody>
           </table>
+        </div>
+
+        <div class="empty" id="runs-empty" hidden>
+          <div class="empty-title">No runs yet</div>
+          <p>Runs appear here as soon as they are recorded.</p>
         </div>
       </div>
     </div>

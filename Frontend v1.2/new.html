@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New run — ClickThrough</title>
+  <meta name="description" content="Start a run against an application folder and a goal.">
+  <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/ui.css">
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <a class="skip-link sr-only" href="#main">Skip to content</a>
+
+  <div class="win" id="win">
+    <aside class="rail" aria-label="Primary">
+      <div class="rail-head">
+        <span class="brand-mark">CT</span>
+        <span class="brand-name">ClickThrough <i>/ local</i></span>
+        <button class="icon-btn" id="rail-toggle" type="button" aria-label="Collapse navigation" aria-pressed="false">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
+        </button>
+      </div>
+      <div class="rail-label">Workspace</div>
+      <div class="rail-nav">
+        <a class="rail-item" href="index.html">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
+          <span>Projects</span>
+        </a>
+        <a class="rail-item" href="index.html#runs">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>Runs</span>
+        </a>
+      </div>
+      <div class="rail-foot">
+        <a class="rail-item" href="license.html">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>About</span>
+        </a>
+        <a class="rail-item" href="settings.html">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-1.9 1.9-.06-.06A1.7 1.7 0 0 0 16 18.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V20h-2.7v-.09a1.7 1.7 0 0 0-1.1-1.51 1.7 1.7 0 0 0-1.87.34l-.06.06-1.9-1.9.06-.06A1.7 1.7 0 0 0 7.4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H5.6v-2.7h.09A1.7 1.7 0 0 0 7.2 9.8a1.7 1.7 0 0 0-.34-1.87l-.06-.06 1.9-1.9.06.06A1.7 1.7 0 0 0 10.6 6h.1a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V4h2.7v.09a1.7 1.7 0 0 0 1.1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06 1.9 1.9-.06.06A1.7 1.7 0 0 0 19.4 9c.1.4.32.75.63 1.02.3.27.68.4 1.07.38H22v2.7h-.09a1.7 1.7 0 0 0-1.51 1.1z"/></svg>
+          <span>Settings</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main">
+      <div class="topbar">
+        <div class="crumbs"><span>Workspace</span><i>/</i><b>New run</b></div>
+        <div class="topbar-spacer"></div>
+        <button class="icon-btn" type="button" aria-label="Account"><span class="avatar">YZ</span></button>
+      </div>
+
+      <div class="view" id="main">
+        <div class="view-head">
+          <div class="view-head-text">
+            <span class="view-kicker">Workspace / New</span>
+            <h1 class="view-title">Start a run</h1>
+            <p class="view-lede">Point ClickThrough at a folder and state a goal. The folder becomes the project, and every run against it is collected there.</p>
+          </div>
+          <div class="view-actions">
+            <a class="btn ghost sm" href="index.html">Cancel</a>
+          </div>
+        </div>
+
+        <div class="notice" id="new-ready" hidden>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span></span>
+        </div>
+
+        <form method="post" action="/new" id="new-run-form">
+          <div class="section-label"><h3>Target</h3><span>What to run</span></div>
+          <div class="settings-group">
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Application folder</span>
+                <span class="setting-sub">The folder that starts your application. It is read to launch the app and later to say what was necessary; the model is never shown it.</span>
+              </span>
+              <span class="setting-end"><input class="input run-input" name="folder" type="text" required autocomplete="off" placeholder="C:\code\myapp"></span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Goal</span>
+                <span class="setting-sub">What the agents should try to accomplish, stated the way a newcomer would say it.</span>
+              </span>
+              <span class="setting-end"><input class="input run-input" name="goal" type="text" required autocomplete="off" placeholder="create a workspace and invite a teammate"></span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Start command</span>
+                <span class="setting-sub">How to start the application. Leave it blank for static HTML, or if it is already running.</span>
+              </span>
+              <span class="setting-end"><input class="input run-input" name="start" type="text" autocomplete="off" placeholder="npm run dev"></span>
+            </label>
+          </div>
+
+          <div class="section-label"><h3>Run</h3><span>How it behaves</span></div>
+          <div class="settings-group">
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Agents</span>
+                <span class="setting-sub">Independent attempts at the same goal. Three is the default; more costs more and takes longer.</span>
+              </span>
+              <span class="setting-end"><input class="input run-agents" name="agents" type="number" min="1" max="64" value="3"></span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Watch it happen</span>
+                <span class="setting-sub">Opens the browser window on your screen so you can follow along. The trace is the same either way.</span>
+              </span>
+              <span class="setting-end"><input class="check" name="watch" type="checkbox" value="1"></span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Dry run — click nothing</span>
+                <span class="setting-sub">Records what the agents would do without taking any action. The safe first run on an application with real consequences.</span>
+              </span>
+              <span class="setting-end"><input class="check" name="dry_run" type="checkbox" value="1"></span>
+            </label>
+          </div>
+
+          <p class="insp-copy run-hint">A run drives a real model and can take several minutes. The project appears as soon as the first step is recorded.</p>
+
+          <div class="form-actions">
+            <a class="btn ghost" href="index.html">Cancel</a>
+            <button class="btn solid" type="submit">Start run</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

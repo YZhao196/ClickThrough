@@ -1,7 +1,7 @@
 {
   "name": "clickthrough",
   "productName": "ClickThrough",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Point it at your program folder with a goal, and a model that knows nothing about those files tries to get there.",
   "author": "Y2 Studios",

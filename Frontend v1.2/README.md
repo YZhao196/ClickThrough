@@ -26,6 +26,9 @@ Then open <http://127.0.0.1:8770/index.html>. Opening `index.html` directly also
 works: the data is a script, not a fetch.
 
 - `index.html` — projects, the applications run against, and every run.
+- `new.html` — start a run: folder, goal, optional start command, agents,
+  watch, and dry run. It posts to the engine's existing `/new` endpoint, so the
+  folder becomes the project.
 - `run.html?scenario=invite_and_upgrade` — one run: overview, findings, a
   playback player (video, action-marked timeline, screenshot gallery), and an
   attacks tab for the adversarial scenario.
@@ -56,6 +59,10 @@ Served by the engine, the page is live: `/js/data.js` is built from the trace
 store on each request, and screenshots and video come from `/artifact`. Findings
 live under each project — selecting a project lists its findings and runs in the
 inspector, and the rail has no global Findings place.
+
+An empty store shows an explicit empty state instead of a phantom project, and
+`run.html` with no scenario (or one that has not been written yet) says so and
+waits for the first trace rather than showing the first demo run.
 
 The playback player uses the run's WebM, with a marker per action positioned by
 its recorded video offset; clicking a marker or gallery frame seeks the video.

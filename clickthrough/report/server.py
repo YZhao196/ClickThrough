@@ -606,11 +606,14 @@ class _Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             self._static("index.html")
             return True
-        if path in ("/run.html", "/settings.html", "/license.html"):
+        if path in ("/run.html", "/settings.html", "/license.html", "/new.html"):
             self._static(path.lstrip("/"))
             return True
         if path == "/license":
             self._redirect("/license.html")
+            return True
+        if path == "/new":
+            self._redirect("/new.html")
             return True
         if path == "/js/data.js":
             from .frontend_v12 import data_js
@@ -658,7 +661,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "/run.html?scenario=" + urllib.parse.quote(scenario_id, safe="") + suffix
             )
             return True
-        if path.startswith("/project/") or path in ("/new", "/welcome", "/watch", "/calibration") or path.startswith("/bundle/"):
+        if path.startswith("/project/") or path in ("/welcome", "/watch", "/calibration") or path.startswith("/bundle/"):
             self._redirect("/index.html")
             return True
         return False

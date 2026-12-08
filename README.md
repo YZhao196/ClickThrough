@@ -86,8 +86,9 @@ split is where it is. Node is therefore part of running the app, though not of
 the engine: the Python package below is what does the work.
 
 **The app serves `Frontend v1.2` by default**, the Programs · Desktop interface
-in `Frontend v1.2/`: projects, runs, findings, the video replay with the agent's
-pointer, and settings, all fed live from the trace store. The previous
+in `Frontend v1.2/`: projects, runs, findings, a New run launcher, the video
+replay with the agent's pointer, and settings, all fed live from the trace
+store. The previous
 server-rendered interface is preserved verbatim in `Frontend v1/` and remains
 available with `--frontend v1`; `python -m clickthrough serve` opens v1.2.
 
@@ -492,7 +493,7 @@ A section a reader scrolls past is not a place they went.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t .   # 800 tests, ~2.5min
+python -m unittest discover -s tests -t .   # 804 tests, ~2.5min
 python -m clickthrough verify               # the same claims as a readable report
 ```
 
@@ -510,12 +511,12 @@ absent has not asserted anything, and reporting it as a pass would be the same
 lie in a smaller place. The same is true of the browser check in `verify`, and
 `--fast` drops it.
 
-**With both extras installed the suite reports 800 passed and nothing skipped**,
+**With both extras installed the suite reports 804 passed and nothing skipped**,
 and `verify` reports `16/16 checks passed, 9/9 defects found` — including the
 Chromium substrate check and the new adversarial check: the vulnerable twin
 yields one validated access-control finding, the hardened twin yields none, an
 out-of-scope click is blocked, and an unattested scenario is refused. An install
-without the extras sees the same 800 with the optional-extra tests skipped, and reports SKIP rather
+without the extras sees the same 804 with the optional-extra tests skipped, and reports SKIP rather
 than PASS for the checks that needed them.
 
 The model tests run against a local server implementing the Messages API
@@ -646,7 +647,7 @@ clickthrough/          the package
   runner/              the agent loop, the browser seam, the scoped wrapper, the Playwright adapter
   vlm/                 the vision-policy seam, the scripted probes, the adversarial
                        stand-in, and the coordinate probe `explore` uses
-tests/                 800 unit and end-to-end tests (optional-extra tests skipped without them)
+tests/                 804 unit and end-to-end tests (optional-extra tests skipped without them)
 fixtures/              a read-only sample checkout + its retrieval configuration
 runs/                  trace store (generated)
 artifacts/             rendered reports (generated)
