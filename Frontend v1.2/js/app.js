@@ -1136,7 +1136,7 @@
         text.textContent =
           "A run cannot start yet: this machine is missing " +
           missing.join(" and ") +
-          ". Add a model key with `python -m clickthrough model --set-key`, and install the browser with `python -m playwright install chromium`.";
+          ". Add a model key in Settings (or run `python -m clickthrough model --set-key`), and install the browser with `python -m playwright install chromium`.";
       }
     }
     form.addEventListener("submit", function () {
@@ -1149,6 +1149,120 @@
   }
 
   function renderSettings() {
+    var form = $("#settings-form");
+    var settings = DATA.settings || null;
+    if (form && settings) {
+      var provider = $("#settings-provider");
+      var providerList = settings.providers || [];
+      if (provider) {
+        provider.innerHTML = "";
+        providerList.forEach(function (entry) {
+          var option = el("option", null, entry.label || entry.name);
+          option.value = entry.name;
+          provider.appendChild(option);
+        });
+        provider.value = settings.provider || "";
+      }
+      var model = $("#settings-model");
+      if (model) {
+        model.value = settings.model || "";
+        var current = providerList.find(function (entry) {
+          return entry.name === provider.value;
+        });
+        if (current) model.placeholder = current.default_model || "";
+      }
+      var effort = $("#settings-effort");
+      if (effort) {
+        effort.innerHTML = "";
+        var automatic = el("option", null, "Provider default");
+        automatic.value = "";
+        effort.appendChild(automatic);
+        (settings.effort_levels || []).forEach(function (level) {
+          var option = el("option", null, level);
+          option.value = level;
+          effort.appendChild(option);
+        });
+        effort.value = settings.effort || "";
+      }
+      var base = $("#settings-base-url");
+      if (base) {
+        base.value = settings.base_url || "";
+        var baseProvider = providerList.find(function (entry) {
+          return entry.name === provider.value;
+        });
+        if (baseProvider) base.placeholder = baseProvider.base_url || "";
+      }
+      var keyStatus = $("#settings-key-status");
+      if (keyStatus) {
+        keyStatus.textContent = settings.key_configured
+          ? "A key is stored for this provider (" +
+            (settings.key_source || "stored") +
+            (settings.key_fingerprint
+              ? " · " + settings.key_fingerprint
+              : "") +
+            "). Leave the field blank to keep it."
+          : "No key is stored for this provider.";
+      }
+      var browserStatus = $("#browser-status");
+      if (browserStatus) {
+        browserStatus.className =
+          "status " + (settings.browser_present ? "st-done" : "st-run");
+        browserStatus.innerHTML = "";
+        browserStatus.appendChild(el("i"));
+        browserStatus.appendChild(
+          document.createTextNode(
+            settings.browser_present ? "installed" : "not installed"
+          )
+        );
+      }
+      if (provider) {
+        provider.addEventListener("change", function () {
+          var entry = providerList.find(function (item) {
+            return item.name === provider.value;
+          });
+          if (entry && model) model.placeholder = entry.default_model || "";
+          if (entry && base) base.placeholder = entry.base_url || "";
+          if (keyStatus) {
+            keyStatus.textContent =
+              "The stored key is per provider. Switching provider may need a new key.";
+          }
+        });
+      }
+      form.addEventListener("submit", function (event) {
+        var submitter = event.submitter;
+        if (
+          submitter &&
+          submitter.name === "action" &&
+          submitter.value === "clear" &&
+          !window.confirm("Forget the stored model key?")
+        ) {
+          event.preventDefault();
+          return;
+        }
+        var button = submitter || form.querySelector('button[type="submit"]');
+        if (button) {
+          // Do not disable the submitter here: doing so cancels the navigation
+          // in Chromium. The page reloads when the server redirects.
+          button.textContent =
+            submitter && submitter.name === "action" ? "Forgetting…" : "Saving…";
+        }
+      });
+    }
+
+    var notice = $("#settings-notice");
+    if (notice) {
+      var params = new URLSearchParams(window.location.search);
+      var message = "";
+      if (params.get("error")) message = params.get("error");
+      else if (params.get("saved")) message = "Settings saved.";
+      else if (params.get("cleared")) message = "Stored key cleared.";
+      if (message) {
+        notice.hidden = false;
+        var noticeText = notice.querySelector("span");
+        if (noticeText) noticeText.textContent = message;
+      }
+    }
+
     var sw = $("#theme-switch");
     if (!sw) return;
     function paint() {

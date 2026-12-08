@@ -209,7 +209,10 @@ class _Handler(BaseHTTPRequestHandler):
     def end_headers(self) -> None:  # noqa: N802 (http.server API)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # ``no-referrer`` makes Chromium send ``Origin: null`` on same-origin
+        # form posts, which the CSRF guard rightly refuses. ``same-origin``
+        # still sends nothing to other sites.
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", SECURITY_CSP)
         super().end_headers()
 
@@ -634,7 +637,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._static(path.lstrip("/"))
             return True
         if path in ("/settings", "/setup"):
-            self._redirect("/settings.html")
+            suffix = (
+                "?" + urllib.parse.urlencode(query, doseq=True) if query else ""
+            )
+            self._redirect("/settings.html" + suffix)
             return True
         if path == "/runs":
             self._redirect("/index.html#runs")
@@ -840,6 +846,9 @@ class _Handler(BaseHTTPRequestHandler):
 
         if field("action") == "clear":
             clear_model_settings()
+            from .frontend_v12 import invalidate
+
+            invalidate()
             self._redirect("/settings?cleared=1")
             return
 
@@ -851,11 +860,19 @@ class _Handler(BaseHTTPRequestHandler):
             provider=offered("provider"),
         )
         if error:
+            if field("ui") == "v1.2":
+                self._redirect(
+                    "/settings.html?error=" + urllib.parse.quote(error, safe="")
+                )
+                return
             self._html(
                 HTTPStatus.BAD_REQUEST,
                 render_setup(setup_info(), error=error),
             )
             return
+        from .frontend_v12 import invalidate
+
+        invalidate()
         self._redirect("/settings?saved=1")
 
     def _create_run(self) -> None:

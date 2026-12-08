@@ -24,7 +24,7 @@ const signing =
 module.exports = {
   appId: "com.clickthrough.desktop",
   productName: "ClickThrough",
-  files: ["main.js", "package.json"],
+  files: ["main.js", "package.json", "build/icon.png"],
   extraResources: [
     {
       from: "../LICENSE",
@@ -60,6 +60,7 @@ module.exports = {
   ],
   win: {
     target: ["nsis"],
+    icon: "build/icon.ico",
     extraResources: [
       {
         from: "python-dist",
@@ -79,6 +80,7 @@ module.exports = {
   },
   linux: {
     target: ["AppImage", "deb"],
+    icon: "build/icon.png",
     category: "Development",
   },
 };

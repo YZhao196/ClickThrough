@@ -377,6 +377,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'ClickThrough',
+    icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#ffffff',
     // Kept true so a window that is not on screen still paints: the smoke run
     // below captures the page without ever showing it.

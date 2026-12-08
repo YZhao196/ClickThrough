@@ -36,6 +36,12 @@ build/
 dist/
 *.egg-info/
 
+# The desktop application icon lives under a "build" directory because that is
+# where electron-builder looks; it is source, not Python build output.
+!desktop/build/
+!desktop/build/icon.ico
+!desktop/build/icon.png
+
 # Rendered reports are committed on purpose (they are small and they are what
 # the product produces); nothing else generated is.
 *.log

@@ -288,6 +288,7 @@ button { font: inherit; color: inherit; }
 
 /* --- launcher ---------------------------------------------------------- */
 .run-input { width: 340px; max-width: 46vw; }
+.settings-input { width: 260px; max-width: 42vw; }
 .run-agents { width: 84px; }
 .check { width: 16px; height: 16px; accent-color: var(--fg); }
 .run-hint { margin-top: 4px; }

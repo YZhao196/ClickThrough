@@ -135,7 +135,7 @@ SmartScreen still warns. Remove it with
 `Remove-Item Cert:\CurrentUser\My\<thumbprint>`.
 
 ```powershell
-Get-AuthenticodeSignature "dist\ClickThrough Setup 0.3.2.exe" | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature "dist\ClickThrough Setup 0.3.3.exe" | Format-List Status, SignerCertificate
 ```
 
 `Status` should be `Valid`, and the subject should name the publisher.

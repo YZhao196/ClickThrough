@@ -32,7 +32,9 @@ works: the data is a script, not a fetch.
 - `run.html?scenario=invite_and_upgrade` — one run: overview, findings, a
   playback player (video, action-marked timeline, screenshot gallery), and an
   attacks tab for the adversarial scenario.
-- `settings.html` — the settings screen; static, with a working theme switch.
+- `settings.html` — the settings screen: provider, model, effort, base URL,
+  API key, and browser status, with save and forget-key, plus the theme switch.
+  Served by the engine, it reads and writes the stored configuration.
 - `license.html` — About: version, the PolyForm licence and its Required
   Notice, third-party notices, and what leaves the machine during a run.
 - `screenshots/` — desktop captures of projects, findings, playback, attacks,

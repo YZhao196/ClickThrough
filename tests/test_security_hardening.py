@@ -98,7 +98,7 @@ class TheServerRefusesOtherOrigins(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy", ""))
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("X-Frame-Options"), "DENY")
-        self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(headers.get("Referrer-Policy"), "same-origin")
 
     def test_an_oversized_post_body_is_refused(self) -> None:
         status, _, _ = self.request(

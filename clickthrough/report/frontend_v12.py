@@ -15,7 +15,7 @@ import urllib.parse
 from typing import Any
 
 from ..store import TraceStore
-from .app import projects, run_blob
+from .app import projects, run_blob, setup_info
 
 # Rebuilding every project's analysis on every poll is wasteful; a two-second
 # cache still follows a run being written closely enough for a local tool.
@@ -26,6 +26,11 @@ _cache: dict[str, Any] = {"key": None, "at": 0.0, "payload": None}
 def data_js(store: TraceStore, jobs: Any = None) -> str:
     payload = snapshot(store, jobs)
     return "window.CT_DATA = " + json.dumps(payload, ensure_ascii=False) + ";\n"
+
+
+def invalidate() -> None:
+    """Drop the cached snapshot after a settings write."""
+    _cache.update(key=None, at=0.0, payload=None)
 
 
 def snapshot(store: TraceStore, jobs: Any = None) -> dict[str, Any]:
@@ -81,6 +86,7 @@ def snapshot(store: TraceStore, jobs: Any = None) -> dict[str, Any]:
             "model": model_configured(),
             "browser": browser_available(),
         },
+        "settings": setup_info(),
         "projects": out_projects,
         "scenarios": scenarios,
     }

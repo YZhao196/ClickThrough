@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="assets/css/tokens.css">
   <link rel="stylesheet" href="assets/css/ui.css">
   <link rel="stylesheet" href="assets/css/app.css">
+  <link rel="icon" href="assets/icon.png" type="image/png">
 </head>
 <body>
   <a class="skip-link sr-only" href="#main">Skip to content</a>
@@ -64,40 +65,67 @@
           </div>
         </div>
 
-        <div class="section-label"><h3>Model</h3><span>Provider and key</span></div>
-        <div class="settings-group">
-          <div class="setting">
-            <div class="setting-main">
-              <span class="setting-title">Provider</span>
-              <span class="setting-sub">The protocol used for model requests.</span>
-            </div>
-            <div class="setting-end">
-              <select class="select" aria-label="Provider">
-                <option>Anthropic · Messages</option>
-                <option>OpenAI · chat completions</option>
-                <option>Ollama · local</option>
-              </select>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="setting-main">
-              <span class="setting-title">Model</span>
-              <span class="setting-sub">The model name sent to the provider. It must accept images.</span>
-            </div>
-            <div class="setting-end">
-              <input class="input" style="width:220px" value="claude-opus-5" aria-label="Model">
-            </div>
-          </div>
-          <div class="setting">
-            <div class="setting-main">
-              <span class="setting-title">API key</span>
-              <span class="setting-sub">Stored by the v1 application; not displayed.</span>
-            </div>
-            <div class="setting-end">
-              <input class="input" style="width:220px" type="password" value="sk-ant-········" aria-label="API key" disabled>
-            </div>
-          </div>
+        <div class="notice" id="settings-notice" hidden>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span></span>
         </div>
+
+        <form method="post" action="/settings" id="settings-form">
+          <input type="hidden" name="ui" value="v1.2">
+          <div class="section-label"><h3>Model</h3><span>Provider, model, and key</span></div>
+          <div class="settings-group">
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Provider</span>
+                <span class="setting-sub">The protocol used for model requests.</span>
+              </span>
+              <span class="setting-end">
+                <select class="select" name="provider" id="settings-provider" aria-label="Provider"></select>
+              </span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Model</span>
+                <span class="setting-sub">The model name sent to the provider. It must accept images.</span>
+              </span>
+              <span class="setting-end">
+                <input class="input settings-input" name="model" id="settings-model" type="text" autocomplete="off">
+              </span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Effort</span>
+                <span class="setting-sub">Reasoning effort, where the provider supports it.</span>
+              </span>
+              <span class="setting-end">
+                <select class="select" name="effort" id="settings-effort" aria-label="Effort"></select>
+              </span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">Base URL</span>
+                <span class="setting-sub">For a gateway or local server. Leave blank for the provider default.</span>
+              </span>
+              <span class="setting-end">
+                <input class="input settings-input" name="base_url" id="settings-base-url" type="text" autocomplete="off">
+              </span>
+            </label>
+            <label class="setting">
+              <span class="setting-main">
+                <span class="setting-title">API key</span>
+                <span class="setting-sub" id="settings-key-status">No key is stored for this provider.</span>
+              </span>
+              <span class="setting-end">
+                <input class="input settings-input" name="key" id="settings-key" type="password" autocomplete="off" placeholder="Leave blank to keep the stored key">
+              </span>
+            </label>
+          </div>
+          <p class="insp-copy">The key is stored by the operating system's credential store. A blank field keeps the existing key.</p>
+          <div class="form-actions">
+            <button class="btn ghost" type="submit" name="action" value="clear">Forget key</button>
+            <button class="btn solid" type="submit">Save settings</button>
+          </div>
+        </form>
 
         <div class="section-label"><h3>Browser</h3><span>Chromium for the run</span></div>
         <div class="settings-group">
@@ -106,7 +134,7 @@
               <span class="setting-title">Playwright Chromium</span>
               <span class="setting-sub">Browser used to run the application.</span>
             </div>
-            <div class="setting-end"><span class="status st-done"><i></i>installed</span></div>
+            <div class="setting-end"><span class="status st-done" id="browser-status"><i></i>installed</span></div>
           </div>
           <div class="setting">
             <div class="setting-main">
@@ -146,10 +174,6 @@
           </div>
         </div>
 
-        <div class="notice" id="settings-note">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>
-          <span>This screen is static. Model and key changes are not applied to runs until Frontend v1.2 is wired into the application.</span>
-        </div>
       </div>
     </div>
   </div>

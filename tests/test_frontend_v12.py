@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -105,6 +106,42 @@ class TheAppServesTheNewInterface(unittest.TestCase):
         self.assertIn('href="new.html"', text)
         self.assertIn('id="projects-empty"', text)
         self.assertNotIn("run.html?scenario=invite_and_upgrade", text)
+
+    def test_the_settings_page_is_a_real_form(self) -> None:
+        _, _, body = self.get("/settings.html")
+        text = body.decode("utf-8")
+        self.assertIn('id="settings-form"', text)
+        self.assertIn('action="/settings"', text)
+        self.assertIn('name="provider"', text)
+        self.assertIn('name="key"', text)
+
+    def test_saved_query_survives_the_settings_redirect(self) -> None:
+        with urllib.request.urlopen(self.base + "/settings?saved=1") as response:
+            self.assertTrue(response.geturl().endswith("/settings.html?saved=1"))
+
+    def test_the_data_script_carries_the_settings_surface(self) -> None:
+        _, _, body = self.get("/js/data.js")
+        text = body.decode("utf-8")
+        payload = json.loads(text.split("=", 1)[1].rsplit(";", 1)[0])
+        settings = payload["settings"]
+        self.assertIn("provider", settings)
+        self.assertTrue(settings["providers"])
+        self.assertIn("effort_levels", settings)
+        self.assertNotIn("api_key", settings)
+        self.assertNotIn("key", settings)
+
+    def test_a_v12_settings_error_returns_to_the_settings_page(self) -> None:
+        data = urllib.parse.urlencode(
+            {"provider": "not-a-provider", "ui": "v1.2"}
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            self.base + "/settings",
+            data=data,
+            method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        with urllib.request.urlopen(request) as response:
+            self.assertIn("/settings.html?error=", response.geturl())
 
     def test_the_update_endpoint_reports_a_newer_release(self) -> None:
         from clickthrough import updates

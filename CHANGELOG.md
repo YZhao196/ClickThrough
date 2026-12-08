@@ -4,6 +4,22 @@ All notable changes to ClickThrough are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.3 - 2026-12-08
+
+### Added
+
+- Frontend v1.2 Settings now reads and writes the real model configuration:
+  provider, model, effort, base URL, API key, and browser status, with save,
+  forget-key, and inline error feedback.
+- The installer and window carry a ClickThrough application icon.
+
+### Fixed
+
+- Same-origin form submissions are accepted again: the server's
+  `Referrer-Policy: no-referrer` made Chromium send `Origin: null`, so the CSRF
+  guard refused settings saves. It is now `same-origin`, which still sends no
+  referrer to other sites.
+
 ## 0.3.2 - 2026-12-08
 
 ### Added
