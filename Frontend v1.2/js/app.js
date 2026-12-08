@@ -6,6 +6,10 @@
   "use strict";
 
   var DATA = window.CT_DATA || { projects: [], scenarios: {} };
+  var indexRows = [];
+  var selectedProject = "";
+  var liveTimer = null;
+  var liveSignature = "";
 
   function $(selector, root) {
     return (root || document).querySelector(selector);
@@ -156,6 +160,87 @@
     row.setAttribute("aria-selected", "true");
   }
 
+  // -- live data ---------------------------------------------------------
+
+  function dataSignature(data) {
+    return JSON.stringify(data || {});
+  }
+
+  function refreshFrom(next) {
+    if (!next) return;
+    var signature = dataSignature(next);
+    if (signature === liveSignature) return;
+    var previous = DATA;
+    DATA = next;
+    liveSignature = signature;
+    if ($("#project-rows")) {
+      renderIndex();
+      return;
+    }
+    if (!$("#run-title")) return;
+    var key = requestedScenario();
+    if (!key) return;
+    var before =
+      previous.scenarios && previous.scenarios[key]
+        ? JSON.stringify(previous.scenarios[key])
+        : "";
+    var after =
+      DATA.scenarios && DATA.scenarios[key]
+        ? JSON.stringify(DATA.scenarios[key])
+        : "";
+    if (!after) {
+      var empty = $("#run-empty");
+      if (empty && empty.hidden) showRunEmpty();
+      return;
+    }
+    if (after !== before) renderRun();
+  }
+
+  function startLiveRefresh() {
+    if (liveTimer) return;
+    liveSignature = dataSignature(DATA);
+    liveTimer = setInterval(function () {
+      var script = document.createElement("script");
+      script.src = "js/data.js?t=" + Date.now();
+      script.onload = function () {
+        script.remove();
+        refreshFrom(window.CT_DATA);
+      };
+      script.onerror = function () {
+        script.remove();
+      };
+      document.head.appendChild(script);
+    }, 3000);
+  }
+
+  function applyProjectFilter() {
+    var filter = $("#project-filter");
+    if (!filter) return;
+    var pressed = filter.querySelector('button[aria-pressed="true"]');
+    var wanted = pressed ? pressed.getAttribute("data-filter") : "all";
+    indexRows.forEach(function (row) {
+      row.hidden = wanted !== "all" && row.getAttribute("data-kind") !== wanted;
+    });
+  }
+
+  function setupIndexControls() {
+    var filter = $("#project-filter");
+    if (!filter || filter.getAttribute("data-wired")) return;
+    filter.setAttribute("data-wired", "1");
+    filter.addEventListener("click", function (event) {
+      var button = event.target.closest("button[data-filter]");
+      if (!button) return;
+      var buttons = filter.querySelectorAll("button");
+      for (var i = 0; i < buttons.length; i++) {
+        buttons[i].setAttribute(
+          "aria-pressed",
+          buttons[i] === button ? "true" : "false"
+        );
+      }
+      applyProjectFilter();
+    });
+  }
+
   // -- projects index ----------------------------------------------------
 
   function renderIndex() {
@@ -204,8 +289,9 @@
     $("#count-open").textContent = scenarios.length - reached + " unresolved";
 
     var body = $("#project-rows");
+    body.innerHTML = "";
     var rows = [];
-    projects.forEach(function (project, index) {
+    projects.forEach(function (project) {
       var scenario = DATA.scenarios[project.scenario] || {};
       var run = (scenario.runs || [])[0] || {};
       var row = el("tr");
@@ -233,6 +319,7 @@
       append(row, projectCell, kind, runsCell, findingsCell, outcome, action);
       row.addEventListener("click", function (event) {
         if (event.target.closest("a")) return;
+        selectedProject = project.scenario;
         selectRow(row);
         showProjectInspector(project, scenario);
       });
@@ -241,27 +328,26 @@
       });
       body.appendChild(row);
       rows.push(row);
-      if (index === 0) showProjectInspector(project, scenario);
     });
-    if (rows.length) selectRow(rows[0]);
+    indexRows = rows;
+    applyProjectFilter();
 
-    var filter = $("#project-filter");
-    if (filter) {
-      filter.addEventListener("click", function (event) {
-        var button = event.target.closest("button[data-filter]");
-        if (!button) return;
-        var buttons = filter.querySelectorAll("button");
-        for (var i = 0; i < buttons.length; i++) {
-          buttons[i].setAttribute("aria-pressed", buttons[i] === button ? "true" : "false");
-        }
-        var wanted = button.getAttribute("data-filter");
-        rows.forEach(function (row) {
-          row.hidden = wanted !== "all" && row.getAttribute("data-kind") !== wanted;
-        });
-      });
+    var selected = null;
+    if (selectedProject) {
+      selected =
+        projects.find(function (project) {
+          return project.scenario === selectedProject;
+        }) || null;
+    }
+    if (!selected) selected = projects[0] || null;
+    if (selected) {
+      var selectedRow = rows[projects.indexOf(selected)];
+      if (selectedRow) selectRow(selectedRow);
+      showProjectInspector(selected, DATA.scenarios[selected.scenario] || {});
     }
 
     var runBody = $("#run-rows");
+    runBody.innerHTML = "";
     scenarios.forEach(function (scenario) {
       var run = (scenario.runs || [])[0] || {};
       var row = el("tr");
@@ -421,6 +507,10 @@
       copy.textContent =
         "If you just started it, this page refreshes when the first step is recorded. If the run does not exist, go back to Projects.";
     }
+    if (window.__runWaitTimer) {
+      clearInterval(window.__runWaitTimer);
+      window.__runWaitTimer = null;
+    }
     var attempts = 0;
     var timer = setInterval(function () {
       attempts += 1;
@@ -434,6 +524,7 @@
           window.CT_DATA.scenarios[key]
         ) {
           clearInterval(timer);
+          window.__runWaitTimer = null;
           window.location.reload();
         }
       };
@@ -443,6 +534,7 @@
       document.head.appendChild(script);
       if (attempts >= 30) {
         clearInterval(timer);
+        window.__runWaitTimer = null;
         document.title = "Run not found — ClickThrough";
         if (title) title.textContent = "Run not found";
         if (heading) heading.textContent = "Run not found";
@@ -461,6 +553,18 @@
       showRunEmpty();
       return;
     }
+    if (window.__runWaitTimer) {
+      clearInterval(window.__runWaitTimer);
+      window.__runWaitTimer = null;
+    }
+    var toolbar = $("#run-toolbar");
+    if (toolbar) toolbar.hidden = false;
+    var empty = $("#run-empty");
+    if (empty) empty.hidden = true;
+    var win = $("#win");
+    if (win) win.classList.add("with-inspector");
+    var inspector = $("#inspector");
+    if (inspector) inspector.hidden = false;
     var primary = (scenario.runs || [])[0] || {};
     document.title = (scenario.title || scenario.app) + " — ClickThrough";
 
@@ -489,6 +593,7 @@
     var replay = $("#run-replay");
     if (replay) {
       if (DATA.live) {
+        replay.hidden = false;
         replay.href =
           "/run/" + encodeURIComponent(scenario.id) + "/replay.zip";
       } else {
@@ -509,6 +614,7 @@
       return Math.max(max, Number(finding.severity) || 0);
     }, 0);
     var metrics = $("#run-metrics");
+    metrics.innerHTML = "";
     [
       ["runs", (scenario.runs || []).length, "in this batch"],
       ["steps", (scenario.steps || []).length, "on the primary run"],
@@ -528,12 +634,12 @@
     renderPlayback(scenario);
     renderAttacks(scenario);
     showRunInspector(scenario);
-    wireTabs(scenario);
     selectTab(location.hash.replace("#", "") || "overview");
   }
 
   function renderScreens(scenario) {
     var body = $("#screen-rows");
+    body.innerHTML = "";
     var screens = (scenario.analytics && scenario.analytics.screens) || [];
     if (!screens.length) {
       var row = el("tr");
@@ -561,6 +667,7 @@
   function renderRoute(scenario) {
     var route = (scenario.routes && scenario.routes.necessary_screens) || [];
     var row = $("#route-row");
+    row.innerHTML = "";
     if (!route.length) {
       row.appendChild(el("span", "insp-copy", "No source model for this batch."));
       return;
@@ -573,6 +680,7 @@
 
   function renderEpisodes(scenario) {
     var body = $("#episode-rows");
+    body.innerHTML = "";
     var episodes = scenario.episodes || [];
     if (!episodes.length) {
       var row = el("tr");
@@ -596,6 +704,7 @@
 
   function renderFindings(scenario) {
     var body = $("#finding-rows");
+    body.innerHTML = "";
     var empty = $("#findings-empty");
     var findings = (scenario.findings || []).slice().sort(function (a, b) {
       return (Number(b.severity) || 0) - (Number(a.severity) || 0);
@@ -645,6 +754,13 @@
     var stage = $("#player-stage");
     var timeline = $("#timeline");
     var gallery = $("#gallery");
+    if (window.__playerResize) {
+      window.removeEventListener("resize", window.__playerResize);
+      window.__playerResize = null;
+    }
+    stage.innerHTML = "";
+    timeline.innerHTML = "";
+    gallery.innerHTML = "";
     var steps = scenario.steps || [];
     if (!steps.length) {
       stage.appendChild(el("pre", null, "This run recorded no steps."));
@@ -882,12 +998,17 @@
   function renderAttacks(scenario) {
     var tab = $("#tab-attacks");
     var attack = scenario.adversarial;
-    if (!attack) return;
+    if (!attack) {
+      tab.hidden = true;
+      return;
+    }
     tab.hidden = false;
     $("#attack-objective").textContent = attack.objective_label || "What the run was held to";
     $("#attack-caveat").textContent = attack.caveat || "";
     var scope = attack.scope || {};
     var kv = $("#attack-scope");
+    kv.innerHTML = "";
+    $("#attempt-rows").innerHTML = "";
     [
       ["allowed hosts", (scope.allowed_hosts || []).join(", ") || "none"],
       ["forbidden actions", (scope.forbidden_actions || []).join(", ") || "none"],
@@ -913,7 +1034,7 @@
     });
   }
 
-  function wireTabs(scenario) {
+  function wireTabs() {
     var bar = $("#run-tabs");
     bar.addEventListener("click", function (event) {
       var button = event.target.closest("button[data-panel]");
@@ -1059,12 +1180,89 @@
     }
   }
 
+  // -- updates -----------------------------------------------------------
+
+  function showUpdateNotice(info) {
+    if (!info || !info.available) return;
+    var dismissed = "";
+    try {
+      dismissed = localStorage.getItem("ct-update-dismissed") || "";
+    } catch (error) {
+      dismissed = "";
+    }
+    if (dismissed === info.latest || document.getElementById("update-notice")) {
+      return;
+    }
+    var view = document.querySelector(".view");
+    if (!view) return;
+    var notice = el("div", "notice update-notice");
+    notice.id = "update-notice";
+    var icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("class", "ico");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M12 5v9m0 0 4-4m-4 4-4-4M5 19h14");
+    icon.appendChild(path);
+    var text = el(
+      "span",
+      null,
+      "ClickThrough " +
+        (info.latest || "update") +
+        " is available. You are running " +
+        (info.current || "an older version") +
+        "."
+    );
+    var link = el("a", "btn solid sm", "Download update");
+    link.href = info.url || "https://github.com/YZhao196/ClickThrough/releases";
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    var dismiss = el("button", "icon-btn");
+    dismiss.type = "button";
+    dismiss.setAttribute("aria-label", "Dismiss update notice");
+    dismiss.innerHTML =
+      '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    dismiss.addEventListener("click", function () {
+      try {
+        localStorage.setItem("ct-update-dismissed", info.latest || "");
+      } catch (error) {
+        /* private browsing is still browsing */
+      }
+      notice.remove();
+    });
+    append(notice, icon, text, link, dismiss);
+    view.insertBefore(notice, view.firstChild);
+  }
+
+  function checkForUpdate() {
+    if (!DATA.live || !window.fetch || !document.querySelector(".view")) return;
+    fetch("update.json", { headers: { Accept: "application/json" } })
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (info) {
+        if (info) showUpdateNotice(info);
+      })
+      .catch(function () {
+        /* offline is not an error worth showing */
+      });
+  }
+
   // -- boot --------------------------------------------------------------
 
   setupTheme();
   setupShell();
-  if ($("#project-rows")) renderIndex();
-  if ($("#run-title")) renderRun();
+  if ($("#project-rows")) {
+    setupIndexControls();
+    renderIndex();
+    startLiveRefresh();
+  }
+  if ($("#run-title")) {
+    if ($("#run-tabs")) wireTabs();
+    renderRun();
+    startLiveRefresh();
+  }
   if ($("#new-run-form")) renderNew();
   if ($("#theme-switch")) renderSettings();
+  checkForUpdate();
 })();

@@ -135,10 +135,20 @@ SmartScreen still warns. Remove it with
 `Remove-Item Cert:\CurrentUser\My\<thumbprint>`.
 
 ```powershell
-Get-AuthenticodeSignature "dist\ClickThrough Setup 0.3.1.exe" | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature "dist\ClickThrough Setup 0.3.2.exe" | Format-List Status, SignerCertificate
 ```
 
 `Status` should be `Valid`, and the subject should name the publisher.
+
+## Updates
+
+The app checks for a newer release once per page load — the server caches the
+answer for six hours — and shows a dismissible download link. It never installs
+anything itself. The default source is the GitHub repository's releases and
+tags, which requires the repository to be public. With a private repository,
+set `CLICKTHROUGH_UPDATE_URL` to a public JSON manifest
+(`{"latest": "0.3.3", "url": "https://…"}`). `CLICKTHROUGH_NO_UPDATE_CHECK=1`
+disables the check.
 
 Runs go to the OS user-data directory — `%APPDATA%/ClickThrough/runs` on
 Windows — and never into the install directory, so upgrading cannot wipe

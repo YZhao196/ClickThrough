@@ -4,6 +4,18 @@ All notable changes to ClickThrough are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.2 - 2026-12-08
+
+### Added
+
+- Frontend v1.2 refreshes from the trace store every three seconds: a project
+  or run recorded while a page is open appears without a reload, and an open
+  run re-renders when its recorded data changes.
+- Frontend v1.2 offers a newer release when one is published: it checks the
+  GitHub repository (or a configured public manifest) once per page load and
+  shows a dismissible download notice. The check is cached and silent when
+  offline.
+
 ## 0.3.1 - 2026-12-08
 
 ### Added

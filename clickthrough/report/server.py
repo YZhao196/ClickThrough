@@ -603,6 +603,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _v12(self, path: str, query: dict[str, list[str]]) -> bool:
         """Serve the Programs · Desktop interface, or hand back to the old routes."""
+        if path == "/update.json":
+            from ..updates import status
+
+            self._json(HTTPStatus.OK, status())
+            return True
         if path in ("/", "/index.html"):
             self._static("index.html")
             return True

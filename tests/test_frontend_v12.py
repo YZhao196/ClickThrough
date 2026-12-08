@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -104,6 +105,29 @@ class TheAppServesTheNewInterface(unittest.TestCase):
         self.assertIn('href="new.html"', text)
         self.assertIn('id="projects-empty"', text)
         self.assertNotIn("run.html?scenario=invite_and_upgrade", text)
+
+    def test_the_update_endpoint_reports_a_newer_release(self) -> None:
+        from clickthrough import updates
+
+        previous = dict(updates._cache)
+        updates._cache.update(
+            at=time.monotonic(),
+            payload={
+                "current": "0.3.2",
+                "latest": "9.9.9",
+                "available": True,
+                "url": "https://example.test/app.exe",
+                "name": "v9.9.9",
+            },
+        )
+        try:
+            with urllib.request.urlopen(self.base + "/update.json") as response:
+                payload = json.loads(response.read())
+        finally:
+            updates._cache.update(previous)
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["latest"], "9.9.9")
+        self.assertEqual(payload["url"], "https://example.test/app.exe")
 
     def test_a_path_that_escapes_the_front_end_is_refused(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as caught:

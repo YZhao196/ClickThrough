@@ -64,6 +64,13 @@ An empty store shows an explicit empty state instead of a phantom project, and
 `run.html` with no scenario (or one that has not been written yet) says so and
 waits for the first trace rather than showing the first demo run.
 
+Both the Projects and run pages poll the data script every three seconds, so a
+project or run recorded while a page is open appears without a reload.
+
+The interface also offers a newer release: it fetches `/update.json` once per
+page load and shows a dismissible download notice when the configured source
+reports a version newer than this one.
+
 The playback player uses the run's WebM, with a marker per action positioned by
 its recorded video offset; clicking a marker or gallery frame seeks the video.
 For a computer-use run it also draws the agent's pointer at the recorded

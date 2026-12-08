@@ -293,6 +293,9 @@ button { font: inherit; color: inherit; }
 .run-hint { margin-top: 4px; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .empty-actions { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+.update-notice { align-items: center; }
+.update-notice > span { flex: 1; }
+.update-notice .btn { flex: none; }
 
 /* --- window states ---------------------------------------------------- */
 @media (max-width: 1120px) {
