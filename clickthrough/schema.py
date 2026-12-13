@@ -1360,11 +1360,19 @@ def state_fingerprint(rendered: str) -> str:
 
 
 def write_json(path, obj: Any) -> None:
+    import os
     from pathlib import Path
 
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(obj, indent=2, default=_json_default), encoding="utf-8")
+    # N-03: a trace file holds goals, page text and paths. On POSIX make it
+    # owner-only; Windows uses its own ACLs, so there is nothing to do there.
+    if os.name != "nt":
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
 
 
 def _json_default(o: Any) -> Any:

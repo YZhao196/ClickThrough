@@ -18,12 +18,21 @@ The two layers §16.1 names are both here:
 Rate limiting is a third, because an agent with an unlimited budget can mount
 something that looks like an attack on availability whatever its labels say.
 
-**What this is not.** It is not a network sandbox. A browser that is already
-running can still be redirected by the application itself; the Playwright
-substrate additionally installs a request interceptor so an out-of-scope
-request is aborted at the wire. The simulated substrate resolves destinations
-from the page model. Both record their refusals in the same vocabulary so the
-report does not have to know which substrate produced them.
+**What this is not.** It is not a network sandbox, and it does not containerise
+the browser. What the two layers do now cover, precisely:
+
+- Navigation is checked by **scheme and host**: a relative route is in scope, an
+  absolute URL must be ``http(s)`` and its host allowed. The landing check reads
+  the **absolute** page URL, so a cross-host redirect is caught, and it also
+  reads a pending ``meta refresh`` target and a control's ``form.action``.
+- The Playwright substrate installs a ``page.route("**/*")`` interceptor: an
+  out-of-scope http(s) request — a redirect, form post, script, or image — is
+  **aborted at the wire** and recorded, so it never leaves the machine even if a
+  pre-action check could not see it. The simulated substrate resolves
+  destinations from the page model instead.
+
+Both record their refusals in the same vocabulary so the report does not have to
+know which substrate produced them.
 """
 
 from __future__ import annotations

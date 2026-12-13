@@ -104,12 +104,48 @@ class RetentionPlan:
         }
 
 
+def _valid_run_id(run_id: str) -> bool:
+    """A run id that cannot escape the store root when joined onto it (F-07)."""
+    name = str(run_id or "")
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    if Path(name).is_absolute() or (len(name) > 1 and name[1] == ":"):
+        return False
+    return True
+
+
+def _contained_run_dir(store: Any, run_id: str) -> Path | None:
+    """The run directory if it is a real child of the store and holds run.json.
+
+    Both conditions are required before anything is deleted: the id must be a
+    simple name, the resolved directory must be directly under the store root,
+    and it must carry a ``run.json`` so a stray directory is not removed by a
+    tampered index entry (F-07).
+    """
+    if not _valid_run_id(run_id):
+        return None
+    root = Path(store.root).resolve()
+    try:
+        target = (root / run_id).resolve()
+    except OSError:
+        return None
+    if target.parent != root:
+        return None
+    if not (target / "run.json").is_file():
+        return None
+    return target
+
+
 def _run_entries(store: Any) -> list[dict[str, Any]]:
     """Every run with an on-disk trace, newest first, with its date."""
     out: list[dict[str, Any]] = []
     for entry in store.history():
         run_id = str(entry.get("run_id") or "")
-        if not run_id or not store.run_exists(run_id):
+        # A tampered index can name ``..\\..\\victim``; it is not a run of this
+        # store, so it is never planned for removal (F-07).
+        if not _valid_run_id(run_id) or not store.run_exists(run_id):
             continue
         started = str(entry.get("started_at") or "")
         stamp = _parse_time(started)
@@ -165,7 +201,12 @@ def apply(
     chosen = plan(store, policy, now)
     removed: list[str] = []
     for run_id in chosen.remove_runs:
-        path = store.root / run_id
+        # Re-checked at the sink, not only in the plan: deletion is the one
+        # irreversible thing here, and a crafted `index.json` must not turn a
+        # simple-name plan entry into an out-of-store rmtree (F-07).
+        path = _contained_run_dir(store, run_id)
+        if path is None:
+            continue
         try:
             shutil.rmtree(path)
             removed.append(run_id)

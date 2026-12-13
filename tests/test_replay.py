@@ -192,8 +192,17 @@ class TestTheDownloadRoute(unittest.TestCase):
         cls.thread.join(2)
         cls.temporary.cleanup()
 
+    def _open(self, path: str):
+        # The replay bundle and the run page are store reads, so they carry the
+        # launch token like every other gated route (R-01/R-02).
+        request = urllib.request.Request(
+            self.base + path,
+            headers={"X-ClickThrough-Token": self.server.auth_token},
+        )
+        return urllib.request.urlopen(request)
+
     def test_the_zip_is_offered_as_an_attachment(self) -> None:
-        with urllib.request.urlopen(self.base + "/run/demo/replay.zip") as response:
+        with self._open("/run/demo/replay.zip") as response:
             self.assertEqual(response.headers.get_content_type(), "application/zip")
             self.assertIn(
                 "attachment", response.headers.get("Content-Disposition", "")
@@ -204,12 +213,12 @@ class TestTheDownloadRoute(unittest.TestCase):
 
     def test_a_run_without_a_recording_says_so_for_the_gif(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(self.base + "/run/demo/replay.gif")
+            self._open("/run/demo/replay.gif")
         self.assertEqual(caught.exception.code, 409)
         self.assertIn("No replay", caught.exception.read().decode("utf-8"))
 
     def test_the_run_page_offers_the_replay(self) -> None:
-        with urllib.request.urlopen(self.base + "/run/demo") as response:
+        with self._open("/run/demo") as response:
             page = response.read().decode("utf-8")
         self.assertIn("/run/demo/replay.zip", page)
         # No recording here, so no GIF to offer.

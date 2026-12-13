@@ -24,6 +24,7 @@ straight to the step a finding cites.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Any, Iterator
@@ -40,10 +41,39 @@ from .schema import (
 )
 
 
+def _restrict(path: Path, mode: int) -> None:
+    """Apply a POSIX mode, doing nothing on Windows (N-03).
+
+    The trace holds screenshots, video, page text and goals. On POSIX a typical
+    umask leaves them world-readable, so the store is 0700 and its files 0600.
+    Windows has no equivalent POSIX mode; its per-user ACLs already scope the
+    profile directory, so the call is skipped rather than faked.
+    """
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def _is_simple_scenario_id(scenario_id: str) -> bool:
+    """A scenario id that cannot escape ``<root>/scenarios`` when joined (F-03)."""
+    name = str(scenario_id or "")
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    if Path(name).is_absolute() or (len(name) > 1 and name[1] == ":"):
+        return False
+    return True
+
+
 class TraceStore:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        _restrict(self.root, 0o700)
         # `_index_run` reads the whole index, appends to it, and writes it back.
         # That is safe while runs happen one at a time and loses entries the
         # moment two finish together, which is exactly what a swarm does. The
@@ -56,6 +86,7 @@ class TraceStore:
     def run_dir(self, run_id: str) -> Path:
         d = self.root / run_id
         d.mkdir(parents=True, exist_ok=True)
+        _restrict(d, 0o700)
         return d
 
     def save_run(self, run: Run) -> Path:
@@ -121,12 +152,27 @@ class TraceStore:
     # -- scenarios --------------------------------------------------------
 
     def save_scenario(self, scenario: Scenario) -> Path:
+        if not _is_simple_scenario_id(scenario.id):
+            raise ValueError(f"scenario id escapes the store: {scenario.id!r}")
         path = self.root / "scenarios" / f"{scenario.id}.json"
         write_json(path, scenario.to_dict())
         return path
 
     def load_scenario(self, scenario_id: str) -> Scenario:
-        return Scenario.from_dict(read_json(self.root / "scenarios" / f"{scenario_id}.json"))
+        """Load a scenario by id, refusing one that would leave the store.
+
+        The id can arrive from a report query string, so ``..``, a separator, or
+        an absolute path is refused here as well as at the server and the
+        application layer (F-03). The resolved path must be a direct child of
+        ``<root>/scenarios`` and exist as a file.
+        """
+        if not _is_simple_scenario_id(scenario_id):
+            raise ValueError(f"scenario id escapes the store: {scenario_id!r}")
+        base = (self.root / "scenarios").resolve()
+        path = (base / f"{scenario_id}.json").resolve()
+        if path.parent != base:
+            raise ValueError(f"scenario id escapes the store: {scenario_id!r}")
+        return Scenario.from_dict(read_json(path))
 
     def list_scenarios(self) -> list[Scenario]:
         d = self.root / "scenarios"
@@ -146,6 +192,7 @@ class TraceStore:
             p.write_bytes(content)
         else:
             p.write_text(content, encoding="utf-8")
+        _restrict(p, 0o600)
         return f"{run_id}/steps/{name}"
 
     def artifact_path(self, ref: str) -> Path:
@@ -191,6 +238,7 @@ class TraceStore:
         d.mkdir(parents=True, exist_ok=True)
         p = d / f"{run_id}.webm"
         p.write_bytes(data)
+        _restrict(p, 0o600)
         return f"{run_id}/video/{run_id}.webm"
 
     # -- labels -----------------------------------------------------------
@@ -202,6 +250,7 @@ class TraceStore:
 
         current += json.dumps(label.to_dict()) + "\n"
         path.write_text(current, encoding="utf-8")
+        _restrict(path, 0o600)
         return path
 
     def load_labels(self, tenant_id: str | None = None) -> list[Label]:

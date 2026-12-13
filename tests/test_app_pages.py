@@ -378,8 +378,11 @@ class ServedWorkspace(unittest.TestCase):
 
     def _get(self, path):
         url = f"http://127.0.0.1:{self.port}{path}"
+        request = urllib.request.Request(
+            url, headers={"X-ClickThrough-Token": self.server.auth_token}
+        )
         try:
-            with urllib.request.urlopen(url) as response:
+            with urllib.request.urlopen(request) as response:
                 return response.status, response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             with exc:
@@ -389,7 +392,10 @@ class ServedWorkspace(unittest.TestCase):
         """POST and do not follow the redirect, so the 303 is visible."""
         body = urllib.parse.urlencode(data).encode()
         request = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}{path}", data=body, method="POST"
+            f"http://127.0.0.1:{self.port}{path}",
+            data=body,
+            method="POST",
+            headers={"X-ClickThrough-Token": self.server.auth_token},
         )
         opener = urllib.request.build_opener(_NoRedirect)
         try:

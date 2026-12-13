@@ -159,6 +159,10 @@ class PlaywrightBrowser:
         self._capture_faults: list[str] = []
         self._last_png: bytes | None = None
         self._last_hit: dict[str, Any] | None = None
+        # Set by ScopedBrowser. When present, a page.route interceptor aborts any
+        # http(s) request whose URL the guard refuses, and records it (F-02).
+        self._request_guard: Any = None
+        self._blocked_requests: list[str] = []
 
     # -- lifecycle --------------------------------------------------------
 
@@ -211,6 +215,8 @@ class PlaywrightBrowser:
         self._context = self._browser.new_context(**kwargs)
         self._page = self._context.new_page()
         self._page.set_default_timeout(self.action_timeout_ms)
+        if self._request_guard is not None:
+            self._install_route()
         self._page.on("console", self._on_console)
         self._page.on("requestfailed", self._on_request_failed)
         self._page.on("response", self._on_response)
@@ -264,6 +270,16 @@ class PlaywrightBrowser:
         self._discard_staging()
 
     def current_url(self) -> str:
+        """The absolute URL, scheme and host included.
+
+        The scope layer needs the host, not just the path: a cross-host redirect
+        caught here is what F-02 was about. Callers that want to match a route
+        on the declared page model use :meth:`current_path`.
+        """
+        return self._page.url if self._page else ""
+
+    def current_path(self) -> str:
+        """The path of the current URL, for matching a declared screen route."""
         from urllib.parse import urlparse
 
         return urlparse(self._page.url).path if self._page else ""
@@ -555,6 +571,13 @@ class PlaywrightBrowser:
     def press(self, keys: str) -> ActionResult:
         if self.safety.dry_run:
             return ActionResult(ok=False, refused="dry run: nothing is sent")
+        # A key chord can submit a form or confirm a dialog. Judge the control
+        # that has focus, exactly as a coordinate click judges what is under the
+        # point, so a keyboard route to a destructive control is refused too
+        # (F-06).
+        refusal = self.safety.verdict(self.focused_label())
+        if refusal.refused:
+            return ActionResult(ok=False, refused=refusal.reason)
         before = self._snapshot()
         self._drain_events()
         try:
@@ -570,6 +593,84 @@ class PlaywrightBrowser:
     def last_hit(self) -> dict[str, Any] | None:
         """What the most recent coordinate action landed on, for the trace."""
         return self._last_hit
+
+    # -- request interception (F-02) -------------------------------------
+
+    def set_request_guard(self, guard: Any) -> None:
+        """Give the substrate a ``url -> bool`` predicate to enforce at the wire.
+
+        ``ScopedBrowser`` installs this before the session starts. A refused
+        request is aborted and recorded, so an out-of-scope redirect, form post,
+        image or script never leaves the machine even when the pre-action checks
+        could not see it.
+        """
+        self._request_guard = guard
+        if self._page is not None and guard is not None:
+            self._install_route()
+
+    def blocked_requests(self) -> list[str]:
+        """URLs the interceptor refused, oldest first."""
+        return list(self._blocked_requests)
+
+    def _install_route(self) -> None:
+        try:
+            self._page.route("**/*", self._route_request)
+        except Exception:  # noqa: BLE001 — an engine without routing is not fatal
+            pass
+
+    def _route_request(self, route: Any, request: Any) -> None:
+        url = str(getattr(request, "url", "") or "")
+        scheme = url.split("://", 1)[0].lower() if "://" in url else ""
+        if scheme in ("http", "https") and self._request_guard is not None:
+            try:
+                allowed = bool(self._request_guard(url))
+            except Exception:  # noqa: BLE001 — a broken guard refuses, not allows
+                allowed = False
+            if not allowed:
+                self._blocked_requests.append(url)
+                try:
+                    route.abort()
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+        try:
+            route.continue_()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # -- focused control (F-06) ------------------------------------------
+
+    def focused_label(self) -> str:
+        """The accessible text of whatever currently has focus.
+
+        Keyboard actions act on the focused element, so the safety deny-list and
+        the scope's forbidden labels have to judge *that* element, not nothing.
+        """
+        try:
+            return str(self._evaluate(FOCUSED_JS) or "")
+        except Exception:  # noqa: BLE001 — no focus readable is not a failure
+            return ""
+
+    def navigation_targets(self) -> list[str]:
+        """Where the page is now, plus any pending meta-refresh destination.
+
+        A meta refresh navigates without an action, so the post-action landing
+        check reads it here as well as the current absolute URL (F-02).
+        """
+        targets: list[str] = []
+        try:
+            current = self.current_url()
+        except Exception:  # noqa: BLE001
+            current = ""
+        if current:
+            targets.append(current)
+        try:
+            meta = self._evaluate(META_REFRESH_JS)
+        except Exception:  # noqa: BLE001
+            meta = ""
+        if isinstance(meta, str) and meta:
+            targets.append(self._absolute(meta))
+        return targets
 
     # -- scope hooks (§16.1) ---------------------------------------------
 
@@ -599,6 +700,8 @@ class PlaywrightBrowser:
             return str(
                 locator.evaluate(
                     "el => (el.closest('a') && el.closest('a').href) "
+                    "|| (el.form && el.form.action) "
+                    "|| (el.closest('form') && el.closest('form').action) "
                     "|| (el.getAttribute && el.getAttribute('href')) || ''"
                 )
                 or ""
@@ -639,6 +742,11 @@ class PlaywrightBrowser:
             return ActionResult(ok=False, hit_target_missed=True)
         if not node.accepts_text or row["disabled"]:
             return self._result(before, changed=0)
+        # Typing into a control is judged by that control's label, the same as a
+        # click on it (F-06).
+        refusal = self.safety.verdict(node.label, node.ref)
+        if refusal.refused:
+            return ActionResult(ok=False, refused=refusal.reason)
         previous = row["value"]
         self._drain_events()
         self._page.fill(f'[data-ref="{node_ref}"]', text, timeout=self.action_timeout_ms)
@@ -654,6 +762,13 @@ class PlaywrightBrowser:
         it had one to click. Typing goes where the focus already is, which is
         what a person at a keyboard would get too.
         """
+        if self.safety.dry_run:
+            return ActionResult(ok=False, refused="dry run: nothing is sent")
+        # The focused control is the only thing a keystroke can act on, so its
+        # label is judged before anything is typed (F-06).
+        refusal = self.safety.verdict(self.focused_label())
+        if refusal.refused:
+            return ActionResult(ok=False, refused=refusal.reason)
         before = self._snapshot()
         self._drain_events()
         self._page.keyboard.type(text)
@@ -761,7 +876,7 @@ class PlaywrightBrowser:
         gets (§3).
         """
         raw = self._evaluate(PAGE_JS)
-        path = self.current_url() or "/"
+        path = self.current_path() or "/"
         self._screen_id = path
         return RenderedScreen(
             screen_id=path,
@@ -783,7 +898,7 @@ class PlaywrightBrowser:
         )
 
     def _screen(self) -> Screen:
-        path = self.current_url()
+        path = self.current_path()
         if self.app is None:
             # No declared screens to match against. A synthetic screen named by
             # its URL is the honest description of where we are.
@@ -869,7 +984,7 @@ class PlaywrightBrowser:
         if self.app is None:
             raw = self._evaluate(PAGE_JS) or {}
             return {
-                "path": self.current_url(),
+                "path": self.current_path(),
                 "names": [
                     str((control or {}).get("name") or "")
                     for control in (raw.get("outline") or [])
@@ -1012,6 +1127,7 @@ HIT_TEST_JS = """
     'a,button,input,select,textarea,summary,label,option,[role]'
   );
   const label = aria || own || (interactive ? (el.textContent || '').trim() : '');
+  const form = el.form || el.closest('form');
   return {
     nothing: el === document.documentElement || el === document.body,
     in_viewport: x >= 0 && y >= 0
@@ -1019,10 +1135,42 @@ HIT_TEST_JS = """
     ref: closest ? closest.dataset.ref : null,
     tag: el.tagName.toLowerCase(),
     text: label.slice(0, 120),
-    href: anchor ? anchor.getAttribute('href') : null,
+    // A submit control's destination is its form's action, which is what the
+    // pre-click scope check has to see (F-02).
+    href: anchor ? anchor.getAttribute('href')
+                 : (form ? form.getAttribute('action') : null),
     role: el.getAttribute('role') || el.tagName.toLowerCase(),
     dismisses: !!(closest && closest.dataset.dismisses),
   };
+}
+"""
+
+
+# The focused control, for keyboard actions. `press`/`type` act on whatever has
+# focus, so this is the label the safety and scope checks must judge (F-06).
+FOCUSED_JS = """
+() => {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return '';
+  const aria = (el.getAttribute && el.getAttribute('aria-label') || '').trim();
+  const text = (el.textContent || '').trim();
+  const hint = (el.getAttribute
+    && (el.getAttribute('placeholder') || el.getAttribute('name')) || '').trim();
+  const href = el.closest && el.closest('a') ? el.closest('a').getAttribute('href') : null;
+  return ((aria || text || hint) + (href ? ' ' + href : '')).slice(0, 160);
+}
+"""
+
+
+# A pending meta refresh navigates without an action; read its target so the
+# landing check can see where the page is about to go (F-02).
+META_REFRESH_JS = """
+() => {
+  const node = document.querySelector('meta[http-equiv="refresh" i]');
+  if (!node) return '';
+  const content = node.getAttribute('content') || '';
+  const match = content.match(/url\\s*=\\s*['"]?([^'"]+)['"]?/i);
+  return match ? match[1].trim() : '';
 }
 """
 

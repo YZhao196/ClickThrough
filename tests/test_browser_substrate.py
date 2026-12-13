@@ -66,7 +66,9 @@ class TestCleanBaselineInARealBrowser(BrowserCase):
 
     def test_navigating_reaches_the_goal_screen(self) -> None:
         self.browser.click("h.settings")
-        self.assertEqual(self.browser.current_url(), self.app.screen("settings").route)
+        self.assertEqual(
+            self.browser.current_path(), self.app.screen("settings").route
+        )
         self.assertIn("s.2fa", self.visible())
 
 
@@ -174,7 +176,7 @@ class TestErrorScreenIsReal(BrowserCase):
         result = self.browser.click("r.submit")
         self.assertTrue(result.ok)
         self.assertEqual(
-            self.browser.current_url(), self.app.screen("error").route
+            self.browser.current_path(), self.app.screen("error").route
         )
         # The error screen fetches a failing endpoint on load; the next action
         # drains what the engine recorded.

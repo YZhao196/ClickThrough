@@ -36,7 +36,11 @@ class TheAppServesTheNewInterface(unittest.TestCase):
         cls.temporary.cleanup()
 
     def get(self, path: str) -> tuple[int, str, bytes]:
-        with urllib.request.urlopen(self.base + path) as response:
+        request = urllib.request.Request(
+            self.base + path,
+            headers={"X-ClickThrough-Token": self.server.auth_token},
+        )
+        with urllib.request.urlopen(request) as response:
             return response.status, response.headers.get_content_type(), response.read()
 
     def test_the_root_is_the_v12_document(self) -> None:
@@ -60,7 +64,11 @@ class TheAppServesTheNewInterface(unittest.TestCase):
         self.assertTrue(step["shot"].startswith("/artifact?ref="))
 
     def test_a_run_url_redirects_to_the_new_run_page(self) -> None:
-        with urllib.request.urlopen(self.base + "/run/demo") as response:
+        request = urllib.request.Request(
+            self.base + "/run/demo",
+            headers={"X-ClickThrough-Token": self.server.auth_token},
+        )
+        with urllib.request.urlopen(request) as response:
             self.assertTrue(response.geturl().endswith("/run.html?scenario=demo"))
             self.assertIn("ClickThrough", response.read().decode("utf-8"))
 
@@ -79,11 +87,17 @@ class TheAppServesTheNewInterface(unittest.TestCase):
     def test_the_replay_route_is_not_redirected_as_a_run_page(self) -> None:
         # The zip is available without a recording; the GIF is not. Both must
         # reach the replay handler rather than be swallowed by the run route.
-        with urllib.request.urlopen(self.base + "/run/demo/replay.zip") as response:
+        # They are store reads, so they present the launch token (R-02).
+        token = {"X-ClickThrough-Token": self.server.auth_token}
+        with urllib.request.urlopen(
+            urllib.request.Request(self.base + "/run/demo/replay.zip", headers=token)
+        ) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers.get_content_type(), "application/zip")
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(self.base + "/run/demo/replay.gif")
+            urllib.request.urlopen(
+                urllib.request.Request(self.base + "/run/demo/replay.gif", headers=token)
+            )
         self.assertEqual(caught.exception.code, 409)
 
     def test_the_new_run_page_is_served(self) -> None:
@@ -138,7 +152,10 @@ class TheAppServesTheNewInterface(unittest.TestCase):
             self.base + "/settings",
             data=data,
             method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-ClickThrough-Token": self.server.auth_token,
+            },
         )
         with urllib.request.urlopen(request) as response:
             self.assertIn("/settings.html?error=", response.geturl())
@@ -158,7 +175,11 @@ class TheAppServesTheNewInterface(unittest.TestCase):
             },
         )
         try:
-            with urllib.request.urlopen(self.base + "/update.json") as response:
+            request = urllib.request.Request(
+                self.base + "/update.json",
+                headers={"X-ClickThrough-Token": self.server.auth_token},
+            )
+            with urllib.request.urlopen(request) as response:
                 payload = json.loads(response.read())
         finally:
             updates._cache.update(previous)
@@ -190,7 +211,11 @@ class AnEmptyWorkspaceStillExplainsItself(unittest.TestCase):
         cls.temporary.cleanup()
 
     def test_the_data_script_is_empty_and_says_what_a_run_needs(self) -> None:
-        with urllib.request.urlopen(self.base + "/js/data.js") as response:
+        request = urllib.request.Request(
+            self.base + "/js/data.js",
+            headers={"X-ClickThrough-Token": self.server.auth_token},
+        )
+        with urllib.request.urlopen(request) as response:
             text = response.read().decode("utf-8")
         payload = json.loads(text.split("=", 1)[1].rsplit(";", 1)[0])
         self.assertEqual(payload["projects"], [])
@@ -209,7 +234,11 @@ class TheLegacyInterfaceStillExists(unittest.TestCase):
             thread.start()
             try:
                 base = f"http://127.0.0.1:{server.server_address[1]}"
-                with urllib.request.urlopen(base + "/") as response:
+                request = urllib.request.Request(
+                    base + "/",
+                    headers={"X-ClickThrough-Token": server.auth_token},
+                )
+                with urllib.request.urlopen(request) as response:
                     document = response.read().decode("utf-8")
                 self.assertIn("Every application you have run against", document)
             finally:

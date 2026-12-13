@@ -82,6 +82,10 @@ let backend = null;
 let window = null;
 let backendOutput = [];
 let readyUrl = null;
+// The per-launch credential the backend prints after READY (F-01). It is used
+// once, to authorise the first navigation; the backend then sets a same-site
+// cookie that every later request carries.
+let readyToken = null;
 
 function argValue(flag) {
   const index = process.argv.indexOf(flag);
@@ -218,7 +222,11 @@ function startBackend() {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve({ child, url: line.slice(READY_PREFIX.length).trim() });
+        // `READY <url> <token>`: the URL is the first whitespace-delimited
+        // field, the token the rest. The token is the launch credential.
+        const rest = line.slice(READY_PREFIX.length).trim();
+        const [url, token] = rest.split(/\s+/, 2);
+        resolve({ child, url, token: token || null });
       });
 
     toLines(child.stdout);
@@ -340,7 +348,14 @@ function buildMenu() {
 }
 
 function navigate(route) {
-  if (window && readyUrl) window.loadURL(readyUrl.replace(/\/$/, '') + route);
+  if (!window || !readyUrl) return;
+  const base = readyUrl.replace(/\/$/, '') + route;
+  if (readyToken) {
+    const sep = base.includes('?') ? '&' : '?';
+    window.loadURL(`${base}${sep}token=${encodeURIComponent(readyToken)}`);
+    return;
+  }
+  window.loadURL(base);
 }
 
 function loopbackOrigin(url) {
@@ -413,7 +428,12 @@ function createWindow() {
     window = null;
   });
 
-  return window.loadURL(readyUrl);
+  // The first navigation carries the launch token so the backend sets its
+  // same-site cookie; every later navigation is same-origin and carries it.
+  const first = readyToken
+    ? `${readyUrl}${readyUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(readyToken)}`
+    : readyUrl;
+  return window.loadURL(first);
 }
 
 // Electron on Windows is a GUI-subsystem binary: it has no console attached, so
@@ -523,6 +543,7 @@ app.whenReady().then(async () => {
     const started = await startBackend();
     backend = started.child;
     readyUrl = started.url;
+    readyToken = started.token;
   } catch (error) {
     showFailure(error.message);
     return;

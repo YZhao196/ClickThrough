@@ -65,7 +65,10 @@ class TheServerRefusesOtherOrigins(unittest.TestCase):
             connection.close()
 
     def post(self, origin: str | None = None, referer: str | None = None) -> int:
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "X-ClickThrough-Token": self.server.auth_token,
+        }
         if origin is not None:
             headers["Origin"] = origin
         if referer is not None:
@@ -104,7 +107,10 @@ class TheServerRefusesOtherOrigins(unittest.TestCase):
         status, _, _ = self.request(
             "POST",
             "/label",
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "X-ClickThrough-Token": self.server.auth_token,
+            },
             body=b"{}" + b" " * (64 * 1024 + 1),
         )
         self.assertEqual(status, 413)

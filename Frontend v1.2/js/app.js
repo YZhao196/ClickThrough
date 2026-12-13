@@ -1328,7 +1328,13 @@
         "."
     );
     var link = el("a", "btn solid sm", "Download update");
-    link.href = info.url || "https://github.com/YZhao196/ClickThrough/releases";
+    // Only an https target is followed; anything else falls back to the fixed
+    // releases page, so a malicious manifest cannot make this link a
+    // `javascript:` URL (F-08).
+    link.href =
+      info.url && /^https:\/\//i.test(info.url)
+        ? info.url
+        : "https://github.com/YZhao196/ClickThrough/releases";
     link.target = "_blank";
     link.rel = "noreferrer";
     var dismiss = el("button", "icon-btn");

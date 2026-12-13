@@ -29,26 +29,40 @@ calibration store refits from (§7), which is the reason the review UI is not
 optional. The live view is read-only and polls ``/watch.json``; the poll stops
 when the run finishes.
 
-**Security note.** This is a local tool. It has no authentication, no accounts,
-and no authorisation: any client that can reach the port can read every trace in
-the store and write labels. It is therefore bound to ``127.0.0.1`` only and must
-not be bound to a public interface. Three guards matter because one route starts
-a process: ``/new`` runs a shell command, so it is POST-only and never reads that
-command from a query string; ``/artifact`` refuses path traversal because
-store-relative refs are served straight from disk; and every request must carry
-this server's own ``Host``, with state-changing requests same-origin, so a page
-on another site cannot use the browser as a confused deputy or rebind a name to
-the loopback address.
+**Security note.** This is a local tool with a single user and no accounts. It
+is bound to ``127.0.0.1`` only and must not be bound to a public interface. Three
+guards matter because one route starts a process:
+
+- **A per-launch token.** The server generates an unguessable token at start-up
+  and prints it with the ``READY`` line. Every state-changing request and every
+  data/artifact route must present it (``X-ClickThrough-Token`` header or the
+  same-site ``ct_token`` cookie the server sets when a page is first opened with
+  ``?token=``). A request with no token is refused, which closes the classic
+  loopback problem: "bound to 127.0.0.1" is not a user boundary, so any local
+  process could otherwise drive the launcher or redirect the model key.
+- **POST-only state changes.** ``/new`` runs a shell command, so it is POST-only
+  and never reads that command from a query string. ``/settings`` (the key and
+  base URL, N-02) and the labelling routes are POST-only for the same reason.
+- **Same-origin and path checks.** Every request must carry this server's own
+  ``Host`` and every state-changing request a same-origin ``Origin``/``Referer``;
+  ``/artifact`` and ``/report`` refuse path traversal and serve only passive
+  content. The token is the primary gate; the origin checks remain as
+  defence-in-depth (N-01/N-02 are covered because the token binds them).
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import mimetypes
 import os
 import re
+import secrets
+import threading
+import time
 import urllib.parse
 import webbrowser
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -100,16 +114,20 @@ ALLOWED_VERDICTS = ("confirmed", "dismissed")
 # request body could exhaust memory here.
 MAX_FORM_BYTES = 64 * 1024
 
-# Inline style and script are allowed because the legacy pages use both; the
-# origins are not, which is what stops a trace from loading an attacker's asset.
+# Inline **style** is allowed because the rendered pages use `style="…"`
+# attributes, which a hash cannot cover. Inline **script** is not: every
+# server-rendered `<script>` is stamped with this response's nonce, so
+# `'unsafe-inline'` is gone from script-src (F-05). The legacy inline bootstrap
+# and the generated report scripts still run because the nonce matches; nothing
+# that arrives from a trace store can, which is the point.
 # frame-ancestors is the CSP half of X-Frame-Options.
-SECURITY_CSP = (
+_CSP_TEMPLATE = (
     "default-src 'self'; "
     "img-src 'self' data:; "
     "media-src 'self'; "
     "font-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'nonce-{nonce}'; "
     "connect-src 'self'; "
     "frame-ancestors 'none'; "
     "base-uri 'none'; "
@@ -119,6 +137,60 @@ SECURITY_CSP = (
 # costs one browser's worth of memory while it runs, so the ceiling here is a
 # sanity bound rather than a recommendation.
 MAX_AGENTS = 64
+
+# The header a command-line or Electron client can use instead of the cookie.
+TOKEN_HEADER = "X-ClickThrough-Token"
+TOKEN_COOKIE = "ct_token"
+
+# Routes that read the store, render a large page, or read whole files. They are
+# gated on the token (F-03/F-05 delivery) and also rate-limited, because a
+# browser left polling them is cheap to start and expensive to serve (N-04).
+API_PREFIXES = (
+    "/report",
+    "/data.json",
+    "/analysis.md",
+    "/artifact",
+    "/watch.json",
+    "/js/data.js",
+    "/update.json",
+)
+
+# A replay bundle carries the complete trace evidence — steps, screenshots and
+# the recording — so both forms are store reads in every interface (R-02).
+REPLAY_SCREENS = ("replay.zip", "replay.gif")
+
+# A generous ceiling: the v1.2 page polls /js/data.js every couple of seconds,
+# so this rides over normal use while bounding a client that spins.
+EXPENSIVE_LIMIT = 120
+EXPENSIVE_WINDOW = 10.0
+
+# The access log is a copy of the request line, and the first navigation carries
+# the launch token as ``?token=``. Strip the value so the only credential is not
+# written to stdout (R-04) while the request itself is still logged.
+_TOKEN_IN_LOG = re.compile(r"([?&]token=)[^&\s]*", re.IGNORECASE)
+
+# An operator can pin the launch commands the form may run (F-01 "allowlist if
+# practical"). When set — newline- or ``;;``-separated, matched as a substring or
+# a regular expression — a `start` command must match one entry. Unset leaves the
+# single-user behaviour: any command, now only reachable with the launch token.
+ENV_START_ALLOWLIST = "CLICKTHROUGH_START_ALLOWLIST"
+
+# The only artifact types served inline. Anything else — HTML, SVG, XML, a
+# script — is sent as a download, so a crafted trace store cannot execute in
+# the review origin (F-05). `image/svg+xml` is deliberately absent: an SVG can
+# carry script.
+SAFE_ARTIFACT_TYPES = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "video/webm",
+        "video/mp4",
+        "text/plain",
+        "application/json",
+    }
+)
 
 
 def _csv(value: str) -> list[str]:
@@ -130,13 +202,54 @@ def _csv(value: str) -> list[str]:
     ]
 
 
+def _start_command_allowed(command: str) -> bool:
+    """Whether a launcher start command matches the operator's allowlist.
+
+    Unset means no allowlist (the historical single-user default); set means a
+    command must be a substring of, or match the regular expression of, one
+    entry. The token is the real gate (F-01); this is the "if practical"
+    narrow-the-blast-radius option for a shared host.
+    """
+    raw = os.environ.get(ENV_START_ALLOWLIST, "").strip()
+    if not raw:
+        return True
+    entries = [e.strip() for e in re.split(r"\n|;;", raw) if e.strip()]
+    if not entries:
+        return True
+    target = command.strip()
+    for entry in entries:
+        if entry in target:
+            return True
+        try:
+            if re.search(entry, target):
+                return True
+        except re.error:
+            continue
+    return False
+
+
 class _ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, handler, store: TraceStore, default_scenario, frontend: str = "v1"):
+    def __init__(
+        self,
+        address,
+        handler,
+        store: TraceStore,
+        default_scenario,
+        frontend: str = "v1",
+        token: str | None = None,
+    ):
         self.store = store
         self.default_scenario = default_scenario
+        # The per-launch credential (F-01). Generated when not supplied so a
+        # test can pin one; `serve()` always generates and prints it.
+        self.auth_token = token or secrets.token_urlsafe(24)
+        # A sliding window over the gated GET routes (N-04). Guarded because a
+        # threaded server serves concurrent requests.
+        self._expensive_lock = threading.Lock()
+        self._expensive_times: deque[float] = deque()
         # ``v1`` is the server-rendered interface the tests exercise. The CLI and
         # the desktop shell ask for ``v1.2``, the Programs · Desktop interface in
         # ``Frontend v1.2``; the legacy implementation stays in ``Frontend v1``.
@@ -154,12 +267,48 @@ class _ReviewServer(ThreadingHTTPServer):
         self.findings_index: dict[str, str] = {}
         super().__init__(address, handler)
 
+    def allow_expensive(self) -> bool:
+        """Whether one of the store-reading routes may run right now (N-04)."""
+        now = time.monotonic()
+        cutoff = now - EXPENSIVE_WINDOW
+        with self._expensive_lock:
+            while self._expensive_times and self._expensive_times[0] < cutoff:
+                self._expensive_times.popleft()
+            if len(self._expensive_times) >= EXPENSIVE_LIMIT:
+                return False
+            self._expensive_times.append(now)
+            return True
+
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = f"AgenticUXTester/{__version__}"
     protocol_version = "HTTP/1.1"
 
     # -- request guards ---------------------------------------------------
+
+    def _discard_body(self) -> None:
+        """Read and drop a refused request's body before closing.
+
+        A refused POST that leaves its body unread makes the socket close with
+        data still queued, which on Windows sends a reset and can discard the
+        error response the client was supposed to read. Bounded so a huge
+        declared length is not read whole.
+        """
+        if self.command not in ("POST", "PUT", "PATCH", "DELETE"):
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        remaining = min(max(length, 0), MAX_FORM_BYTES)
+        while remaining > 0:
+            try:
+                chunk = self.rfile.read(min(remaining, 65536))
+            except OSError:
+                return
+            if not chunk:
+                return
+            remaining -= len(chunk)
 
     def _request_allowed(self) -> bool:
         """Refuse a request that did not come from this server's own origin.
@@ -175,6 +324,7 @@ class _Handler(BaseHTTPRequestHandler):
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         host = (self.headers.get("Host") or "").strip().lower()
         if host not in hosts:
+            self._discard_body()
             self.close_connection = True
             self._json(
                 HTTPStatus.MISDIRECTED_REQUEST,
@@ -187,6 +337,7 @@ class _Handler(BaseHTTPRequestHandler):
         origin = (self.headers.get("Origin") or "").strip()
         if origin:
             if origin.rstrip("/").lower() not in allowed:
+                self._discard_body()
                 self.close_connection = True
                 self._json(
                     HTTPStatus.FORBIDDEN,
@@ -198,6 +349,7 @@ class _Handler(BaseHTTPRequestHandler):
         if referer:
             parts = urllib.parse.urlsplit(referer)
             if f"{parts.scheme}://{parts.netloc}".lower() not in allowed:
+                self._discard_body()
                 self.close_connection = True
                 self._json(
                     HTTPStatus.FORBIDDEN,
@@ -206,6 +358,113 @@ class _Handler(BaseHTTPRequestHandler):
                 return False
         return True
 
+    # -- token (F-01) -----------------------------------------------------
+
+    def _csp_nonce(self) -> str:
+        """This response's CSP nonce, generated once and reused."""
+        nonce = getattr(self, "_nonce_value", None)
+        if nonce is None:
+            nonce = secrets.token_urlsafe(16)
+            self._nonce_value = nonce
+        return nonce
+
+    def _cookie_token(self) -> str:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == TOKEN_COOKIE:
+                return value
+        return ""
+
+    def _presented_token(self) -> tuple[str, str]:
+        """The token a request carries, and where it came from.
+
+        Header first (a command-line or Electron client), then the query string
+        (the one-time entry that sets the cookie), then the cookie the server
+        issued to the browser after that entry.
+        """
+        header = (self.headers.get(TOKEN_HEADER) or "").strip()
+        if header:
+            return header, "header"
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        values = query.get("token")
+        if values and values[0]:
+            return values[0], "query"
+        cookie = self._cookie_token()
+        if cookie:
+            return cookie, "cookie"
+        return "", ""
+
+    def _accept_token(self) -> bool:
+        """Whether this request presents the launch token.
+
+        A valid token in the query string is also recorded so the browser gets a
+        same-site, HttpOnly cookie: the first navigation opened with ``?token=``
+        then authorises every asset and form post that follows, with no change to
+        the page scripts. ``hmac.compare_digest`` avoids a timing oracle.
+        """
+        token, source = self._presented_token()
+        valid = bool(token) and hmac.compare_digest(token, self.server.auth_token)
+        if valid and source == "query" and self._cookie_token() != self.server.auth_token:
+            self._issue_token_cookie = True
+        return valid
+
+    def _require_token(self) -> bool:
+        """Refuse a gated request that did not present the token."""
+        if self._accept_token():
+            return True
+        self._discard_body()
+        self.close_connection = True
+        self._json(
+            HTTPStatus.UNAUTHORIZED,
+            {"error": "a launch token is required; open the URL printed with READY"},
+        )
+        return False
+
+    def _gated_get(self, path: str) -> bool:
+        """Whether this GET reads the store or serves a data artifact.
+
+        Beyond the data/artifact prefixes, every ``/run/...`` path reads the
+        store: the legacy screens render a trace, the v1.2 redirect resolves the
+        run id against it, and ``replay.zip``/``replay.gif`` carry the whole
+        evidence bundle (R-02). Gating the whole prefix closes the replay gap in
+        the default interface and the legacy run pages in one place.
+        """
+        if any(
+            path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?")
+            for prefix in API_PREFIXES
+        ):
+            return True
+        return path == "/run" or path.startswith("/run/")
+
+    def _gated_v1_page(self, path: str) -> bool:
+        """Whether a legacy v1 page renders store or configuration data (R-01).
+
+        With ``--frontend v1`` these pages are built server-side from the store
+        or the model configuration, so they are data routes just as much as
+        ``/data.json``. The v1.2 interface serves static shells for the same
+        addresses (and fetches its data through the gated routes), so this only
+        applies when the legacy frontend is selected.
+        """
+        if self.server.frontend != "v1":
+            return False
+        if path in (
+            "/",
+            "/runs",
+            "/new",
+            "/welcome",
+            "/calibration",
+            "/settings",
+            "/setup",
+            "/watch",
+        ):
+            return True
+        return (
+            path.startswith("/settings/")
+            or path.startswith("/project/")
+            or path.startswith("/bundle/")
+        )
+
     def end_headers(self) -> None:  # noqa: N802 (http.server API)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -213,17 +472,49 @@ class _Handler(BaseHTTPRequestHandler):
         # form posts, which the CSRF guard rightly refuses. ``same-origin``
         # still sends nothing to other sites.
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", SECURITY_CSP)
+        self.send_header(
+            "Content-Security-Policy",
+            _CSP_TEMPLATE.format(nonce=self._csp_nonce()),
+        )
+        if getattr(self, "_issue_token_cookie", False):
+            self.send_header(
+                "Set-Cookie",
+                f"{TOKEN_COOKIE}={self.server.auth_token}; Path=/; HttpOnly; SameSite=Strict",
+            )
         super().end_headers()
 
     # -- verbs ------------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 (http.server API)
+        # A keep-alive connection serves several requests on one handler, so the
+        # per-response nonce and cookie flag are reset at the start of each.
+        self._nonce_value = None
+        self._issue_token_cookie = False
         if not self._request_allowed():
             return
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         path = parsed.path.rstrip("/") or "/"
+
+        if self._gated_get(path) or self._gated_v1_page(path):
+            # Data, artifact, replay and legacy store-rendering routes need the
+            # launch token, and are rate limited so a hostile page cannot burn
+            # CPU on store walks (N-04, R-01, R-02). The first navigation's
+            # ``?token=`` is accepted here too, so it still bootstraps the
+            # cookie every later request carries.
+            if not self._require_token():
+                return
+            if not self.server.allow_expensive():
+                self.close_connection = True
+                self._json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {"error": "too many requests; slow down"},
+                )
+                return
+        else:
+            # A normal page GET still honours a ``?token=`` so the very first
+            # navigation sets the cookie the gated routes then accept.
+            self._accept_token()
 
         if self.server.frontend == "v1.2" and self._v12(path, query):
             return
@@ -280,7 +571,7 @@ class _Handler(BaseHTTPRequestHandler):
             parts = path[len("/run/") :].split("/")
             target = urllib.parse.unquote(parts[0])
             screen = urllib.parse.unquote(parts[1]) if len(parts) > 1 and parts[1] else "overview"
-            if screen in ("replay.zip", "replay.gif"):
+            if screen in REPLAY_SCREENS:
                 self._replay(target, screen)
                 return
             if screen not in SCREEN_SECTIONS:
@@ -321,7 +612,14 @@ class _Handler(BaseHTTPRequestHandler):
         self._error_page(HTTPStatus.NOT_FOUND, "No such route", f"Nothing is served at {path!r}.")
 
     def do_POST(self) -> None:  # noqa: N802 (http.server API)
+        self._nonce_value = None
+        self._issue_token_cookie = False
         if not self._request_allowed():
+            return
+        # Every state change — the launcher, the settings/key write (N-01/N-02),
+        # labels, bundles — is bound to the launch token. A local process or a
+        # rebound page with no token cannot reach any of them.
+        if not self._require_token():
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -348,9 +646,17 @@ class _Handler(BaseHTTPRequestHandler):
     # -- routes -----------------------------------------------------------
 
     def _scenario_arg(self, query: dict[str, list[str]]) -> str | None:
+        """The scenario a report route names, validated before it is joined.
+
+        The value arrives from the query string, so ``..``, a separator, or a
+        drive-absolute path is refused here as well as in the store and the
+        application layer (F-03). An invalid id is treated as "no scenario",
+        which the callers answer with a 400 rather than a file read.
+        """
         values = query.get("scenario")
         if values and values[0]:
-            return values[0]
+            candidate = values[0]
+            return candidate if _is_simple_name(candidate) else None
         return self.server.default_scenario
 
     def _analysis(self, query: dict[str, list[str]]) -> None:
@@ -685,7 +991,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             target = (root / normalised).resolve()
-        except OSError:
+        except (OSError, ValueError):
             self._error_page(HTTPStatus.NOT_FOUND, "Not found", relative)
             return
         if (target != root and root not in target.parents) or not target.is_file():
@@ -955,6 +1261,11 @@ class _Handler(BaseHTTPRequestHandler):
         }
 
         error = self._validate(folder, goal, start)
+        if not error and start and not _start_command_allowed(start):
+            error = (
+                "That start command is not on this server's allowlist "
+                f"({ENV_START_ALLOWLIST}). Nothing was started."
+            )
         if not error and run_type == "adversarial":
             # Refused here rather than in the run, for the same reason the key
             # is: a launch that fails after the application is up reads as the
@@ -1235,8 +1546,15 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         data = target.read_bytes()
-        content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-        if content_type.startswith("text/") or content_type in ("application/json", "application/xml"):
+        guessed = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        # Only passive types are served inline. Everything else — HTML, SVG,
+        # XML, a script — is delivered as an opaque attachment so a crafted
+        # trace store cannot execute in the review origin (F-05).
+        inline = guessed in SAFE_ARTIFACT_TYPES
+        content_type = guessed if inline else "application/octet-stream"
+        if inline and (
+            content_type.startswith("text/") or content_type == "application/json"
+        ):
             content_type += "; charset=utf-8"
 
         total = len(data)
@@ -1266,6 +1584,11 @@ class _Handler(BaseHTTPRequestHandler):
         chunk = data[start : end + 1]
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if not inline:
+            self.send_header(
+                "Content-Disposition",
+                'attachment; filename="' + Path(target).name.replace('"', "") + '"',
+            )
         self.send_header("Content-Length", str(len(chunk)))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-store")
@@ -1294,7 +1617,9 @@ class _Handler(BaseHTTPRequestHandler):
         root = self.server.store.root.resolve()
         try:
             target = (root / normalised).resolve()
-        except OSError:
+        except (OSError, ValueError):
+            # A ref carrying a decoded NUL raises ValueError, not OSError; treat
+            # it as a refused path rather than a crashed handler (R-03 class).
             return None
         if target != root and root not in target.parents:
             return None
@@ -1316,6 +1641,16 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _html(self, status: HTTPStatus, document: str) -> None:
+        # Stamp every server-rendered <script> with this response's nonce so the
+        # page keeps working after `'unsafe-inline'` was removed from script-src
+        # (F-05). The document is ours; the trace data inside it is still data.
+        nonce = self._csp_nonce()
+        document = re.sub(
+            r"<script(?![^>]*\bnonce=)",
+            f'<script nonce="{nonce}"',
+            document,
+            flags=re.IGNORECASE,
+        )
         body = document.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1363,8 +1698,11 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        # A quiet, single-line access log is useful for a local tool.
-        print(f"{self.address_string()} - {fmt % args}")
+        # A quiet, single-line access log is useful for a local tool. The first
+        # navigation carries the launch token as ``?token=``, so the value is
+        # redacted before it reaches stdout — the request is still logged (R-04).
+        line = _TOKEN_IN_LOG.sub(r"\1[redacted]", fmt % args)
+        print(f"{self.address_string()} - {line}")
 
 
 def frontend_dir() -> Path:
@@ -1380,9 +1718,16 @@ def make_server(
     scenario_id: str | None = None,
     port: int = 8765,
     frontend: str = "v1",
+    token: str | None = None,
 ) -> _ReviewServer:
-    """Build the server without starting it. ``port=0`` picks a free port."""
-    return _ReviewServer(("127.0.0.1", port), _Handler, store, scenario_id, frontend)
+    """Build the server without starting it. ``port=0`` picks a free port.
+
+    ``token`` pins the launch token; leaving it out generates a fresh random
+    one, which every caller of ``serve()`` uses.
+    """
+    return _ReviewServer(
+        ("127.0.0.1", port), _Handler, store, scenario_id, frontend, token
+    )
 
 
 def serve(
@@ -1391,12 +1736,15 @@ def serve(
     port: int = 8765,
     open_browser: bool = False,
     frontend: str = "v1.2",
+    token: str | None = None,
 ) -> None:
     """Serve the review UI in the foreground until interrupted.
 
     Blocking by design: the CLI calls it in the foreground. Bound to 127.0.0.1
-    only — this review tool has no authentication and must never be exposed on a
-    public interface.
+    only, and gated by a per-launch token (F-01): the token is printed with the
+    ``READY`` line and embedded in the workspace URL, so the browser gets a
+    same-site cookie on its first navigation and a command-line client can send
+    ``X-ClickThrough-Token``.
 
     ``port=0`` lets the operating system choose a free one, and the ready line
     below is what tells a launcher where it landed. The desktop shell relies on
@@ -1406,11 +1754,16 @@ def serve(
     if frontend == "v1.2" and not frontend_dir().is_dir():
         print(f"Frontend v1.2 not found at {frontend_dir()}; serving the v1 interface.")
         frontend = "v1"
-    httpd = make_server(store, scenario_id, port, frontend=frontend)
+    httpd = make_server(store, scenario_id, port, frontend=frontend, token=token)
     host, bound_port = httpd.server_address[0], httpd.server_address[1]
+    token = httpd.auth_token
     url = f"http://{host}:{bound_port}/"
-    print(f"ClickThrough workspace: {url}")
-    print("Local tool, no authentication. Bound to 127.0.0.1 only; do not expose it publicly.")
+    entry = f"{url}?token={urllib.parse.quote(token, safe='')}"
+    print(f"ClickThrough workspace: {entry}")
+    print(
+        "Local tool. Bound to 127.0.0.1 only, and gated by a per-launch token; "
+        "do not expose it publicly."
+    )
     if frontend == "v1.2":
         print("Interface: v1.2 (Frontend v1.2) · /run/<id> opens the new run page")
     else:
@@ -1421,12 +1774,14 @@ def serve(
     # Machine-readable, and last of the banner so a launcher can stop reading
     # once it sees it. Flushed because a piped stdout buffers by default, and a
     # launcher waiting on a line that is sitting in a buffer waits forever.
-    print(f"READY {url}", flush=True)
+    # The token follows the URL so the desktop shell can authorise its first
+    # navigation; it is the same credential `?token=` carries.
+    print(f"READY {url} {token}", flush=True)
     if scenario_id:
         print(f"Opening on: {scenario_id}")
     if open_browser:
         try:
-            webbrowser.open(url)
+            webbrowser.open(entry)
         except Exception:  # noqa: BLE001 — a missing browser must not stop the server
             pass
     try:

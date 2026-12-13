@@ -50,9 +50,10 @@ _URL_RE = re.compile(
 LOOPBACK = "127.0.0.1"
 _LOG_TAIL = 200
 
-# Ports a static-only folder is served on when no command is given. Chosen to
-# avoid the usual dev-server defaults so that a real app's own server is never
-# shadowed by the fallback.
+# Legacy: the fixed ports the static fallback used to try. Kept only so an old
+# caller importing it does not break; the fallback now takes an ephemeral port,
+# which removes the predictable-port surface a DNS-rebinding page could target
+# (F-04).
 STATIC_PREFERRED_PORTS = (8123, 8124, 8125)
 
 
@@ -380,34 +381,80 @@ def _launch_static(spec: LaunchSpec) -> AppTarget:
     Not a substitute for a real server — a static folder cannot exercise a
     backend — but it means a folder of built HTML can be pointed at with no
     setup at all, which is the difference between trying the tool and not.
+
+    Four limits, because this listener exposes a whole folder (F-04): it takes an
+    **ephemeral** port rather than a predictable 8123–8125; it refuses a request
+    whose ``Host`` is not this server's own loopback address, which defeats DNS
+    rebinding; it disables directory listings; and it refuses any path that
+    resolves, through a symlink or ``..``, outside the chosen folder.
     """
+    import functools
     import http.server
     import socketserver
-    import functools
+
+    folder = Path(spec.folder).resolve() if spec.folder is not None else None
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args) -> None:
             return  # the trace is the record; a request log is not one
 
-    handler = functools.partial(Quiet, directory=str(spec.folder))
+        def _host_ok(self) -> bool:
+            port = self.server.server_address[1]
+            allowed = {
+                f"127.0.0.1:{port}",
+                f"localhost:{port}",
+                f"[::1]:{port}",
+            }
+            return (self.headers.get("Host") or "").strip().lower() in allowed
 
-    last: Exception | None = None
-    for port in STATIC_PREFERRED_PORTS:
-        try:
-            httpd = socketserver.TCPServer((LOOPBACK, port), handler)
-        except OSError as exc:
-            last = exc
-            continue
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-        target = AppTarget(spec, f"http://{LOOPBACK}:{port}", None)
-        target._httpd = httpd  # type: ignore[attr-defined]
-        target._owns_static = True  # type: ignore[attr-defined]
-        return target.wait_ready()
-    raise LaunchError(
-        f"no free port in {STATIC_PREFERRED_PORTS} to serve {spec.folder} "
-        f"({last}). Pass --start to run the application's own server."
-    )
+        def do_GET(self) -> None:  # noqa: N802 (http.server API)
+            if not self._host_ok():
+                self.send_error(421, "unexpected Host header")
+                return
+            super().do_GET()
+
+        def do_HEAD(self) -> None:  # noqa: N802 (http.server API)
+            if not self._host_ok():
+                self.send_error(421, "unexpected Host header")
+                return
+            super().do_HEAD()
+
+        def list_directory(self, path):  # noqa: A003 (http.server API)
+            # No listing: a folder is served for the page it holds, not to be
+            # browsed. Returning None makes `send_head` answer 404.
+            self.send_error(403, "Directory listing disabled")
+            return None
+
+        def translate_path(self, path):  # noqa: N802 (http.server API)
+            raw = super().translate_path(path)
+            if folder is None:
+                return raw
+            try:
+                target = Path(raw).resolve()
+            except (OSError, ValueError):
+                # A decoded ``%00`` raises ValueError ("embedded null
+                # character"), not OSError; refuse it rather than letting the
+                # traceback abort the handler thread (R-03).
+                return str(folder / "__forbidden__")
+            if target != folder and folder not in target.parents:
+                return str(folder / "__forbidden__")
+            return raw
+
+    handler = functools.partial(Quiet, directory=str(spec.folder))
+    try:
+        httpd = socketserver.TCPServer((LOOPBACK, 0), handler)
+    except OSError as exc:
+        raise LaunchError(
+            f"could not serve {spec.folder} on an ephemeral loopback port "
+            f"({exc}). Pass --start to run the application's own server."
+        ) from exc
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_address[1]
+    target = AppTarget(spec, f"http://{LOOPBACK}:{port}", None)
+    target._httpd = httpd  # type: ignore[attr-defined]
+    target._owns_static = True  # type: ignore[attr-defined]
+    return target.wait_ready()
 
 
 def stop_static(target: AppTarget) -> None:

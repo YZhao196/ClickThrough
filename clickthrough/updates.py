@@ -44,6 +44,30 @@ def _version(text: str) -> tuple[int, int, int]:
     return (numbers[0], numbers[1], numbers[2])
 
 
+def _safe_update_url(url: Any) -> str:
+    """The update target, or the fixed releases page when it is not https (F-08).
+
+    The URL comes from a manifest or a GitHub response and is put straight into
+    a link the interface renders. ``javascript:``, ``data:`` or a plain ``http``
+    target is refused and replaced with the releases page, so a malicious
+    manifest cannot make the "download update" link execute script in the review
+    origin. GitHub is the preferred host by construction (the default and the
+    API path both resolve there).
+    """
+    from urllib.parse import urlsplit
+
+    text = str(url or "").strip()
+    if not text:
+        return RELEASES_URL
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return RELEASES_URL
+    if parts.scheme.lower() != "https" or not parts.netloc:
+        return RELEASES_URL
+    return text
+
+
 def _fetch_json(url: str) -> Any:
     request = urllib.request.Request(
         url,
@@ -67,7 +91,7 @@ def _latest() -> dict[str, str] | None:
         if isinstance(data, dict) and (data.get("latest") or data.get("tag")):
             return {
                 "tag": str(data.get("latest") or data.get("tag")),
-                "url": str(data.get("url") or RELEASES_URL),
+                "url": _safe_update_url(data.get("url") or RELEASES_URL),
             }
         return None
 
@@ -84,7 +108,7 @@ def _latest() -> dict[str, str] | None:
             if str(asset.get("name") or "").lower().endswith(".exe"):
                 url = str(asset.get("browser_download_url") or url)
                 break
-        return {"tag": tag, "url": url}
+        return {"tag": tag, "url": _safe_update_url(url)}
 
     try:
         tags = _fetch_json(API + "/tags?per_page=100")
@@ -143,7 +167,7 @@ def status(*, now: float | None = None, fetch=None) -> dict[str, Any]:
                 "latest": name.lstrip("vV"),
                 "name": name,
                 "available": _version(name) > _version(__version__),
-                "url": str(latest.get("url") or RELEASES_URL),
+                "url": _safe_update_url(latest.get("url") or RELEASES_URL),
             }
         )
     _cache.update(at=moment, payload=payload)

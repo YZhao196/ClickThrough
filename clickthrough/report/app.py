@@ -388,10 +388,17 @@ def _resolve_app_and_scenario(store: TraceStore, scenario_id: str) -> tuple[Any,
     unmodelled rather than refused: the run happened, its trace is real, and a
     missing route table is a smaller loss than a page that will not open.
     """
+    from .live import _is_simple_name
+
     registry = defect_scenarios()
     if scenario_id in registry:
         scenario = registry[scenario_id]
     else:
+        # The id can come straight from a report query string, so it is checked
+        # before it is joined onto the store (F-03). ``store.load_scenario``
+        # repeats the check; this keeps a bad id a 404 rather than a traceback.
+        if not _is_simple_name(scenario_id):
+            raise RunNotFound(scenario_id)
         path = store.root / "scenarios" / f"{scenario_id}.json"
         if not path.exists():
             raise RunNotFound(scenario_id)

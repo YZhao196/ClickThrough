@@ -19,7 +19,22 @@ to assume otherwise.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+
+def _fenced_text(text: str, info: str = "text") -> list[str]:
+    """Wrap untrusted text in a fence it cannot close.
+
+    Application screen text is attacker-controlled. A plain ``` fence lets a
+    page that renders ```` ``` ```` end the block and have the rest read as
+    instructions by the coding agent the document is pasted into (N-05). The
+    fence here is always longer than the longest backtick run in the text, so no
+    line of the text can terminate it.
+    """
+    longest = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence + info, text, fence]
 
 # How much of a screen to quote. Enough that an agent can tell what was on it,
 # and not so much that one long page fills the whole document.
@@ -210,7 +225,7 @@ def analysis(
         if screen:
             excerpt = screen[:SCREEN_EXCERPT]
             ellipsis = "…" if len(screen) > SCREEN_EXCERPT else ""
-            lines += ["", "```text", excerpt + ellipsis, "```"]
+            lines += [""] + _fenced_text(excerpt + ellipsis)
         elif ref:
             lines.append(f"- The screen it was shown is recorded at `{ref}`.")
         lines.append("")

@@ -15,10 +15,31 @@ application did not fail (§2.2).
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..scope import ScopeGuard, ScopeViolation, control_from_events
 from ..schema import ScopeDecision
 from .browser import ActionResult, BrowserSession
+
+
+def _allowed_destination(scope: Any, url: str) -> bool:
+    """Whether a URL is inside ``scope`` by scheme **and** host (F-02).
+
+    A relative route has no scheme and is a page on the target we are already
+    on; an absolute URL must be http(s) and its host inside the allowed set. A
+    ``javascript:``, ``data:`` or ``file:`` destination is refused outright.
+    """
+    value = (url or "").strip()
+    if not value:
+        return True
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    scheme = (parts.scheme or "").lower()
+    if scheme and scheme not in ("http", "https"):
+        return False
+    return bool(scope.allows_host(value))
 
 
 class ScopedBrowser:
@@ -33,10 +54,21 @@ class ScopedBrowser:
         self.inner = inner
         self.guard = guard
         guard.validate()
+        # Install the wire-level interceptor before the session starts: an
+        # out-of-scope request is aborted and recorded, not merely noticed after
+        # the fact (F-02). Substrates without routing (the simulated page model)
+        # simply have no setter and are guarded at the action layer instead.
+        install = getattr(inner, "set_request_guard", None)
+        if callable(install):
+            install(lambda url: _allowed_destination(self.guard.scope, url))
 
     # -- lifecycle --------------------------------------------------------
 
     def start(self, url: str = "") -> None:
+        if url and not _allowed_destination(self.guard.scope, url):
+            raise ScopeViolation(
+                f"destination {url!r} is outside the allowed hosts"
+            )
         allowed, reason = self.guard.check("navigate", destination=url)
         if allowed is ScopeDecision.BLOCKED:
             # Before the browser is on the page there is nothing to record a
@@ -120,8 +152,9 @@ class ScopedBrowser:
 
     def press(self, keys: str) -> ActionResult:
         # A key chord can submit a form or confirm a dialog, so it is
-        # consequential and counted like a click.
-        blocked = self._refuse("press")
+        # consequential and counted like a click — and judged by the label of
+        # the control that has focus, not by nothing (F-06).
+        blocked = self._refuse("press", label=self._focused_label())
         if blocked is not None:
             return blocked
         result = self.inner.press(keys)
@@ -137,7 +170,9 @@ class ScopedBrowser:
         return result
 
     def type_keys(self, text: str) -> ActionResult:
-        blocked = self._refuse("type")
+        # Same as `press`: the focused control's label is what the scope and
+        # safety checks must see (F-06).
+        blocked = self._refuse("type", label=self._focused_label())
         if blocked is not None:
             return blocked
         result = self.inner.type_keys(text)
@@ -231,15 +266,27 @@ class ScopedBrowser:
         self._check_landing()
 
     def _check_landing(self) -> None:
-        try:
-            url = self.inner.current_url()
-        except Exception:  # noqa: BLE001 — a substrate without an address
-            return
-        if url and not self.guard.scope.allows_host(url):
-            self._set_scope(
-                ScopeDecision.BLOCKED,
-                f"the application redirected to {url!r}, outside the allowed hosts",
-            )
+        """Refuse a landing that is off-scope, by scheme and host, or a pending
+        meta refresh to one (F-02)."""
+        targets: list[str] = []
+        reader = getattr(self.inner, "navigation_targets", None)
+        if callable(reader):
+            try:
+                targets = [t for t in reader() if t]
+            except Exception:  # noqa: BLE001 — a substrate that cannot report
+                targets = []
+        if not targets:
+            try:
+                targets = [self.inner.current_url()]
+            except Exception:  # noqa: BLE001 — a substrate without an address
+                return
+        for url in targets:
+            if url and not _allowed_destination(self.guard.scope, url):
+                self._set_scope(
+                    ScopeDecision.BLOCKED,
+                    f"the application redirected to {url!r}, outside the allowed hosts",
+                )
+                return
 
     def _set_scope(self, decision: ScopeDecision, reason: str) -> None:
         setter = getattr(self.inner, "set_last_scope", None)
@@ -281,5 +328,15 @@ class ScopedBrowser:
             return ""
         try:
             return str(reader(x, y) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _focused_label(self) -> str:
+        """The label of the focused control, for keyboard actions (F-06)."""
+        reader = getattr(self.inner, "focused_label", None)
+        if not callable(reader):
+            return ""
+        try:
+            return str(reader() or "")
         except Exception:  # noqa: BLE001
             return ""
