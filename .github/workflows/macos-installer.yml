@@ -27,16 +27,17 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
-      # `--no-audit --no-fund` skip the registry calls npm makes after the tree
-      # is installed. On a runner with a cold cache they have stalled for tens
-      # of minutes with no output, which looks exactly like a hung install; the
-      # step's own timeout turns that into a fast, visible failure.
+      # `--ignore-scripts` because there is nothing to run: Electron fetches its
+      # binary through electron-builder, not a postinstall, and this package's
+      # only script prints a hint. `--no-audit --no-fund` skip registry calls
+      # npm makes after the tree is installed — on this runner those stalled
+      # with no output, which looks exactly like a hung install.
       - name: Install the desktop shell
         working-directory: desktop
-        timeout-minutes: 10
+        timeout-minutes: 5
         env:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-        run: npm ci --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=verbose
 
       # Stages the bundled interpreter, then builds the .app, the .dmg and the
       # .zip. No certificate is configured, so electron-builder ad-hoc signs.
