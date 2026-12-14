@@ -26,7 +26,10 @@
 //   - `get-pip.py`, then the two extras, installed *here at build time* rather
 //     than on the user's first run. Everything resolves to a wheel, so no
 //     compiler is needed in the embeddable distribution. The macOS build ships
-//     pip already, so it does the same install without the bootstrap.
+//     pip already, so it does the same install without the bootstrap. On both,
+//     pip itself is removed once the extras are in (`stripInterpreter`): the
+//     application never runs it, and leaving it in would let something install
+//     into the interpreter the bundle is signed around.
 //
 // The Chromium browser is deliberately *not* here — it is the ~150 MB part and
 // Playwright keeps it in a per-user directory that survives reinstalls. The
@@ -201,12 +204,74 @@ function writeMarker() {
 function installPackages(pythonExe) {
   log(`installing ${PACKAGES.join(' ')}`);
   run(pythonExe, ['-m', 'pip', 'install', '--no-warn-script-location', ...PACKAGES]);
+}
 
-  // Prove it now, while the failure is a build error rather than a user's
-  // first run: the interpreter must import both extras with no environment
-  // help. (The engine itself is beside the interpreter only once
-  // `electron-builder` has copied both into `resources/`, so it is checked by
-  // the installed smoke run rather than here.)
+// Remove what the installed application never uses. pip is a build tool — the
+// extras are already in the tree — and on macOS the rest is interactive
+// furniture: IDLE, pydoc's topic data, Tk bindings, the ensurepip bootstrap,
+// headers for compiling C extensions, and the pkg-config/man files. Removing
+// pip also means nothing in the app can install into its own signed
+// interpreter, which on macOS would break the signature seal.
+function stripInterpreter(root) {
+  const before = dirSize(root);
+  const onWindows = process.platform === 'win32';
+  const minor = PYTHON_VERSION.split('.').slice(0, 2).join('.');
+  const sitePackages = onWindows
+    ? path.join(root, 'Lib', 'site-packages')
+    : path.join(root, 'lib', `python${minor}`, 'site-packages');
+
+  for (const entry of fs.readdirSync(sitePackages)) {
+    if (entry === 'pip' || /^pip-.*\.dist-info$/.test(entry)) {
+      fs.rmSync(path.join(sitePackages, entry), { recursive: true, force: true });
+    }
+  }
+
+  if (onWindows) {
+    const scripts = path.join(root, 'Scripts');
+    if (fs.existsSync(scripts)) {
+      for (const entry of fs.readdirSync(scripts)) {
+        if (/^pip3?(\.\d+)?\.exe$/.test(entry)) {
+          fs.rmSync(path.join(scripts, entry), { force: true });
+        }
+      }
+    }
+  } else {
+    const stdlib = path.join(root, 'lib', `python${minor}`);
+    for (const entry of [
+      'ensurepip',
+      'idlelib',
+      'pydoc_data',
+      'tkinter',
+      'turtledemo',
+      'lib2to3',
+      `config-${minor}-darwin`,
+    ]) {
+      fs.rmSync(path.join(stdlib, entry), { recursive: true, force: true });
+    }
+    for (const entry of ['include', 'share']) {
+      fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+    }
+    const bin = path.join(root, 'bin');
+    for (const entry of fs.readdirSync(bin)) {
+      if (
+        /^(pip3?|idle3|pydoc3)(\.\d+)?$/.test(entry) ||
+        /^python3?(\.\d+)?-config$/.test(entry)
+      ) {
+        fs.rmSync(path.join(bin, entry), { force: true });
+      }
+    }
+  }
+
+  const removed = (before - dirSize(root)) / 1_048_576;
+  log(`stripped pip and unused interpreter files (${removed.toFixed(1)} MB)`);
+}
+
+// Prove it now, while the failure is a build error rather than a user's first
+// run: the interpreter must import both extras with no environment help. (The
+// engine itself is beside the interpreter only once `electron-builder` has
+// copied both into `resources/`, so it is checked by the installed smoke run
+// rather than here.)
+function verifyInterpreter(pythonExe) {
   log('verifying the staged interpreter');
   run(pythonExe, [
     '-c',
@@ -241,6 +306,8 @@ async function stageWindows() {
   fs.unlinkSync(getPip);
 
   installPackages(pythonExe);
+  stripInterpreter(OUT);
+  verifyInterpreter(pythonExe);
   writeMarker();
   const mb = (dirSize(OUT) / 1_048_576).toFixed(1);
   log(`staged ${mb} MB at ${OUT}`);
@@ -279,6 +346,8 @@ async function stageMac() {
   fs.chmodSync(pythonExe, 0o755);
 
   installPackages(pythonExe);
+  stripInterpreter(OUT);
+  verifyInterpreter(pythonExe);
   writeMarker();
   const mb = (dirSize(OUT) / 1_048_576).toFixed(1);
   log(`staged ${mb} MB at ${OUT}`);

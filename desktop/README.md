@@ -66,8 +66,11 @@ Linux. `dist` runs `bundle:python` first, which stages an interpreter at
 `desktop/python-dist/` and electron-builder copies it to `resources/python/` —
 CPython plus `playwright` and `anthropic`, pinned in
 `scripts/bundle-python.mjs` (the official embeddable distribution on Windows,
-python-build-standalone on macOS). **The installed machine needs no Python, no
-pip and no network install.** Resolution order is `CLICKTHROUGH_PYTHON`, then the
+python-build-standalone on macOS). Once the extras are in, the bundler removes
+pip and the interpreter's interactive parts — IDLE, pydoc's topic data, Tk
+bindings, the ensurepip bootstrap, headers — so the shipped tree holds the
+extras and their dependencies, and nothing that can install into it. **The
+installed machine needs no Python, no pip and no network install.** Resolution order is `CLICKTHROUGH_PYTHON`, then the
 bundled `resources/python/`, then a checkout's `.venv`, then PATH — so from a
 checkout nothing changed, and the extras, which install per interpreter, land on
 the one it actually ran.
