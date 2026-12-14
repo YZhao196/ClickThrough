@@ -3,23 +3,30 @@
 // The installer has to make the application work on a machine with no Python,
 // no pip and neither extra, so this script builds a self-contained interpreter
 // tree at `desktop/python-dist/` and `electron-builder` copies it to
-// `resources/python/` in the package. Three things make that tree work, and
-// each is a step below:
+// `resources/python/` in the package. The source of the interpreter is the one
+// platform difference:
 //
-//   1. The official *embeddable* distribution is the interpreter — a ~12 MB
-//      zip with no installer, which is what a build machine can unpack into a
-//      directory and ship. It is deliberately minimal: no pip, and an *isolated*
-//      interpreter.
-//   2. `python3XX._pth` is the trap. The embeddable interpreter ignores
-//      `PYTHONPATH` and only imports `site` (and therefore anything installed
-//      into `site-packages`) if that file says so. Left as shipped, `pip
-//      install` succeeds and every import of the result still fails, silently.
-//      The rewrite below enables `site`, adds `Lib\site-packages`, and adds `..`
-//      so the engine beside the interpreter is importable — the embeddable
-//      interpreter cannot be told that through the environment at all.
-//   3. `get-pip.py`, then the two extras, installed *here at build time* rather
-//      than on the user's first run. Everything resolves to a wheel, so no
-//      compiler is needed in the embeddable distribution.
+//   1. On Windows it is the official *embeddable* distribution — a ~12 MB zip
+//      with no installer, which a build machine can unpack into a directory and
+//      ship. It is deliberately minimal: no pip, and an *isolated* interpreter.
+//   2. On macOS it is python-build-standalone's `install_only` build, which is
+//      a relocatable prefix: its libraries are on an rpath beside the binary,
+//      so the app can carry it in `Contents/Resources` and still launch it.
+//      macOS has no official distribution that can be copied and shipped.
+//
+// Two things make the Windows tree work, and each is a step below:
+//
+//   - `python3XX._pth` is the trap. The embeddable interpreter ignores
+//     `PYTHONPATH` and only imports `site` (and therefore anything installed
+//     into `site-packages`) if that file says so. Left as shipped, `pip
+//     install` succeeds and every import of the result still fails, silently.
+//     The rewrite below enables `site`, adds `Lib\site-packages`, and adds `..`
+//     so the engine beside the interpreter is importable — the embeddable
+//     interpreter cannot be told that through the environment at all.
+//   - `get-pip.py`, then the two extras, installed *here at build time* rather
+//     than on the user's first run. Everything resolves to a wheel, so no
+//     compiler is needed in the embeddable distribution. The macOS build ships
+//     pip already, so it does the same install without the bootstrap.
 //
 // The Chromium browser is deliberately *not* here — it is the ~150 MB part and
 // Playwright keeps it in a per-user directory that survives reinstalls. The
@@ -35,6 +42,14 @@ import { fileURLToPath } from 'node:url';
 // against. The Playwright version also fixes which browser revision the app
 // looks for at run time (`chromium-1243` here), so the two must move together.
 const PYTHON_VERSION = '3.14.6';
+// macOS. Windows ships python.org's embeddable distribution, fetched by version
+// alone. There is no macOS equivalent that can be unpacked into a directory and
+// shipped, so this uses python-build-standalone — relocatable by design, with
+// its own libraries on an rpath beside the binary. A release carries only the
+// newest patch of each line, so the release that last built 3.14.6 is pinned;
+// moving PYTHON_VERSION means finding the release that carries the new one.
+const PYTHON_STANDALONE_RELEASE = '20260804';
+const STANDALONE_ARCH = { arm64: 'aarch64', x64: 'x86_64' };
 const PACKAGES = ['playwright==1.63.0', 'anthropic==1.9.0'];
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -58,8 +73,13 @@ function run(command, args, options = {}) {
   }
 }
 
-function interpreterName() {
-  return process.platform === 'win32' ? 'python.exe' : 'python3';
+// The interpreter inside `resources/python/`, as `main.js` looks for it. The
+// embeddable Windows distribution is flat; the standalone macOS one is a
+// prefix, so its binary is under `bin/`.
+function interpreterPath(root) {
+  return process.platform === 'win32'
+    ? path.join(root, 'python.exe')
+    : path.join(root, 'bin', 'python3');
 }
 
 async function download(url, destination) {
@@ -123,27 +143,36 @@ function fixPth(pythonDir) {
   log(`wrote ${entries[0]} (site + site-packages + the engine beside it)`);
 }
 
-function extract(zip, destination) {
-  if (process.platform !== 'win32') {
-    throw new Error('extraction is implemented for Windows only');
+function extract(archive, destination) {
+  if (process.platform === 'win32') {
+    // PowerShell rather than a zip dependency: `Expand-Archive` is already
+    // there.
+    const escaped = (p) => p.replace(/'/g, "''");
+    run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Expand-Archive -LiteralPath '${escaped(archive)}' -DestinationPath '${escaped(destination)}' -Force`,
+    ]);
+    return;
   }
-  // PowerShell rather than a zip dependency: the build machine is Windows (the
-  // embeddable distribution is), and `Expand-Archive` is already there.
-  const escaped = (p) => p.replace(/'/g, "''");
-  run('powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    `Expand-Archive -LiteralPath '${escaped(zip)}' -DestinationPath '${escaped(destination)}' -Force`,
-  ]);
+  // macOS ships bsdtar, which handles gzip and keeps the archive's modes and
+  // its relative symlinks — both of which the interpreter needs.
+  run('tar', ['-xzf', archive, '-C', destination]);
 }
 
 function alreadyBuilt() {
   if (FORCE || !fs.existsSync(MARKER) || !fs.existsSync(OUT)) return false;
   try {
     const marker = JSON.parse(fs.readFileSync(MARKER, 'utf8'));
+    // A marker written before macOS was staged here names no platform or
+    // release, and the only thing it could have been is Windows/amd64.
     return (
       marker.python === PYTHON_VERSION &&
+      (marker.platform || 'win32') === process.platform &&
+      (marker.arch || 'x64') === process.arch &&
+      (marker.release || null) ===
+        (process.platform === 'darwin' ? PYTHON_STANDALONE_RELEASE : null) &&
       JSON.stringify(marker.packages) === JSON.stringify(PACKAGES)
     );
   } catch {
@@ -151,44 +180,25 @@ function alreadyBuilt() {
   }
 }
 
-async function main() {
-  if (process.platform !== 'win32') {
-    // Only Windows has an embeddable distribution, and only Windows has been
-    // built here. The other targets keep the behaviour they had: the machine
-    // supplies the interpreter.
-    log(`no bundled interpreter on ${process.platform}; the installer will need Python on the machine`);
-    return;
-  }
-  if (alreadyBuilt()) {
-    log(`python ${PYTHON_VERSION} already staged at ${OUT} (--force to rebuild)`);
-    return;
-  }
-
-  fs.rmSync(OUT, { recursive: true, force: true });
-  fs.mkdirSync(OUT, { recursive: true });
-
-  const zip = path.join(OUT, 'python-embed.zip');
-  await download(
-    `https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-amd64.zip`,
-    zip
+function writeMarker() {
+  fs.writeFileSync(
+    MARKER,
+    JSON.stringify(
+      {
+        python: PYTHON_VERSION,
+        packages: PACKAGES,
+        platform: process.platform,
+        arch: process.arch,
+        release: process.platform === 'darwin' ? PYTHON_STANDALONE_RELEASE : null,
+        built: new Date().toISOString(),
+      },
+      null,
+      2
+    ) + '\n'
   );
-  extract(zip, OUT);
-  fs.unlinkSync(zip);
+}
 
-  const pythonExe = path.join(OUT, interpreterName());
-  if (!fs.existsSync(pythonExe)) {
-    throw new Error(`the distribution unpacked without ${interpreterName()}`);
-  }
-
-  // Before pip: without this the interpreter cannot see anything pip installs.
-  fixPth(OUT);
-
-  const getPip = path.join(OUT, 'get-pip.py');
-  await download('https://bootstrap.pypa.io/get-pip.py', getPip);
-  log('installing pip');
-  run(pythonExe, [getPip, '--no-warn-script-location']);
-  fs.unlinkSync(getPip);
-
+function installPackages(pythonExe) {
   log(`installing ${PACKAGES.join(' ')}`);
   run(pythonExe, ['-m', 'pip', 'install', '--no-warn-script-location', ...PACKAGES]);
 
@@ -202,17 +212,91 @@ async function main() {
     '-c',
     'import playwright, anthropic, sys; print("python", sys.version.split()[0], "ok")',
   ]);
+}
 
-  fs.writeFileSync(
-    MARKER,
-    JSON.stringify(
-      { python: PYTHON_VERSION, packages: PACKAGES, built: new Date().toISOString() },
-      null,
-      2
-    ) + '\n'
+async function stageWindows() {
+  fs.rmSync(OUT, { recursive: true, force: true });
+  fs.mkdirSync(OUT, { recursive: true });
+
+  const zip = path.join(OUT, 'python-embed.zip');
+  await download(
+    `https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-amd64.zip`,
+    zip
   );
+  extract(zip, OUT);
+  fs.unlinkSync(zip);
+
+  const pythonExe = interpreterPath(OUT);
+  if (!fs.existsSync(pythonExe)) {
+    throw new Error(`the distribution unpacked without ${pythonExe}`);
+  }
+
+  // Before pip: without this the interpreter cannot see anything pip installs.
+  fixPth(OUT);
+
+  const getPip = path.join(OUT, 'get-pip.py');
+  await download('https://bootstrap.pypa.io/get-pip.py', getPip);
+  log('installing pip');
+  run(pythonExe, [getPip, '--no-warn-script-location']);
+  fs.unlinkSync(getPip);
+
+  installPackages(pythonExe);
+  writeMarker();
   const mb = (dirSize(OUT) / 1_048_576).toFixed(1);
   log(`staged ${mb} MB at ${OUT}`);
+}
+
+async function stageMac() {
+  const arch = STANDALONE_ARCH[process.arch];
+  if (!arch) {
+    throw new Error(`no standalone CPython is published for macOS ${process.arch}`);
+  }
+
+  fs.rmSync(OUT, { recursive: true, force: true });
+  fs.mkdirSync(OUT, { recursive: true });
+
+  const asset = `cpython-${PYTHON_VERSION}+${PYTHON_STANDALONE_RELEASE}-${arch}-apple-darwin-install_only.tar.gz`;
+  const archive = path.join(OUT, 'python.tar.gz');
+  await download(
+    `https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_STANDALONE_RELEASE}/${asset.replace('+', '%2B')}`,
+    archive
+  );
+  extract(archive, OUT);
+  fs.unlinkSync(archive);
+
+  // The tarball holds one top-level `python/` prefix; the package wants its
+  // contents at `resources/python/`, with the interpreter at `bin/python3`.
+  const prefix = path.join(OUT, 'python');
+  for (const entry of fs.readdirSync(prefix)) {
+    fs.renameSync(path.join(prefix, entry), path.join(OUT, entry));
+  }
+  fs.rmdirSync(prefix);
+
+  const pythonExe = interpreterPath(OUT);
+  if (!fs.existsSync(pythonExe)) {
+    throw new Error(`the distribution unpacked without ${pythonExe}`);
+  }
+  fs.chmodSync(pythonExe, 0o755);
+
+  installPackages(pythonExe);
+  writeMarker();
+  const mb = (dirSize(OUT) / 1_048_576).toFixed(1);
+  log(`staged ${mb} MB at ${OUT}`);
+}
+
+async function main() {
+  // Windows and macOS each get a bundled interpreter; the other targets keep
+  // the behaviour they had, and the machine supplies the interpreter.
+  const stage = { win32: stageWindows, darwin: stageMac }[process.platform];
+  if (!stage) {
+    log(`no bundled interpreter on ${process.platform}; the installer will need Python on the machine`);
+    return;
+  }
+  if (alreadyBuilt()) {
+    log(`python ${PYTHON_VERSION} already staged at ${OUT} (--force to rebuild)`);
+    return;
+  }
+  await stage();
 }
 
 main().catch((error) => {

@@ -1,0 +1,59 @@
+name: macOS installer
+
+# A dmg can only be built on macOS: electron-builder refuses the target on any
+# other host. This runs `npm run dist` on a GitHub runner and keeps the
+# artifacts, so the installer does not need a Mac in front of whoever cuts a
+# release. Run it by hand from the Actions tab, or on a tag.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    name: macOS arm64
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install the desktop shell
+        working-directory: desktop
+        run: npm ci
+
+      # Stages the bundled interpreter, then builds the .app, the .dmg and the
+      # .zip. No certificate is configured, so electron-builder ad-hoc signs.
+      - name: Build the installer
+        working-directory: desktop
+        run: npm run dist
+
+      # The point of the bundle is that the installed machine needs no Python,
+      # so check that the interpreter landed inside the app and can import the
+      # extras without help from this runner's environment.
+      - name: Check the bundled interpreter
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          APP=$(ls -d dist/mac*/ClickThrough.app | head -1)
+          test -x "$APP/Contents/Resources/python/bin/python3"
+          env -u PYTHONPATH -u PYTHONHOME \
+            "$APP/Contents/Resources/python/bin/python3" \
+            -c 'import playwright, anthropic; print("bundled interpreter ok")'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clickthrough-macos-arm64
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error

@@ -21,52 +21,62 @@ const signing =
       }
     : null;
 
+// macOS has no certificate store to discover an identity from in an unattended
+// build, and an unsigned app does not launch on Apple Silicon at all. With no
+// Developer ID supplied the build is ad-hoc signed instead: it runs, but
+// Gatekeeper still asks for a right-click Open because nobody vouches for it.
+const macSigning = Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
+
 module.exports = {
   appId: "com.clickthrough.desktop",
   productName: "ClickThrough",
-  files: ["main.js", "package.json", "build/icon.png"],
-  extraResources: [
-    {
-      from: "../LICENSE",
-      to: "LICENSE.txt",
-    },
-    {
-      from: "../clickthrough",
-      to: "clickthrough",
-      filter: [
-        "**/*",
-        "!**/__pycache__/**",
-        "!**/*.pyc",
-        "!**/*.pyo",
-      ],
-    },
-    {
-      from: "../fixtures",
-      to: "fixtures",
-      filter: ["**/*"],
-    },
-    {
-      from: "../Frontend v1.2",
-      to: "frontend-v1.2",
-      filter: [
-        "**/*",
-        "!**/screenshots/**",
-        "!**/tools/**",
-        "!**/README.md",
-        "!**/serve.py",
-        "!**/js/data.js",
-      ],
-    },
-  ],
+  fileOptions: {
+    files: ["main.js", "package.json", "build/icon.png"],
+    extraResources: [
+      {
+        from: "../LICENSE",
+        to: "LICENSE.txt",
+      },
+      {
+        from: "../clickthrough",
+        to: "clickthrough",
+        filter: [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/*.pyo",
+        ],
+      },
+      {
+        from: "../fixtures",
+        to: "fixtures",
+        filter: ["**/*"],
+      },
+      {
+        from: "../Frontend v1.2",
+        to: "frontend-v1.2",
+        filter: [
+          "**/*",
+          "!**/screenshots/**",
+          "!**/tools/**",
+          "!**/README.md",
+          "!**/serve.py",
+          "!**/js/data.js",
+        ],
+      },
+    ],
+  },
   win: {
     target: ["nsis"],
     icon: "build/icon.ico",
-    extraResources: [
-      {
-        from: "python-dist",
-        to: "python",
-      },
-    ],
+    fileOptions: {
+      extraResources: [
+        {
+          from: "python-dist",
+          to: "python",
+        },
+      ],
+    },
     ...(signing ? { sign: { type: "signtool", ...signing } } : {}),
   },
   nsis: {
@@ -77,6 +87,27 @@ module.exports = {
   mac: {
     target: ["dmg", "zip"],
     category: "public.app-category.developer-tools",
+    icon: "build/icon.png",
+    // The arch suffix is what keeps an arm64 download from being mistaken for
+    // the Intel one beside it on a release page.
+    artifactName: "${productName}-${version}-${arch}.${ext}",
+    fileOptions: {
+      extraResources: [
+        {
+          from: "python-dist",
+          to: "python",
+        },
+      ],
+    },
+    sign: {
+      hardenedRuntime: true,
+      // Ad-hoc signing cannot load libraries that Apple did not sign, and the
+      // bundled interpreter and Playwright's driver are exactly that; the JIT
+      // entitlements are the ones Electron needs to run its renderer.
+      entitlements: "build/entitlements.mac.plist",
+      entitlementsInherit: "build/entitlements.mac.plist",
+      ...(macSigning ? {} : { identity: "-" }),
+    },
   },
   linux: {
     target: ["AppImage", "deb"],

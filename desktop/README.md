@@ -64,9 +64,10 @@ npm run dist
 `electron-builder` produces NSIS on Windows, dmg/zip on macOS, AppImage/deb on
 Linux. `dist` runs `bundle:python` first, which stages an interpreter at
 `desktop/python-dist/` and electron-builder copies it to `resources/python/` —
-the official embeddable CPython plus `playwright` and `anthropic`, pinned in
-`scripts/bundle-python.mjs`. **The installed machine needs no Python, no pip and
-no network install.** Resolution order is `CLICKTHROUGH_PYTHON`, then the
+CPython plus `playwright` and `anthropic`, pinned in
+`scripts/bundle-python.mjs` (the official embeddable distribution on Windows,
+python-build-standalone on macOS). **The installed machine needs no Python, no
+pip and no network install.** Resolution order is `CLICKTHROUGH_PYTHON`, then the
 bundled `resources/python/`, then a checkout's `.venv`, then PATH — so from a
 checkout nothing changed, and the extras, which install per interpreter, land on
 the one it actually ran.
@@ -78,13 +79,49 @@ and `minimatch`). An `overrides` entry pins `tar` to 8.1.4 for node-gyp.
 alpha; the signed build, installer, install, and uninstall are verified on it,
 and it should move to 27 stable when that ships.
 
+### macOS
+
+The same command on a Mac builds `dist/ClickThrough-<version>-arm64.dmg` and a
+`.zip`:
+
+```bash
+npm run dist
+```
+
+`bundle:python` stages the interpreter from python-build-standalone's
+relocatable CPython 3.14.6 — aarch64 on Apple Silicon, x86_64 on an Intel Mac —
+plus the same pinned extras, and `electron-builder` copies it to
+`Contents/Resources/python/`, where `main.js` finds `bin/python3`. The source
+differs from Windows because macOS has no official embeddable distribution:
+python-build-standalone's libraries sit on an rpath beside the binary, so the
+prefix can be copied into the app and still launch. There is no `._pth` rewrite,
+and pip is already in the tarball.
+
+**A dmg can only be built on macOS.** `electron-builder` refuses the target
+everywhere else (`Build for macOS is supported only on macOS`), so the installer
+is built on a Mac or by the `macOS installer` workflow, which runs `npm run dist`
+on `macos-latest` (arm64) and uploads the dmg and zip as artifacts:
+
+```bash
+gh workflow run macos-installer.yml
+```
+
+An Intel build is the same command on an Intel Mac; the workflow builds arm64
+only.
+
+**The build is signed ad-hoc, not with a Developer ID**, so the dmg is not
+notarized and a first launch needs right-click → Open. Supplying `CSC_LINK` (a
+.p12) or `CSC_NAME` (a keychain identity) makes `electron-builder` sign with it
+instead; notarization is not configured.
+
 Two things are deliberately outside the installer:
 
 - **Chromium**, which Playwright keeps in a per-user directory
-  (`%LOCALAPPDATA%/ms-playwright`) so a reinstall does not repeat the ~150 MB.
-  When it is absent the app says so in a window, with the one command that
-  fetches it using its own bundled interpreter.
-- **Auto-update and an application icon** are not configured.
+  (`%LOCALAPPDATA%/ms-playwright` on Windows,
+  `~/Library/Caches/ms-playwright` on macOS) so a reinstall does not repeat the
+  ~150 MB. When it is absent the app says so in a window, with the one command
+  that fetches it using its own bundled interpreter.
+- **Auto-update** is not configured.
 
 ### Signing the installer
 

@@ -307,6 +307,9 @@ function escapeHtml(text) {
 function buildMenu() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
+      // macOS puts About, Services, Hide and Quit in the application menu, and
+      // expects the menu bar to begin with it rather than with File.
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
       {
         label: 'File',
         submenu: [{ role: 'quit' }],

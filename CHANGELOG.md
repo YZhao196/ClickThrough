@@ -4,6 +4,16 @@ All notable changes to ClickThrough are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- A macOS installer. `npm run dist` on a Mac stages a relocatable CPython 3.14.6
+  (arm64 or x64) from python-build-standalone with the same pinned extras and
+  builds a dmg and zip, and the new `macOS installer` workflow does that on a
+  GitHub runner. The build is ad-hoc signed — enough to launch, not enough to
+  skip Gatekeeper — until a Developer ID is supplied.
+
 ## 0.3.3 - 2026-12-08
 
 ### Added
