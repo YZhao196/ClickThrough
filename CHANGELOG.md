@@ -10,7 +10,7 @@ All notable changes to ClickThrough are recorded here. The format follows
 
 - The interpreter inside the installer is trimmed once the extras are
   installed: pip, IDLE, pydoc's topic data, Tk bindings, the ensurepip bootstrap
-  and the C headers are removed. That is about 12 MB on Windows and 11 MB on
+  and the C headers are removed. That is about 12 MB on Windows and 16 MB on
   macOS, and it means nothing can install into the interpreter the bundle is
   signed around.
 
